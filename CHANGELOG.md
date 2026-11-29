@@ -1,3 +1,7 @@
+## 0.10.59 — 2026-11-29
+
+- Update module go.yaml.in/yaml/v3 to v4 (#910)
+
 ## 0.10.58 — 2026-11-29
 
 - Update dependency node to v26 (#793)
