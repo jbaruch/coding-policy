@@ -1,3 +1,7 @@
+## 0.10.53 — 2026-11-29
+
+- Update actions/setup-go action to v7.1.0 (#909)
+
 ## 0.10.52 — 2026-11-28
 
 - refactor(policy): Simplify rules and require review evidence (#912)
