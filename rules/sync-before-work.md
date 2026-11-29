@@ -5,26 +5,26 @@ description: Fetch and start from the fresh remote default before repository wor
 
 # Sync Before Work
 
-## Sync Before Reading
+## Fetch First
 
-- At the start of any task that will read or modify a repo, sync the local checkout with the remote default branch's current state
-- Run `git fetch origin` before the first read
+- Run `git fetch origin` before reading or changing a repository for a task.
+- Start from the current remote default.
 
-## Land on the Fresh Default
+## Align the Checkout
 
-- On the default branch: fast-forward to `origin/<default>`
-- Local default diverged or stale: rebase or reset onto `origin/<default>` before branching
-- Cut the feature branch from the synced default, never from a stale local tip
+- Fast-forward local default to `origin/<default>`.
+- Resolve a stale or divergent default by rebase or reset before branching.
+- Branch from the synced default.
 
 ## Staleness Poisons Conclusions
 
-- Local default behind `origin/<default>` by more than a trivial amount: treat every "this file looks like X" conclusion as suspect until re-derived against the fresh tree
-- An issue naming files, skills, or steps absent from the local tree is a staleness tell — fetch and re-derive before mapping the work onto what you see
+- Recheck materially stale conclusions on the fresh tree.
+- If the task references missing files, skills or steps, fetch and re-derive.
 
 ## Working Against a Pinned Ref
 
-- Narrow exception for starting work from a specific older ref instead of the fresh default
-- Preconditions (all required):
-  1. The user explicitly names the older ref or commit to work against
-  2. You state you are starting from that pinned ref rather than `origin/<default>`
-- Every other task starts from the synced remote default
+- Narrow exception for an older ref.
+- Preconditions:
+  1. The user names the ref or commit.
+  2. State you start from it instead of `origin/<default>`.
+- Otherwise use the synced remote default.

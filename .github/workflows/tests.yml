@@ -1,6 +1,6 @@
 name: Tests
 
-# Three gates on every PR (and on direct pushes to main):
+# Required gates on every PR and direct push to main:
 #   1. diagnostics — shellcheck over every first-party shell script and
 #      pyright over the first-party Python, at zero findings
 #      (rules/language-diagnostics.md). Runs first: static checks are fast
@@ -10,8 +10,10 @@ name: Tests
 #      validation). Pre-merge so a bad manifest or frontmatter (e.g. an
 #      over-length skill `description`) is caught here, not only when it
 #      breaks publish.yml's first step after merge.
-#   3. unit-tests — every module's bash unit suite via scripts/run-tests.sh
-#      (rules/testing-standards.md). Gated on diagnostics passing.
+#   3. acr-manifest — validate the package and the publisher's Codex +
+#      Antigravity realization before merge.
+#   4. unit-tests — every module's suite via scripts/run-tests.sh after
+#      diagnostics, lint and ACR validation pass (rules/testing-standards.md).
 # publish.yml reruns lint + diagnostics + the suites before release as
 # defense-in-depth.
 on:
@@ -59,7 +61,24 @@ jobs:
           cache-dependency-path: .test-dependencies/acr/go.sum
       - name: Validate ACR manifest and selected files
         working-directory: .test-dependencies/acr
-        run: go run ./cmd/acr validate ../.. --json
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/acr" ./cmd/acr
+          "$RUNNER_TEMP/acr" validate ../.. --json
+      # Match the publisher's paired realization, including shared skills.
+      - name: Check Codex and Antigravity realization
+        run: |
+          set -euo pipefail
+          scratch=$(mktemp -d "$RUNNER_TEMP/acr-preflight.XXXXXX")
+          export ACR_STATE_HOME="$scratch/state"
+          project="$scratch/project"
+          mkdir "$project"
+          git init -q "$project"
+          acr="$RUNNER_TEMP/acr"
+          "$acr" init --project "$project" --agent codex --agent antigravity --freshness none --non-interactive
+          printf '\nsharedSkills: true\n' >> "$project/agents.yaml"
+          "$acr" install "$GITHUB_WORKSPACE" --project "$project" --non-interactive
+          "$acr" realize --project "$project" --dry-run
 
   unit-tests:
     needs: [diagnostics, lint, acr-manifest]

@@ -4,22 +4,20 @@ alwaysApply: true
 
 # Boy Scout Rule
 
-## The Principle
+## Scope
 
-- Leave the authorized task surface in better shape than you found it
-- An observation authorizes nothing beyond How to Apply
-- Fix a defect when it is coherent with the task's accepted behavior and authorized scope
+- Improve the authorized task surface. Observation grants no authority.
 
 ## How to Apply
 
-- **In-scope defect** — fix it in the current change and test the outcome
-- **Out-of-scope finding** — open one issue in an operator-owned repo for a defect or binding policy mismatch under `rules/review-severity.md` Categories and Evidence when no open issue covers its root cause
-- Record optional hardening, presentation, unproven harm or a tracked root cause once in the task record or PR body, never an issue
-- **Unrelated blocking risk** — record it once with evidence, consequence, owner if known, and required next decision: in the issue an out-of-scope finding files, else the existing authorized task record or current conversation
-- **Advisory** — use `rules/review-severity.md` Split Reading From Acting
-- Maintenance due in another repository and unrelated checkout hygiene stay observations and never gate the selected task
-- `rules/external-repo-contributions.md` governs repositories the operator does not own
+- **In-scope defect** — fix and test against the task’s accepted behavior.
+- **Out-of-scope finding** — file one issue per defect or binding mismatch in an operator-owned repo if no open issue covers its root cause. Apply `rules/review-severity.md`.
+- Record hardening, presentation, unproven harm or tracked causes once in the task record or PR. Do not file issues for them.
+- **Unrelated blocking risk** — record evidence, consequence, owner if known and next decision once in the issue if filed, else the authorized task record or current conversation.
+- **Advisory** — follow `rules/review-severity.md` Split Reading From Acting.
 
-## Reconciliation With `commit-conventions`
+## Limits
 
-- Keep changes focused under `rules/commit-conventions.md`, never bundling an unrelated repair
+- Do not gate delivery on other-repo maintenance or unrelated checkout hygiene.
+- Follow `rules/external-repo-contributions.md` for repos the operator does not own.
+- Keep commits focused under `rules/commit-conventions.md`.

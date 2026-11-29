@@ -20,16 +20,5 @@ description: Prose discipline for rules, skills, and READMEs — what to cut, wh
 
 - Narrow exception for a full-contract task router.
 - Applies when a rule routes its complete single-concept contract to a co-shipped skill reference.
-- Preconditions (all required):
-  1. Preserve the rule's applicability and affected-action trigger.
-  2. Require the full reference before every affected action, including reliance on an exception.
-  3. Preserve applicable obligations not removed or changed by the authorized amendment.
-  4. Keep unconditional role, authorization and security boundaries in the startup rules.
-  5. Gate the reference through a Required Read section that `rules/required-read.md` governs.
-  6. Package references required by each distribution's shipped contract.
-  7. Retain trust-boundary review coverage.
-  8. For changes affecting activation, reference loading or packaging, verify complete contract retention and the required native reference read in installed-session acceptance.
-- A qualifying router may use two H2 sections and fewer than 25 lines.
-- A qualifying router keeps one whole-contract read gate instead of repeating the moved carve-out catalog.
-- A qualifying router's Required Read never restates `rules/required-read.md`.
+- Preconditions are binding: read `skills/coding-contracts/references/context-writing-style.md` Full-Contract Task Router before relying on it.
 - Every other rule follows the reference's Structure clause unchanged.
