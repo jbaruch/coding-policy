@@ -99,7 +99,16 @@ def last_review(review, login):
     if not isinstance(blocking, list) or any(not isinstance(finding, dict) for finding in blocking):
         raise ValueError(f"{url} ends with a malformed blocker marker; its final line must be "
                          f"'{MARKER}{{\"schema_version\":1,\"blocking\":[<blocking finding objects>]}} -->'")
-    return {"commit_id": (commit or {}).get("oid"), "blocking": blocking}
+    first_line = node["body"].split("\n", 1)[0]
+    m = re.fullmatch(r"<!-- codex-policy-sha: ([0-9a-f]{40}) -->", first_line)
+    body_sha = m.group(1) if m else None
+    graphql_oid = (commit or {}).get("oid")
+    if body_sha is None or body_sha != graphql_oid:
+        print(f"prior-feedback: review {review.get('id')} ({url}) is unbound or reattributed "
+              f"(policy sha {'missing' if body_sha is None else 'disagrees with GraphQL commit'}); "
+              "this head gets a first review", file=sys.stderr)
+        return None
+    return {"commit_id": body_sha, "blocking": blocking}
 
 
 def build(head, login, groups):

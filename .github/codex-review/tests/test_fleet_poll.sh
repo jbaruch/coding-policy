@@ -109,8 +109,9 @@ t_already_reviewed() {
   writef "$MOCK_DIR/jbaruch__repo-a.pulls.json" <<'JSON'
 [{"number":7,"base":{"ref":"main"},"head":{"sha":"aaa111","repo":{"full_name":"jbaruch/repo-a"}}}]
 JSON
+  # Body must include the sha binding line so policy_review_at recognises the review.
   writef "$MOCK_DIR/jbaruch__repo-a.reviews.7.json" <<'JSON'
-[{"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"COMMENTED"}]
+[{"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"COMMENTED","body":"<!-- codex-policy-sha: aaa111 -->\n\nearlier verdict"}]
 JSON
   local out; out=$(run_main)
   if [[ "$(jq 'length' <<<"$out")" == "0" ]]; then ok "PR reviewed at current head is skipped"; else bad "already_reviewed: expected empty ($out)"; fi
@@ -175,7 +176,7 @@ t_multi_repo() {
 [{"number":7,"base":{"ref":"main"},"head":{"sha":"aaa111","repo":{"full_name":"jbaruch/repo-a"}}}]
 JSON
   writef "$MOCK_DIR/jbaruch__repo-a.reviews.7.json" <<'JSON'
-[{"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"COMMENTED"}]
+[{"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"COMMENTED","body":"<!-- codex-policy-sha: aaa111 -->\n\nearlier verdict"}]
 JSON
   writef "$MOCK_DIR/jbaruch__repo-b.pulls.json" <<'JSON'
 [{"number":3,"base":{"ref":"trunk"},"head":{"sha":"ccc333","repo":{"full_name":"jbaruch/repo-b"}}}]
@@ -322,7 +323,7 @@ JSON
   [[ "$(jq length <<<"$out")" == 1 ]] || { bad "a stale-dismissed current-head review must re-enter the worklist, got $out"; teardown; return; }
   writef "$MOCK_DIR/jbaruch__repo-a.reviews.7.json" <<'JSON'
 [{"id":41,"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"DISMISSED","submitted_at":"2026-01-02T00:00:00Z"},
- {"id":42,"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"APPROVED","submitted_at":"2026-01-03T00:00:00Z"}]
+ {"id":42,"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"APPROVED","submitted_at":"2026-01-03T00:00:00Z","body":"<!-- codex-policy-sha: aaa111 -->\n\nPolicy loaded: all pass."}]
 JSON
   out=$(run_main)
   [[ "$(jq length <<<"$out")" == 0 ]] || { bad "fresh native approval must deduplicate"; teardown; return; }

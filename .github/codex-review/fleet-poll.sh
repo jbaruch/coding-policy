@@ -107,7 +107,7 @@ main() {
         reviewed=$(jq -s --arg who "$REVIEWER_LOGIN" --arg sha "$head" \
           "$(review_lanes_jq)"' [(add // [])[] | select(.user.login == $who and .commit_id == $sha
             and (.state | IN("APPROVED", "COMMENTED", "CHANGES_REQUESTED", "DISMISSED"))
-            and in_review_lane("policy"))]
+            and in_review_lane("policy") and policy_review_at($sha))]
           | max_by(.submitted_at) | . != null and .state != "DISMISSED"' <<<"$reviews_json")
         [[ "$reviewed" == "true" ]] && continue
       fi

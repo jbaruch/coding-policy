@@ -27,6 +27,11 @@ def quality_review_at($head):
 def live_quality_review($head):
   (.state | IN("APPROVED", "COMMENTED", "CHANGES_REQUESTED"))
   and quality_review_at($head);
+def policy_sha_line($head): "<!-- codex-policy-sha: " + $head + " -->";
+def policy_review_at($head):
+  .commit_id == $head
+  and (.body | type == "string")
+  and (.body | split("\n")[0] == policy_sha_line($head));
 def in_review_lane($lane):
   if $lane == "quality" then is_quality_review
   elif $lane == "policy" then (is_quality_review | not)

@@ -121,7 +121,9 @@ resolve_review_against_head() {
   local review="$1" head="$2" lane="${3:-policy}"
   printf '%s' "$review" | jq --arg head "$head" --arg lane "$lane" "$(review_lanes_jq)"'
     if .state == "none" then . + {stale: false}
-    elif .commit_id == $head and ($lane != "quality" or quality_review_at($head)) then . + {stale: false}
+    elif .commit_id == $head
+         and ($lane != "quality" or quality_review_at($head))
+         and ($lane != "policy" or policy_review_at($head)) then . + {stale: false}
     else {state: "none", submitted_at, body, commit_id, stale: true} end'
 }
 
