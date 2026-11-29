@@ -1,3 +1,7 @@
+## 0.10.56 — 2026-11-29
+
+- fix(policy): Put interface contracts where callers use them (#914)
+
 ## 0.10.55 — 2026-11-29
 
 - Update dependency @openai/codex to v0.172.0 (#792)
