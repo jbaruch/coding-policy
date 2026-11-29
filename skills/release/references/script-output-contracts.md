@@ -22,7 +22,9 @@ Preconditions (all required):
 4. During source authoring, the review proves plugin identity from the trusted base manifest matching the reviewed repository.
 5. During source authoring, the review reads that declaration from the head's committed regular files and checks it against the scripts it names.
 
-Every other command block follows Scripts Are Real Files and Script Requirements unchanged.
+The provider declaration does not replace an invoking skill or reference's contract under
+`rules/script-as-black-box.md`. Every other command block follows Scripts Are Real Files
+and Script Requirements unchanged.
 
 ## Release Readback Consumers
 

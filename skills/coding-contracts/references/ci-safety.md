@@ -63,7 +63,7 @@
 
 ## Canonical Release Readback
 
-- Before invoking `skills/release/` helpers from another plugin, read `skills/release/references/script-output-contracts.md` Release Readback Consumers in full; it names the consumers, the co-shipped targets and their lookup, input/output, refusal, exit-code and regression contracts.
+- Before looking up or invoking `skills/release/` helpers from another plugin, read `skills/release/references/script-output-contracts.md` Release Readback Consumers in full; it names the consumers, the co-shipped targets and their lookup, input/output, refusal, exit-code and regression contracts.
 - Lookup supplies no merge, publication, installation or operator authority.
 
 ## Publish Outcomes
