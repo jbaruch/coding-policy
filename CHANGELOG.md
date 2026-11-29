@@ -1,3 +1,7 @@
+## 0.10.58 — 2026-11-29
+
+- Update dependency node to v26 (#793)
+
 ## 0.10.57 — 2026-11-29
 
 - Update dependency @anthropic-ai/claude-code to v2.1.332 (#790)
