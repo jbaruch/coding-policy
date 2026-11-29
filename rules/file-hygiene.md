@@ -6,7 +6,7 @@ alwaysApply: true
 
 ## .gitignore
 
-- Use a tooling-appropriate `.gitignore` covering build output, caches, editors, OS files and dependencies.
+- Ignore build output, caches, editor and OS files, and dependency dirs in `.gitignore`.
 - Start with a github/gitignore template.
 
 ## Generated Files
@@ -27,6 +27,6 @@ alwaysApply: true
 
 ## Session Scratchpads
 
-- Put reproducible files and temporary environments in `.coding-policy-disposable/` inside a native scratchpad.
+- Use `.coding-policy-disposable/` in a native scratchpad for reproducible files and temporary environments.
 - Keep deliverables, continuation material, shared files and background-task inputs outside it.
 - Follow `skills/release/hooks/session-end-cleanup.py` for SessionEnd cleanup.

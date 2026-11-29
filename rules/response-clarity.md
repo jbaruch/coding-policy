@@ -7,21 +7,17 @@ description: Action-first user responses with concrete outcomes and plain errors
 
 ## Lead With the Answer
 
-- Open live replies with the answer, action or result the user needs.
-- Skip preamble and restatement of the request.
-- Preserve uncertainty that changes how the user should interpret or act on the answer.
+- Start live replies with the needed answer, action or outcome. Skip preamble and restatement.
+- Keep uncertainty that affects interpretation or action.
 
 ## Show the Outcome
 
-- Name what changed or what works.
-- State what verifies the result when applicable.
+- State what changed or works and its verification when applicable.
 
 ## Report Errors Plainly
 
-- Name what failed and where.
-- State what you expected and what happened.
-- Give the available remedy or the information needed to proceed.
+- Name what failed, where, expected and actual results, and the remedy or missing input.
 
 ## Confirm Destructive Actions
 
-- Confirm destructive or irreversible actions with the user before running them.
+- Confirm destructive or irreversible actions with the user first.

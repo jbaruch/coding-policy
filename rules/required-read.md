@@ -6,16 +6,15 @@ alwaysApply: true
 
 ## Scope
 
-- Applies to every rule's Required Read section and the reference it names.
+- Applies to each rule’s Required Read section and named reference.
 
 ## Binding
 
-- The required reference text binds as rule content.
-- Missing or unreadable content stops the affected action until the plugin is repaired.
+- Required references bind as rules. Stop the affected action if absent or unreadable until repaired.
 
 ## Loading
 
-- Resolve the reference within its owning installed plugin.
-- Read each triggered section explicitly and in full.
-- Read the full reference if the rule requires it or names no sections.
-- Never `@`-import the reference.
+- Resolve within the owning installed plugin.
+- Explicitly read each triggered section in full.
+- Read the entire reference when required or when no sections are named.
+- Never `@`-import it.

@@ -7,7 +7,7 @@ alwaysApply: true
 ## KISS and YAGNI
 
 - Solve today’s need and scope lessons to observed failures.
-- Add no option, schema, fallback or extension without a current caller or observed failure.
+- Add no option, flag, schema version, fallback or extension without a current caller or observed failure.
 - Add no abstraction for one caller or setting for one value.
 - Prefer deletion. Remove what the change leaves unused.
 
@@ -22,7 +22,7 @@ alwaysApply: true
 
 ## Review
 
-- Apply `rules/review-severity.md`.
+- Use `rules/review-severity.md` to judge the simplest design that meets the goal.
 - Mark unjustified machinery `[policy mismatch]` with the smallest remedy.
 - Consider deletion or authorized narrowing before safeguards.
 - Keep policy binding until amended.

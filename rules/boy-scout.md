@@ -11,7 +11,7 @@ alwaysApply: true
 
 ## How to Apply
 
-- File one issue per untracked defect or binding mismatch in operator-owned repos under `rules/review-severity.md`.
+- File one issue for a defect or binding mismatch in an operator-owned repo if no open issue covers its root cause. Apply `rules/review-severity.md`.
 - Record hardening, presentation, unproven harm or tracked causes once in the task record or PR. Do not file issues for them.
 - **Unrelated blocking risk** — record evidence, consequence, owner if known and next decision once in the issue if filed, else the authorized task record or current conversation.
 - **Advisory** — follow `rules/review-severity.md` Split Reading From Acting.

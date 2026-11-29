@@ -9,18 +9,18 @@ alwaysApply: true
 - Prefix findings `[defect]`, `[policy mismatch]` or `[optional hardening]`.
 - Defect: concrete trigger, reachable path and material consequence.
 - Policy mismatch: cite the binding clause and source.
-- Before blocking on a claimed state, cite a current supported producer or transition, or show an independently binding explicit contract violation.
-- Name the writer, migration, import, restore, rollback or other path. Include documented failures, concurrency and untrusted input boundaries. Impossible fixtures and future producers do not establish reachability.
+- For a blocker about a claimed state, cite a current supported path or violation of an independently binding explicit contract.
+- Name the producer or transition, such as a writer, migration, import, restore, rollback or documented failure. Include production concurrency and untrusted input boundaries. Impossible fixtures and future writers do not prove current defects.
 - Label unproven harm. Hardening without a defect or obligation is optional.
 
 ## Severity and Remedy
 
-- Block material defects, tests concealing them and obligations affecting meaning or behavior.
-- Advise on hardening and presentation. A behavior change alone cannot establish a blocker.
+- Block substantiated material defects, tests concealing them and binding obligations affecting meaning or behavior.
+- Advise on hardening and presentation. A behavior-changing suggestion alone cannot establish a blocker.
 - On re-review, block unresolved blockers of the last review or defects and binding mismatches in changed lines, with their regressions. Other pre-existing findings are advisory.
 - If the last reviewed head is unreadable, run a first review.
-- Fix mismatches or amend under authorized review. Reviewers cannot waive policy or lift its gate before a reviewed amendment is installed.
-- Choose the smallest remedy under `rules/simplicity.md`.
+- Fix mismatches or use an authorized, reviewed and installed amendment. Reviewers cannot waive policy or its gate.
+- Use the smallest remedy under `rules/simplicity.md`.
 
 ## Merge Gate
 

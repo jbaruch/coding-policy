@@ -12,13 +12,13 @@ description: Fetch and start from the fresh remote default before repository wor
 
 ## Align the Checkout
 
-- Fast-forward the local default to `origin/<default>`.
+- Fast-forward local default to `origin/<default>`.
 - Resolve a stale or divergent default by rebase or reset before branching.
 - Branch from the synced default.
 
 ## Staleness Poisons Conclusions
 
-- Recheck conclusions drawn from a materially stale checkout against the fresh tree.
+- Recheck materially stale conclusions on the fresh tree.
 - If the task references missing files, skills or steps, fetch and re-derive.
 
 ## Working Against a Pinned Ref
