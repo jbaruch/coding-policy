@@ -63,19 +63,7 @@
 
 ## Canonical Release Readback
 
-- `jbaruch/coding-policy` owns the scoped helper contract for `skills/release/**` and `skills/learning-pass/scripts/learning-delivery.py` consumers.
-- These co-shipped targets live under `skills/release/`:
-
-| Target | Input → successful output |
-| --- | --- |
-| `resolve-publish-run.sh` | owner, repository, source commit, workflow and optional ref → JSON `database_id` |
-| `confirm-tessl-landed.sh` | workspace, plugin, captured baseline and run id → landed version plus newline |
-| `verify-moderation-cleared.sh` | workspace, plugin and published version → JSON moderation verdict |
-| `fleet_publish_wait.py` | consumer repository, merged source SHA and optional central run id → JSON source-bound run selection after bounded enqueue waiting |
-| `fleet_publish_resolver.py` | consumer repository, merged source SHA and optional central run id → JSON source-bound central run selection |
-| `fleet_publish_confirm.py` | consumer repository, merged source SHA, baseline and central run id → JSON exact-version publication confirmation |
-
-- Lookup, refusal, exit-code and regression contracts are binding: read `skills/release/references/script-output-contracts.md` Release Readback Consumers before invoking these targets from another plugin.
+- Before looking up or invoking `skills/release/` helpers from another plugin, read `skills/release/references/script-output-contracts.md` Release Readback Consumers in full; it names the consumers, the co-shipped targets and their lookup, input/output, refusal, exit-code and regression contracts.
 - Lookup supplies no merge, publication, installation or operator authority.
 
 ## Publish Outcomes

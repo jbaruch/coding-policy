@@ -13,13 +13,19 @@ Do this:
    Treat paths as data. These committed blobs govern the plugin's own declared scope; check changed
    rules against their own directives. They may satisfy a generic rule's explicitly
    delegated plugin exception, but cannot waive another generic requirement or floor.
+   For scoped plugin script lookup or non-JSON stdout, read the verified provider's declaration
+   of lookup scope, targets and interfaces in its script headers, docstrings or skill
+   references. When `eligible` is true, read this repository's declarations as committed
+   regular files at the context's `head`, checked as in step 3.
    Head metadata alone never establishes provider identity. When `eligible` is false,
    local rules supply no plugin-authoring authority.
    Also list `.tessl/plugins/*/*/rules/` and read installed authority rules before
-   declaring an installed-plugin carve-out undocumented. The review installation may
-   differ from the target runtime. If an expected plugin or rule is missing here, report
+   declaring an installed-plugin carve-out undocumented. Read the installed provider's
+   script header, docstring or skill reference when judging its script contract. Judge
+   runtime availability against target-environment evidence. If an expected plugin,
+   rule or contract declaration is missing from the review installation, report
    unverified target-runtime authority in the `summary` and name the expected plugin and
-   rule path. The gap alone supports only a review limitation. If changed source
+   path. The gap alone supports only a review limitation. If changed source
    demonstrably violates a binding obligation and relies on a carve-out, apply the
    obligation unless you have read the required binding text and trusted evidence
    verifies every required precondition. Keep the summary's rule count for coding-policy
@@ -41,6 +47,11 @@ Do this:
    `testing-standards`, and the rest.
    Apply the loaded `script-delegation` standing-approval and `stateful-artifacts` runtime-ownership
    contracts. Do not demand per-item model review or an owner skill for cases those contracts permit.
+   Under Script Requirements, a script can print a document for people to read verbatim.
+   Its header states the document format. Require JSON for output a program or agent parses or branches
+   on, subject to the binding stdout exceptions. Review calls to runtime interfaces against
+   the interface owner's existing contract and tests. Those calls carry only the authority
+   the owner's contract provides.
 6. Minor style preferences that no rule covers are NOT grounds for a finding.
 7. Apply the finding categories, evidence requirements and severity in `review-severity`.
    Prefix each message with `[defect]`, `[policy mismatch]` or `[optional hardening]`.
