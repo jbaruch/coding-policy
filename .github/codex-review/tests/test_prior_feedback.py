@@ -58,7 +58,7 @@ def marked(text, blocking):
 
 def stamped(body, sha="b" * 40):
     """Prefix body with the sha binding line, as post-review.sh does."""
-    return f"<!-- codex-policy-sha: {sha} -->\n\n{body}"
+    return f"<!-- codex-policy-sha schema_version=2 {sha} -->\n\n{body}"
 
 
 def build(groups, login=FLEET):
@@ -293,7 +293,7 @@ class FeedbackTests(unittest.TestCase):
         """Sha binding on the second line (not first) is not recognized; head gets a first review."""
         sha = "b" * 40
         # First line is blank; sha marker appears on the second line — not canonical.
-        body = f"\n<!-- codex-policy-sha: {sha} -->\n\n{marked('text', [])}"
+        body = f"\n<!-- codex-policy-sha schema_version=2 {sha} -->\n\n{marked('text', [])}"
         rc, out, err = run([row(body)])
         self.assertEqual(rc, 0)
         self.assertIsNone(json.loads(out)["last_review"])
@@ -303,7 +303,7 @@ class FeedbackTests(unittest.TestCase):
         """Body sha binding disagrees with GraphQL commit_id (GitHub reassignment per issue #906)."""
         # commit_id in REST row = "b" * 40, but body was stamped with old_sha (prior commit).
         old_sha = "e4fdbad8a200395079f913ee872d342e9315bca3"
-        body = f"<!-- codex-policy-sha: {old_sha} -->\n\n{marked('text', [])}"
+        body = f"<!-- codex-policy-sha schema_version=2 {old_sha} -->\n\n{marked('text', [])}"
         rc, out, err = run([row(body)])  # row() uses commit="b" * 40 by default
         self.assertEqual(rc, 0)
         self.assertIsNone(json.loads(out)["last_review"])

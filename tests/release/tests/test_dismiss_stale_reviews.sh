@@ -330,7 +330,7 @@ t_own_identity_migration() {
           : > "$DISMISS_LOG"
           MOCK_REVIEWS_BODY=$(jq -nc --argjson legacy "$legacy" --arg state "$state" --arg sha "$sha" --arg submitted "$submitted" --arg who "$who" \
             '[$legacy, {id:904,state:$state,commit_id:$sha,submitted_at:$submitted,user:{login:$who},
-               body: (if $state == "APPROVED" and $sha == "bbb" then "<!-- codex-policy-sha: bbb -->" else null end)}]') || return 1
+               body: (if $state == "APPROVED" and $sha == "bbb" then "<!-- codex-policy-sha schema_version=2 bbb -->" else null end)}]') || return 1
           out=$(main jbaruch coding-policy 1) || return 1
           if [[ "$state/$sha/$submitted/$who" == 'APPROVED/bbb/2026-10-20T02:00:00Z/coding-policy-fleet-reviewer[bot]' ]]; then
             assert_eq "migration dismissed only legacy" '903' "$(jq -r '.dismissed | map(.review_id) | join(",")' <<<"$out")" || return 1
@@ -378,7 +378,7 @@ t_migration_sweeps_only_legacy_requests() {
     {"id":913,"state":"CHANGES_REQUESTED","commit_id":"aaa","submitted_at":"2026-10-20T01:00:00Z","user":{"login":"coding-policy-fleet-reviewer[bot]"}},
     {"id":914,"state":"CHANGES_REQUESTED","commit_id":"bbb","submitted_at":"2026-10-20T01:00:00Z","user":{"login":"human-reviewer"}},
     {"id":915,"state":"CHANGES_REQUESTED","commit_id":"bbb","submitted_at":"2026-10-20T01:00:00Z","user":{"login":"jbaruch-claude-reviewer[bot]"}},
-    {"id":916,"state":"APPROVED","commit_id":"bbb","submitted_at":"2026-10-20T02:00:00Z","user":{"login":"coding-policy-fleet-reviewer[bot]"},"body":"<!-- codex-policy-sha: bbb -->"}
+    {"id":916,"state":"APPROVED","commit_id":"bbb","submitted_at":"2026-10-20T02:00:00Z","user":{"login":"coding-policy-fleet-reviewer[bot]"},"body":"<!-- codex-policy-sha schema_version=2 bbb -->"}
   ]'
   local out
   out=$(main jbaruch coding-policy 1) || return 1
@@ -395,7 +395,7 @@ t_migration_holds_when_head_advances_during_app_fetch() {
   local MOCK_PR_BODY='{"state":"open","head":{"sha":"bbb"}}'
   local MOCK_REVIEWS_BODY='[
     {"id":921,"state":"CHANGES_REQUESTED","commit_id":"aaa","submitted_at":"2026-10-20T01:00:00Z","user":{"login":"github-actions[bot]"}},
-    {"id":922,"state":"APPROVED","commit_id":"bbb","submitted_at":"2026-10-20T02:00:00Z","user":{"login":"coding-policy-fleet-reviewer[bot]"},"body":"<!-- codex-policy-sha: bbb -->"}
+    {"id":922,"state":"APPROVED","commit_id":"bbb","submitted_at":"2026-10-20T02:00:00Z","user":{"login":"coding-policy-fleet-reviewer[bot]"},"body":"<!-- codex-policy-sha schema_version=2 bbb -->"}
   ]'
   local out rc MOCK_APP_FETCH_LOG
   MOCK_APP_FETCH_LOG=$(mktemp) || return 1
@@ -414,7 +414,7 @@ t_migration_stops_when_head_advances_between_puts() {
   local MOCK_REVIEWS_BODY='[
     {"id":931,"state":"CHANGES_REQUESTED","commit_id":"aaa","submitted_at":"2026-10-19T01:00:00Z","user":{"login":"github-actions[bot]"}},
     {"id":932,"state":"CHANGES_REQUESTED","commit_id":"aaa","submitted_at":"2026-10-20T01:00:00Z","user":{"login":"github-actions[bot]"}},
-    {"id":933,"state":"APPROVED","commit_id":"bbb","submitted_at":"2026-10-20T02:00:00Z","user":{"login":"coding-policy-fleet-reviewer[bot]"},"body":"<!-- codex-policy-sha: bbb -->"}
+    {"id":933,"state":"APPROVED","commit_id":"bbb","submitted_at":"2026-10-20T02:00:00Z","user":{"login":"coding-policy-fleet-reviewer[bot]"},"body":"<!-- codex-policy-sha schema_version=2 bbb -->"}
   ]'
   local out
   out=$(MOCK_HEAD_ADVANCES_AFTER_PUT=1 main jbaruch coding-policy 1) || return 1

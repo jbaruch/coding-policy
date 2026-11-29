@@ -99,7 +99,7 @@ t_pass() {
   # the load indicator from the summary. The sha line must be the exact first line.
   local body sha_line_re
   body=$(jq -r .body "$GH_CAPTURE")
-  sha_line_re="^<!-- codex-policy-sha: ${REVIEWED_SHA} -->$"
+  sha_line_re="^<!-- codex-policy-sha schema_version=2 ${REVIEWED_SHA} -->$"
   [[ "$(printf '%s' "$body" | head -1)" =~ $sha_line_re ]] || { bad "pass: first line is the sha binding line"; rm -rf "$dir"; return; }
   [[ "$body" == *"Policy loaded: "* ]]                      || { bad "pass: body contains the load indicator"; rm -rf "$dir"; return; }
   marker_is '[]'                                              || { bad "pass: body ends with an empty blocker marker"; rm -rf "$dir"; return; }
@@ -245,7 +245,7 @@ t_missing_or_invalid_source() {
 review_page() {
   jq -cn --arg login "$1" --arg state "$2" --arg commit "$3" \
     '[{"id":1,"user":{"login":$login},"state":$state,"commit_id":$commit,
-       "body":("<!-- codex-policy-sha: " + $commit + " -->\n\nearlier verdict")}]'
+       "body":("<!-- codex-policy-sha schema_version=2 " + $commit + " -->\n\nearlier verdict")}]'
 }
 
 # Historical and automatic dismissal messages for review 1.
@@ -395,15 +395,13 @@ t_sha_in_body() {
   local body first_line expected_sha_line
   body=$(jq -r .body "$GH_CAPTURE")
   first_line=$(printf '%s' "$body" | head -1)
-  expected_sha_line="<!-- codex-policy-sha: ${REVIEWED_SHA} -->"
+  expected_sha_line="<!-- codex-policy-sha schema_version=2 ${REVIEWED_SHA} -->"
   [[ "$first_line" == "$expected_sha_line" ]] || { bad "sha_in_body: first line must be sha binding (got '$first_line')"; rm -rf "$dir"; return; }
   ok "every posted review body begins with the sha binding line"
   rm -rf "$dir"
 }
 
-# --- reassigned review: commit_id match + wrong body sha does NOT suppress posting ---
-# GitHub reassigns old review's commit_id to the new head (issue #906). The body
-# still carries the old sha. head_reviewed() must NOT treat this as "already reviewed".
+# The latest review is unbound, even if an earlier approval still matches the head.
 t_reassigned_not_deduped() {
   local dir; dir=$(mktemp -d) || { bad "reassigned: mktemp -d failed"; return; }
   GH_CAPTURE="$dir/payload.json"
@@ -411,14 +409,17 @@ t_reassigned_not_deduped() {
   local old_sha="e4fdbad8a200395079f913ee872d342e9315bca3"
   MOCK_REVIEWS=$(jq -cn --arg login "$REVIEWER_LOGIN" --arg sha "$REVIEWED_SHA" --arg old "$old_sha" \
     '[{"id":6030736547,"user":{"login":$login},"state":"APPROVED","commit_id":$sha,
-       "body":("<!-- codex-policy-sha: " + $old + " -->\n\nPolicy loaded: 20 rules pass.\n\n<!-- coding-policy-blockers {\"schema_version\":1,\"blocking\":[]} -->")}]')
+       "submitted_at":"2026-11-24T06:10:00Z",
+       "body":("<!-- codex-policy-sha schema_version=2 " + $old + " -->\n\nPolicy loaded: 20 rules pass.\n\n<!-- coding-policy-blockers {\"schema_version\":1,\"blocking\":[]} -->")},
+      {"id":6030736546,"user":{"login":$login},"state":"APPROVED","commit_id":$sha,
+       "submitted_at":"2026-11-24T06:00:00Z","body":("<!-- codex-policy-sha schema_version=2 " + $sha + " -->")}]')
   printf '{"summary":"Policy loaded: 20 rules pass.","findings":[]}' > "$dir/final.json"
   local out; out=$(run_main owner repo 1 "$dir/final.json") || { MOCK_REVIEWS='[]'; bad "reassigned: exit 0"; rm -rf "$dir"; return; }
   MOCK_REVIEWS='[]'
   local state commit
   state=$(jq -r .state <<<"$out"); commit=$(jq -r .commit_id "$GH_CAPTURE" 2>/dev/null)
   if [[ "$state" == "posted" && "$commit" == "$REVIEWED_SHA" ]]; then
-    ok "reassigned review (body sha != commit_id) does not suppress posting"
+    ok "latest reassigned verdict permits posting despite an earlier bound approval"
   else
     bad "reassigned review must not suppress post (state=$state, commit=$commit)"
   fi

@@ -100,7 +100,7 @@ def last_review(review, login):
         raise ValueError(f"{url} ends with a malformed blocker marker; its final line must be "
                          f"'{MARKER}{{\"schema_version\":1,\"blocking\":[<blocking finding objects>]}} -->'")
     first_line = node["body"].split("\n", 1)[0]
-    m = re.fullmatch(r"<!-- codex-policy-sha: ([0-9a-f]{40}) -->", first_line)
+    m = re.fullmatch(r"<!-- codex-policy-sha schema_version=2 ([0-9a-f]{40}) -->", first_line)
     body_sha = m.group(1) if m else None
     graphql_oid = (commit or {}).get("oid")
     if body_sha is None or body_sha != graphql_oid:

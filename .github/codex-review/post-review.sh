@@ -6,8 +6,10 @@
 # review whose body carries the summary and every finding. Findings ride in
 # the review body rather than as inline comments so an off-diff line can never
 # trigger the HTTP 422 that would cascade-fail the whole review. The first line
-# binds the verdict to the analyzed commit as `<!-- codex-policy-sha: SHA -->`.
-# The final line is
+# is the v2 envelope: `<!-- codex-policy-sha schema_version=2 SHA -->`, with a
+# full lower-case Git SHA. The v1 body had no source binding. Historical v1
+# bodies remain readable as feedback, never current approvals. The final line
+# retains the v1 blocker payload for existing feedback readers:
 # `<!-- coding-policy-blockers {"schema_version":1,"blocking":[...]} -->`, the
 # blocking finding objects as compact JSON with `<` and `>` escaped. This script writes the marker;
 # prior-feedback.py reads it.
@@ -69,10 +71,7 @@ head_reviewed() {
   fi
   if ! reviewed=$(jq -s --arg who "$REVIEWER_LOGIN" --arg sha "$reviewed_sha" \
       "$(review_lanes_jq)"'
-      [(add // [])[] | select(.user.login == $who
-        and (.state | IN("APPROVED", "COMMENTED", "CHANGES_REQUESTED", "DISMISSED"))
-        and policy_review_at($sha))]
-      | max_by(.submitted_at) | . != null and .state != "DISMISSED"' <<<"$reviews"); then
+      (add // []) | latest_policy_review($who) | live_policy_review($sha)' <<<"$reviews"); then
     echo "error: the review list for ${owner}/${repo}#${pr} is not the expected JSON; nothing was posted — retry, and inspect the GitHub API response if it persists" >&2
     exit 1
   fi
@@ -172,7 +171,7 @@ main() {
   body="${body}"$'\n\n'"${marker}"
   # Prefix with the analyzed-SHA binding line so dedup and release checks can
   # verify the reviewed commit even when GitHub later reassigns commit_id.
-  body="<!-- codex-policy-sha: ${reviewed_sha} -->"$'\n\n'"${body}"
+  body="<!-- codex-policy-sha schema_version=2 ${reviewed_sha} -->"$'\n\n'"${body}"
 
   # A pass is APPROVE when the token can approve (a GitHub App); a token that
   # cannot approve (github-actions[bot] — HTTP 422) falls back to COMMENT so the

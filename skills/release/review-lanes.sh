@@ -27,7 +27,7 @@ def quality_review_at($head):
 def live_quality_review($head):
   (.state | IN("APPROVED", "COMMENTED", "CHANGES_REQUESTED"))
   and quality_review_at($head);
-def policy_sha_line($head): "<!-- codex-policy-sha: " + $head + " -->";
+def policy_sha_line($head): "<!-- codex-policy-sha schema_version=2 " + $head + " -->";
 def policy_review_at($head):
   .commit_id == $head
   and (.body | type == "string")
@@ -36,6 +36,12 @@ def in_review_lane($lane):
   if $lane == "quality" then is_quality_review
   elif $lane == "policy" then (is_quality_review | not)
   else error("unknown review lane: " + $lane) end;
+def latest_policy_review($login):
+  map(select(.user.login == $login and in_review_lane("policy")
+    and (.state | IN("APPROVED", "COMMENTED", "CHANGES_REQUESTED", "DISMISSED"))))
+  | max_by(.submitted_at);
+def live_policy_review($head):
+  (.state | IN("APPROVED", "COMMENTED", "CHANGES_REQUESTED")) and policy_review_at($head);
 JQ
 }
 
