@@ -103,12 +103,10 @@ main() {
           *) echo "error: unexpected quality state for ${full}#${number} — reinstall the matching coding-policy release helpers and retry" >&2; return 2 ;;
         esac
       else
-        # A dismissed latest policy verdict reopens the head for review.
+        # A dismissed or unbound latest verdict reopens the head for review.
         reviewed=$(jq -s --arg who "$REVIEWER_LOGIN" --arg sha "$head" \
-          "$(review_lanes_jq)"' [(add // [])[] | select(.user.login == $who and .commit_id == $sha
-            and (.state | IN("APPROVED", "COMMENTED", "CHANGES_REQUESTED", "DISMISSED"))
-            and in_review_lane("policy"))]
-          | max_by(.submitted_at) | . != null and .state != "DISMISSED"' <<<"$reviews_json")
+          "$(review_lanes_jq)"'
+          (add // []) | latest_policy_review($who) | live_policy_review($sha)' <<<"$reviews_json")
         [[ "$reviewed" == "true" ]] && continue
       fi
 

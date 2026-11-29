@@ -53,7 +53,7 @@ gh() {
   if [[ "${1:-}" == "api" && "$*" == */reviews* ]]; then
     local payload; payload=$(cat)
     if [[ -n "$MOCK_PERSISTED" ]]; then
-      jq -c --arg login "$REVIEWER_LOGIN" '[{id: 2, user: {login: $login}, commit_id,
+      jq -c --arg login "$REVIEWER_LOGIN" '[{id: 2, user: {login: $login}, commit_id, body,
         state: {APPROVE: "APPROVED", REQUEST_CHANGES: "CHANGES_REQUESTED", COMMENT: "COMMENTED"}[.event]}]' \
         <<<"$payload" >> "$MOCK_PERSISTED"
       echo "gh: Bad Gateway (HTTP 502)" >&2
@@ -95,16 +95,15 @@ t_pass() {
   [[ "$(jq -r .event "$GH_CAPTURE")" == "APPROVE" ]]         || { bad "pass: payload event APPROVE"; rm -rf "$dir"; return; }
   [[ "$(jq -r .commit_id "$GH_CAPTURE")" == "$REVIEWED_SHA" ]] || { bad "pass: a newer head must not inherit approval"; rm -rf "$dir"; return; }
   [[ "$(jq -r .head_sha <<<"$out")" == "$REVIEWED_SHA" ]] || { bad "pass: receipt must identify analyzed source"; rm -rf "$dir"; return; }
-  # Assert the body begins with the load indicator (schema contract), not merely
-  # that some line within it does — `grep -E "^..."` anchors per line, so a
-  # preamble line before the summary would pass it. Here `=~` matches against the
-  # whole body string (not line by line), so the pattern's leading `^` anchors to
-  # the body's start.
-  local body indicator_re='^Policy loaded: [0-9]+ rule files'
+  # Assert the body is prefixed with the sha binding line (schema contract), then
+  # the load indicator from the summary. The sha line must be the exact first line.
+  local body sha_line_re
   body=$(jq -r .body "$GH_CAPTURE")
-  [[ "$body" =~ $indicator_re ]]                              || { bad "pass: body begins with the load indicator"; rm -rf "$dir"; return; }
+  sha_line_re="^<!-- codex-policy-sha schema_version=2 ${REVIEWED_SHA} -->$"
+  [[ "$(printf '%s' "$body" | head -1)" =~ $sha_line_re ]] || { bad "pass: first line is the sha binding line"; rm -rf "$dir"; return; }
+  [[ "$body" == *"Policy loaded: "* ]]                      || { bad "pass: body contains the load indicator"; rm -rf "$dir"; return; }
   marker_is '[]'                                              || { bad "pass: body ends with an empty blocker marker"; rm -rf "$dir"; return; }
-  ok "no findings -> APPROVE, summary body, 0 findings"
+  ok "no findings -> APPROVE, sha line first, summary body, 0 findings"
   rm -rf "$dir"
 }
 
@@ -242,9 +241,11 @@ t_missing_or_invalid_source() {
 }
 
 # One review by <login> in <state> on <commit>, as the lookup's only page.
+# Body includes the sha-binding prefix so head_reviewed() recognises it.
 review_page() {
   jq -cn --arg login "$1" --arg state "$2" --arg commit "$3" \
-    '[{"id":1,"user":{"login":$login},"state":$state,"commit_id":$commit,"body":"earlier verdict"}]'
+    '[{"id":1,"user":{"login":$login},"state":$state,"commit_id":$commit,
+       "body":("<!-- codex-policy-sha schema_version=2 " + $commit + " -->\n\nearlier verdict")}]'
 }
 
 # Historical and automatic dismissal messages for review 1.
@@ -380,7 +381,54 @@ t_missing_reviewer_login() {
   rm -rf "$dir"
 }
 
+# --- sha binding: first line of every posted body is the analyzed-commit marker ---
+# Covers the publisher side of issue #906: review 6030736547 was submitted for
+# e4fdbad8a200395079f913ee872d342e9315bca3; GitHub later attributed it to
+# 3673d50329619f31d86b1f92411bc1a746ef9891. The sha line in the body lets dedup
+# and release checks verify the reviewed commit regardless of commit_id assignment.
+t_sha_in_body() {
+  local dir; dir=$(mktemp -d) || { bad "sha_in_body: mktemp -d failed"; return; }
+  GH_CAPTURE="$dir/payload.json"; MOCK_422_ON_APPROVE=0
+  printf '{"summary":"Policy loaded: 20 rules pass.","findings":[]}' > "$dir/final.json"
+  local out; out=$(run_main owner repo 1 "$dir/final.json")
+  local rc=$?; [[ $rc -eq 0 ]] || { bad "sha_in_body: exit 0 (rc=$rc)"; rm -rf "$dir"; return; }
+  local body first_line expected_sha_line
+  body=$(jq -r .body "$GH_CAPTURE")
+  first_line=$(printf '%s' "$body" | head -1)
+  expected_sha_line="<!-- codex-policy-sha schema_version=2 ${REVIEWED_SHA} -->"
+  [[ "$first_line" == "$expected_sha_line" ]] || { bad "sha_in_body: first line must be sha binding (got '$first_line')"; rm -rf "$dir"; return; }
+  ok "every posted review body begins with the sha binding line"
+  rm -rf "$dir"
+}
+
+# The latest review is unbound, even if an earlier approval still matches the head.
+t_reassigned_not_deduped() {
+  local dir; dir=$(mktemp -d) || { bad "reassigned: mktemp -d failed"; return; }
+  GH_CAPTURE="$dir/payload.json"
+  # Review has commit_id == REVIEWED_SHA (GitHub reassigned it) but body has the OLD sha.
+  local old_sha="e4fdbad8a200395079f913ee872d342e9315bca3"
+  MOCK_REVIEWS=$(jq -cn --arg login "$REVIEWER_LOGIN" --arg sha "$REVIEWED_SHA" --arg old "$old_sha" \
+    '[{"id":6030736547,"user":{"login":$login},"state":"APPROVED","commit_id":$sha,
+       "submitted_at":"2026-11-24T06:10:00Z",
+       "body":("<!-- codex-policy-sha schema_version=2 " + $old + " -->\n\nPolicy loaded: 20 rules pass.\n\n<!-- coding-policy-blockers {\"schema_version\":1,\"blocking\":[]} -->")},
+      {"id":6030736546,"user":{"login":$login},"state":"APPROVED","commit_id":$sha,
+       "submitted_at":"2026-11-24T06:00:00Z","body":("<!-- codex-policy-sha schema_version=2 " + $sha + " -->")}]')
+  printf '{"summary":"Policy loaded: 20 rules pass.","findings":[]}' > "$dir/final.json"
+  local out; out=$(run_main owner repo 1 "$dir/final.json") || { MOCK_REVIEWS='[]'; bad "reassigned: exit 0"; rm -rf "$dir"; return; }
+  MOCK_REVIEWS='[]'
+  local state commit
+  state=$(jq -r .state <<<"$out"); commit=$(jq -r .commit_id "$GH_CAPTURE" 2>/dev/null)
+  if [[ "$state" == "posted" && "$commit" == "$REVIEWED_SHA" ]]; then
+    ok "latest reassigned verdict permits posting despite an earlier bound approval"
+  else
+    bad "reassigned review must not suppress post (state=$state, commit=$commit)"
+  fi
+  rm -rf "$dir"
+}
+
 echo "== post-review.sh tests =="
+t_sha_in_body
+t_reassigned_not_deduped
 t_pass
 t_pass_422_fallback
 t_blocking

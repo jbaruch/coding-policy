@@ -8,7 +8,23 @@ The policy reviewer reviews the PR diff against the in-tree `rules/*.md` and pos
 
 Both derive the review event from per-finding severity (`rules/review-severity.md`; `.github/codex-review/post-review.sh` header) — any blocking finding posts `REQUEST_CHANGES`; nonblocking results approve with any advisory notes included, falling back to `COMMENT` only when GitHub forbids approval.
 
-When the posting identity already has a live verdict on the head, a later run posts nothing and exits 0. A dismissed review permits a fresh review on the same head. A failed review lookup fails the run without posting (`.github/codex-review/post-review.sh` header).
+### Policy review record
+
+Coding Policy owns the review-body format. The trusted publisher
+`.github/codex-review/post-review.sh` writes schema version 2 with
+`<!-- codex-policy-sha schema_version=2 SHA -->` as the exact first line.
+`SHA` is the full lowercase commit SHA supplied by the review job. The
+version 1 body has no first-line source binding. The separate final-line
+`coding-policy-blockers` payload stays at schema version 1, so older history
+readers can still parse it. New readers preserve historical feedback without
+using an unbound body to narrow a review or approve a merge.
+
+The publisher, fleet backstop and release gate select the latest verdict for
+the relevant posting identity before checking its source. Only a live version 2
+verdict with a body SHA matching both GitHub's attribution and the intended head
+counts for deduplication or release. A dismissed, legacy, unknown-version or
+mismatched verdict allows a fresh review. A failed publisher lookup stops the
+run without posting. Older reviews are not rewritten.
 
 ### A. coding-policy's own PRs — in-repo `review-codex.yml`
 

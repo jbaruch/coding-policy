@@ -5,8 +5,11 @@
 # shaped by .github/codex-review/schema.json) and submits ONE pull-request
 # review whose body carries the summary and every finding. Findings ride in
 # the review body rather than as inline comments so an off-diff line can never
-# trigger the HTTP 422 that would cascade-fail the whole review. The body's
-# final line on every verdict is
+# trigger the HTTP 422 that would cascade-fail the whole review. The first line
+# is the v2 envelope: `<!-- codex-policy-sha schema_version=2 SHA -->`, with a
+# full lower-case Git SHA. The v1 body had no source binding. Historical v1
+# bodies remain readable as feedback, never current approvals. The final line
+# retains the v1 blocker payload for existing feedback readers:
 # `<!-- coding-policy-blockers {"schema_version":1,"blocking":[...]} -->`, the
 # blocking finding objects as compact JSON with `<` and `>` escaped. This script writes the marker;
 # prior-feedback.py reads it.
@@ -43,6 +46,18 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 2
 fi
 
+# Load the shared lane helper so head_reviewed() can call policy_review_at.
+case "${BASH_SOURCE[0]}" in
+  */*) _post_review_dir="${BASH_SOURCE[0]%/*}" ;;
+  *) _post_review_dir=. ;;
+esac
+_lanes_sh="${_post_review_dir}/../../skills/release/review-lanes.sh"
+# shellcheck source=skills/release/review-lanes.sh
+if ! source "$_lanes_sh"; then
+  echo "error: cannot load ${_lanes_sh} — restore the complete coding-policy checkout, then retry" >&2
+  exit 2
+fi
+
 # Whether REVIEWER_LOGIN already posted a verdict on the head: return 0 when it
 # did, 1 when it did not. A failed lookup exits 1: "unknown" must never read as
 # "not reviewed".
@@ -54,10 +69,9 @@ head_reviewed() {
     echo "error: could not list the reviews on ${owner}/${repo}#${pr}, so whether ${reviewed_sha} already has a verdict is unknown; nothing was posted — retry once the GitHub API answers" >&2
     exit 1
   fi
-  if ! reviewed=$(jq -s --arg who "$REVIEWER_LOGIN" --arg sha "$reviewed_sha" '
-      [(add // [])[] | select(.user.login == $who and .commit_id == $sha
-        and (.state | IN("APPROVED", "COMMENTED", "CHANGES_REQUESTED", "DISMISSED")))]
-      | max_by(.submitted_at) | . != null and .state != "DISMISSED"' <<<"$reviews"); then
+  if ! reviewed=$(jq -s --arg who "$REVIEWER_LOGIN" --arg sha "$reviewed_sha" \
+      "$(review_lanes_jq)"'
+      (add // []) | latest_policy_review($who) | live_policy_review($sha)' <<<"$reviews"); then
     echo "error: the review list for ${owner}/${repo}#${pr} is not the expected JSON; nothing was posted — retry, and inspect the GitHub API response if it persists" >&2
     exit 1
   fi
@@ -155,6 +169,9 @@ main() {
   # Escaped `<` and `>` keep message text from closing the comment early.
   marker=$(jq -r '{schema_version: 1, blocking: .} | tojson | gsub("<"; "\\u003c") | gsub(">"; "\\u003e") | "<!-- coding-policy-blockers \(.) -->"' <<<"$blocking")
   body="${body}"$'\n\n'"${marker}"
+  # Prefix with the analyzed-SHA binding line so dedup and release checks can
+  # verify the reviewed commit even when GitHub later reassigns commit_id.
+  body="<!-- codex-policy-sha schema_version=2 ${reviewed_sha} -->"$'\n\n'"${body}"
 
   # A pass is APPROVE when the token can approve (a GitHub App); a token that
   # cannot approve (github-actions[bot] — HTTP 422) falls back to COMMENT so the

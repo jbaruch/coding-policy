@@ -124,7 +124,8 @@ EOF
   chmod +x "$bin"/*
 
   # Fleet prompt/schema + the shared drivers all live under .github/codex-review.
-  mkdir -p "$central/.github/codex-review"
+  mkdir -p "$central/.github/codex-review" "$central/skills/release"
+  cp "$(dirname "$SCRIPT")/../../skills/release/review-lanes.sh" "$central/skills/release/"
   cp "$(dirname "$SCRIPT")/../reviewer_failure.py" "$central/.github/reviewer_failure.py"
   cp "$(dirname "$SCRIPT")/fleet-manifests.py" "$(dirname "$SCRIPT")/post-review.sh" \
     "$(dirname "$SCRIPT")/assert-no-secret-leak.sh" "$central/.github/codex-review/"

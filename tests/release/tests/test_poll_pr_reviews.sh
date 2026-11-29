@@ -394,7 +394,7 @@ t_latest_review_by_changes_requested_not_masked_by_later_other_login() {
 
 t_main_surfaces_fleet_app_review_as_codex() {
   MOCK_MERGE_STATE=clean
-  MOCK_REVIEWS_BODY='[{"id":1,"user":{"login":"coding-policy-fleet-reviewer[bot]"},"state":"APPROVED","submitted_at":"2026-07-21T05:15:00Z","commit_id":"'"$HEAD_SHA"'"}]'
+  MOCK_REVIEWS_BODY='[{"id":1,"user":{"login":"coding-policy-fleet-reviewer[bot]"},"state":"APPROVED","submitted_at":"2026-07-21T05:15:00Z","commit_id":"'"$HEAD_SHA"'","body":"<!-- codex-policy-sha schema_version=2 '"$HEAD_SHA"' -->"}]'
   local out state
   out=$(main "owner" "repo" "1")
   state=$(echo "$out" | jq -r '.reviews.codex.state')
@@ -449,7 +449,7 @@ t_latest_review_by_normalizes_pending_to_none() {
 # A verdict on the current head passes through unchanged, flagged not-stale.
 t_resolve_against_head_fresh_passes_through() {
   local review out state stale
-  review='{"state":"APPROVED","submitted_at":"2026-07-25T10:00:00Z","body":"ok","commit_id":"'"$HEAD_SHA"'"}'
+  review='{"state":"APPROVED","submitted_at":"2026-07-25T10:00:00Z","body":"<!-- codex-policy-sha schema_version=2 '"$HEAD_SHA"' -->","commit_id":"'"$HEAD_SHA"'"}'
   out=$(resolve_review_against_head "$review" "$HEAD_SHA")
   state=$(echo "$out" | jq -r '.state')
   stale=$(echo "$out" | jq -r '.stale')
@@ -472,6 +472,17 @@ t_resolve_against_head_stale_collapses_to_none() {
   assert_eq "stale review flagged stale"    "true"                "$stale"  || return 1
   assert_eq "stale verdict body kept"       "reviewed old code"   "$body"   || return 1
   assert_eq "stale verdict commit kept"     "$OLD_SHA"            "$commit"
+}
+
+# GitHub may reattach an old review to a new commit. The trusted publisher's
+# first line records which revision it actually reviewed.
+t_reattributed_policy_approval_stays_pending() {
+  local review out
+  review=$(jq -cn --arg head "$HEAD_SHA" --arg old "$OLD_SHA" '
+    {state:"APPROVED", submitted_at:"2026-07-25T09:00:00Z", commit_id:$head,
+     body:"<!-- codex-policy-sha schema_version=2 \($old) -->"}') || return 1
+  out=$(resolve_review_against_head "$review" "$HEAD_SHA") || return 1
+  assert_eq "reattributed approval is stale" "none:true" "$(jq -r '[.state,.stale] | join(":")' <<<"$out")"
 }
 
 # A genuinely-absent review (never posted) stays none, stale=false — an agent
@@ -503,7 +514,7 @@ t_main_stale_review_collapses_to_none() {
 # A fresh verdict (commit_id == head) surfaces normally.
 t_main_fresh_review_surfaces_state() {
   MOCK_MERGE_STATE=clean
-  MOCK_REVIEWS_BODY='[{"id":1,"user":{"login":"github-actions[bot]"},"state":"APPROVED","submitted_at":"2026-07-25T10:00:00Z","body":"ok","commit_id":"'"$HEAD_SHA"'"}]'
+  MOCK_REVIEWS_BODY='[{"id":1,"user":{"login":"github-actions[bot]"},"state":"APPROVED","submitted_at":"2026-07-25T10:00:00Z","body":"<!-- codex-policy-sha schema_version=2 '"$HEAD_SHA"' -->","commit_id":"'"$HEAD_SHA"'"}]'
   local out state stale
   out=$(main "owner" "repo" "1")
   state=$(echo "$out" | jq -r '.reviews.codex.state')
@@ -523,7 +534,7 @@ t_main_dismissal_requires_fresh_verdict() {
     assert_eq "dismissal leaves policy pending" "none" "$(jq -r '.reviews.codex.state' <<<"$out")" || return 1
     assert_eq "dismissed body stays readable" "blocking" "$(jq -r '.review_bodies[0].body' <<<"$out")" || return 1
   done
-  MOCK_REVIEWS_BODY=$(jq --arg head "$HEAD_SHA" '. + [{id:502,user:{login:"coding-policy-fleet-reviewer[bot]"},state:"APPROVED",submitted_at:"2026-07-25T11:00:00Z",body:"clean",commit_id:$head}]' <<<"$MOCK_REVIEWS_BODY")
+  MOCK_REVIEWS_BODY=$(jq --arg head "$HEAD_SHA" '. + [{id:502,user:{login:"coding-policy-fleet-reviewer[bot]"},state:"APPROVED",submitted_at:"2026-07-25T11:00:00Z",body:("<!-- codex-policy-sha schema_version=2 " + $head + " -->"),commit_id:$head}]' <<<"$MOCK_REVIEWS_BODY")
   out=$(main owner repo 1) || return 1
   assert_eq "fresh verdict on the same head" "APPROVED" "$(jq -r '.reviews.codex.state' <<<"$out")"
 }
@@ -618,12 +629,14 @@ t_main_reads_inline_bodies_and_replies_from_every_page() {
 
 t_main_reads_every_review_body_without_changing_bot_verdicts() {
   local MOCK_MERGE_STATE=clean MOCK_COMMENTS_BODY='[]' MOCK_TIMELINE_BODY='[]'
-  local MOCK_REVIEWS_BODY='[{"id":1,"user":{"login":"github-actions[bot]"},"state":"COMMENTED","body":"Policy clear","commit_id":"'"$HEAD_SHA"'","submitted_at":"2026-10-07T00:00:00Z"},{"id":2,"user":{"login":"human"},"state":"APPROVED","body":"Read my concern","commit_id":"'"$OLD_SHA"'"}]
+  local sha_line="<!-- codex-policy-sha schema_version=2 ${HEAD_SHA} -->"
+  local MOCK_REVIEWS_BODY='[{"id":1,"user":{"login":"github-actions[bot]"},"state":"COMMENTED","body":"'"${sha_line}"'\n\nPolicy clear","commit_id":"'"$HEAD_SHA"'","submitted_at":"2026-10-07T00:00:00Z"},{"id":2,"user":{"login":"human"},"state":"APPROVED","body":"Read my concern","commit_id":"'"$OLD_SHA"'"}]
 [{"id":3,"user":null,"state":"DISMISSED","body":"Historical concern"},{"id":4,"user":{"login":"human"},"state":"PENDING","body":"Pending concern"},{"id":5,"user":null,"body":""},{"id":6,"user":null,"body":null}]'
-  local out
+  local out expected_bodies
   out=$(main owner repo 1) || return 1
+  expected_bodies=$(jq -cn --arg head "$HEAD_SHA" '["<!-- codex-policy-sha schema_version=2 " + $head + " -->\n\nPolicy clear","Read my concern","Historical concern","Pending concern"]')
   assert_eq "all nonempty bodies across authors, states and pages" \
-    '["Policy clear","Read my concern","Historical concern","Pending concern"]' \
+    "$expected_bodies" \
     "$(printf '%s' "$out" | jq -c '[.review_bodies[].body]')" || return 1
   assert_eq "human identity and reviewed commit retained" "2:human:$OLD_SHA" \
     "$(printf '%s' "$out" | jq -r '.review_bodies[1] | (.id | tostring) + ":" + .author + ":" + .commit_id')" || return 1
@@ -663,7 +676,7 @@ t_lanes_from_distinct_bots_are_independent() {
   local MOCK_MERGE_STATE=clean MOCK_TIMELINE_BODY='[]'
   local MOCK_REVIEWS_BODY
   MOCK_REVIEWS_BODY=$(jq -n --arg h "$HEAD_SHA" --arg q "$CLAUDE_REVIEW_LOGIN" '[
-    {id:1,user:{login:"github-actions[bot]"},commit_id:$h,state:"CHANGES_REQUESTED",submitted_at:"2026-10-20T01:00:00Z",body:"blocking policy"},
+    {id:1,user:{login:"github-actions[bot]"},commit_id:$h,state:"CHANGES_REQUESTED",submitted_at:"2026-10-20T01:00:00Z",body:"<!-- codex-policy-sha schema_version=2 \($h) -->\n\nblocking policy"},
     {id:2,user:{login:$q},commit_id:$h,state:"COMMENTED",submitted_at:"2026-10-20T02:00:00Z",body:"<!-- coding-policy:claude-quality-review:v1 -->\n## Claude code review\n\nAdvisory.\n\nReviewed commit: \($h). Code quality and bugs only.\n"}]')
   local out
   out=$(main owner repo 1) || return 1
@@ -688,7 +701,7 @@ t_review_verdict_and_feedback_share_one_inventory() (
   local policy_and_bound pages order first second
   MOCK_REVIEW_READS=$(mktemp) || return 1
   trap 'rm -f "$MOCK_REVIEW_READS"' EXIT
-  policy_and_bound=$(jq -c '[{id:1,user:{login:"github-actions[bot]"},state:"APPROVED",commit_id},
+  policy_and_bound=$(jq -c '[{id:1,user:{login:"github-actions[bot]"},state:"APPROVED",commit_id,body:"<!-- codex-policy-sha schema_version=2 \(.commit_id) -->"},
     (. + {id:2,submitted_at:"2020-01-01T00:00:00Z",
       body:("<!-- coding-policy:claude-quality-review:v1 -->\nReviewed commit: " + .commit_id + ". Code quality and bugs only.")})]' <<<"$OBSERVED_REVIEW") || return 1
   MOCK_REVIEWS_NEXT=$policy_and_bound
@@ -714,7 +727,7 @@ t_misattributed_quality_approval_keeps_release_pending() (
   local MOCK_REVIEWS_BODY MOCK_MERGE_STATE=clean out result rc=0 history recovered
   assert_eq "API attribution matches the requested head" "$HEAD_SHA" "$(jq -r .commit_id <<<"$OBSERVED_REVIEW")" || return 1
   # A newer inconsistent review must not revive an earlier valid approval.
-  MOCK_REVIEWS_BODY=$(jq '[{id:3,user:{login:"github-actions[bot]"},state:"APPROVED",commit_id},
+  MOCK_REVIEWS_BODY=$(jq '[{id:3,user:{login:"github-actions[bot]"},state:"APPROVED",commit_id,body:"<!-- codex-policy-sha schema_version=2 \(.commit_id) -->"},
     (. + {id:1, submitted_at:"2020-01-01T00:00:00Z",
       body:("<!-- coding-policy:claude-quality-review:v1 -->\nReviewed commit: " + .commit_id + ". Code quality and bugs only.\n")}), .]' <<<"$OBSERVED_REVIEW") || return 1
   out=$(main owner repo 1) || return 1
@@ -799,7 +812,7 @@ t_quality_observation_errors() (
 t_copilot_unavailable_does_not_block_new_reviewers() (
   local MOCK_MERGE_STATE=clean MOCK_REVIEWS_BODY
   MOCK_REVIEWS_BODY=$(jq -n --arg h "$HEAD_SHA" --arg q "$CLAUDE_REVIEW_LOGIN" '[
-    {id:1,user:{login:"github-actions[bot]"},commit_id:$h,state:"APPROVED",submitted_at:"2026-10-20T01:00:00Z",body:"policy clean"},
+    {id:1,user:{login:"github-actions[bot]"},commit_id:$h,state:"APPROVED",submitted_at:"2026-10-20T01:00:00Z",body:"<!-- codex-policy-sha schema_version=2 \($h) -->\n\npolicy clean"},
     {id:2,user:{login:$q},commit_id:$h,state:"APPROVED",submitted_at:"2026-10-20T02:00:00Z",body:"<!-- coding-policy:claude-quality-review:v1 -->\n## Claude code review\n\nClean.\n\nReviewed commit: \($h). Code quality and bugs only.\n"}]')
   local out MOCK_COPILOT_UNAVAILABLE=1
   out=$(main owner repo 1) || return 1
@@ -814,6 +827,7 @@ t_copilot_unavailable_does_not_block_new_reviewers() (
 )
 
 run_suite() {
+  run "reattributed policy approval stays pending" t_reattributed_policy_approval_stays_pending
   run "snapshot verdict and feedback use the same paginated reviews" t_review_verdict_and_feedback_share_one_inventory
   run "unreadable quality ordering or body stops the watcher" t_quality_observation_errors
   run "misattributed quality approval keeps the ordinary release pending" t_misattributed_quality_approval_keeps_release_pending

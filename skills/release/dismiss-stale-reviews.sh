@@ -37,6 +37,19 @@
 
 set -euo pipefail
 
+# Load the shared lane helper so policy_review_at() is available for the
+# migration guard.
+case "${BASH_SOURCE[0]}" in
+  */*) _dismiss_dir="${BASH_SOURCE[0]%/*}" ;;
+  *) _dismiss_dir=. ;;
+esac
+_lanes_sh="${_dismiss_dir}/review-lanes.sh"
+# shellcheck source=skills/release/review-lanes.sh
+if ! source "$_lanes_sh" 2>/dev/null; then
+  echo "error: cannot load ${_lanes_sh} — restore the complete coding-policy checkout, then retry" >&2
+  exit 2
+fi
+
 # Legacy identities retained for declared external release callers. On
 # coding-policy only github-actions[bot] has ordinary migration eligibility.
 # An array iterated with quoted expansion, NOT a space-string: the `[bot]` suffix is
@@ -61,7 +74,7 @@ reviews_by() {
   local owner="$1" repo="$2" pr="$3" login="$4"
   gh api --paginate "repos/${owner}/${repo}/pulls/${pr}/reviews?per_page=100" \
     | jq -s --arg login "$login" \
-        '(add // []) | [.[] | select(.user.login == $login) | {id, state, commit_id, submitted_at}]'
+        '(add // []) | [.[] | select(.user.login == $login) | {id, state, commit_id, submitted_at, body}]'
 }
 
 # A non-zero PUT is not proof the dismissal failed: `gh` can exit non-zero
@@ -141,11 +154,12 @@ main() {
         pr_info=$(gh api "repos/${owner}/${repo}/pulls/${pr}") \
           || { echo "error: cannot read migration PR state/head — check 'gh auth status' and retry" >&2; exit 1; }
         migration_head=$(jq -nr --argjson pr "$pr_info" --argjson app "$app_reviews" \
-          --argjson legacy "$reviews" --arg sweep_head "$migration_head" '
+          --argjson legacy "$reviews" --arg sweep_head "$migration_head" \
+          "$(review_lanes_jq)"'
           $app[-1] as $approval | $legacy[-1] as $old |
           if $pr.state == "open" and ($pr.head.sha | type == "string" and length > 0)
             and ($sweep_head == "" or $pr.head.sha == $sweep_head)
-            and $approval.state == "APPROVED" and $approval.commit_id == $pr.head.sha
+            and $approval.state == "APPROVED" and ($approval | policy_review_at($pr.head.sha))
             and ($approval.submitted_at > $old.submitted_at)
           then $pr.head.sha else "" end') \
           || { echo "error: invalid migration review evidence — inspect the PR and review API responses, then retry" >&2; exit 1; }

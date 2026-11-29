@@ -109,11 +109,30 @@ t_already_reviewed() {
   writef "$MOCK_DIR/jbaruch__repo-a.pulls.json" <<'JSON'
 [{"number":7,"base":{"ref":"main"},"head":{"sha":"aaa111","repo":{"full_name":"jbaruch/repo-a"}}}]
 JSON
+  # Body must include the sha binding line so policy_review_at recognises the review.
   writef "$MOCK_DIR/jbaruch__repo-a.reviews.7.json" <<'JSON'
-[{"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"COMMENTED"}]
+[{"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"COMMENTED","body":"<!-- codex-policy-sha schema_version=2 aaa111 -->\n\nearlier verdict"}]
 JSON
   local out; out=$(run_main)
   if [[ "$(jq 'length' <<<"$out")" == "0" ]]; then ok "PR reviewed at current head is skipped"; else bad "already_reviewed: expected empty ($out)"; fi
+  teardown
+}
+
+t_latest_reassigned_review() {
+  setup; MOCK_REPOS=(jbaruch/repo-a)
+  writef "$MOCK_DIR/jbaruch__repo-a.pulls.json" <<'JSON'
+[{"number":7,"base":{"ref":"main"},"head":{"sha":"aaa111","repo":{"full_name":"jbaruch/repo-a"}}}]
+JSON
+  writef "$MOCK_DIR/jbaruch__repo-a.reviews.7.json" <<'JSON'
+[{"id":42,"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"APPROVED","submitted_at":"2026-01-04T00:00:00Z","body":"<!-- codex-policy-sha schema_version=2 bbb222 -->"},
+ {"id":41,"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"APPROVED","submitted_at":"2026-01-03T00:00:00Z","body":"<!-- codex-policy-sha schema_version=2 aaa111 -->"}]
+JSON
+  local out; out=$(run_main)
+  if [[ "$(jq length <<<"$out")" == 1 ]]; then
+    ok "latest reassigned verdict queues a review despite an earlier bound approval"
+  else
+    bad "latest reassigned verdict must keep the PR on the worklist ($out)"
+  fi
   teardown
 }
 
@@ -175,7 +194,7 @@ t_multi_repo() {
 [{"number":7,"base":{"ref":"main"},"head":{"sha":"aaa111","repo":{"full_name":"jbaruch/repo-a"}}}]
 JSON
   writef "$MOCK_DIR/jbaruch__repo-a.reviews.7.json" <<'JSON'
-[{"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"COMMENTED"}]
+[{"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"COMMENTED","body":"<!-- codex-policy-sha schema_version=2 aaa111 -->\n\nearlier verdict"}]
 JSON
   writef "$MOCK_DIR/jbaruch__repo-b.pulls.json" <<'JSON'
 [{"number":3,"base":{"ref":"trunk"},"head":{"sha":"ccc333","repo":{"full_name":"jbaruch/repo-b"}}}]
@@ -322,7 +341,7 @@ JSON
   [[ "$(jq length <<<"$out")" == 1 ]] || { bad "a stale-dismissed current-head review must re-enter the worklist, got $out"; teardown; return; }
   writef "$MOCK_DIR/jbaruch__repo-a.reviews.7.json" <<'JSON'
 [{"id":41,"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"DISMISSED","submitted_at":"2026-01-02T00:00:00Z"},
- {"id":42,"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"APPROVED","submitted_at":"2026-01-03T00:00:00Z"}]
+ {"id":42,"user":{"login":"app[bot]"},"commit_id":"aaa111","state":"APPROVED","submitted_at":"2026-01-03T00:00:00Z","body":"<!-- codex-policy-sha schema_version=2 aaa111 -->\n\nPolicy loaded: all pass."}]
 JSON
   out=$(run_main)
   [[ "$(jq length <<<"$out")" == 0 ]] || { bad "fresh native approval must deduplicate"; teardown; return; }
@@ -362,6 +381,7 @@ t_missing_quality_dependency_stops_discovery || { echo "dependency fixture faile
 t_bad_quality_history_isolated_to_one_pr || { echo "quality fixture failed" >&2; exit 1; }
 t_needs_review
 t_already_reviewed
+t_latest_reassigned_review
 t_head_advanced
 t_fork_skipped
 t_unmarked_repo_skipped

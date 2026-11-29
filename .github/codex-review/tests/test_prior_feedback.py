@@ -56,6 +56,11 @@ def marked(text, blocking):
     return f"{text}\n\n{feedback.MARKER}{json.dumps(blocking)} -->"
 
 
+def stamped(body, sha="b" * 40):
+    """Prefix body with the sha binding line, as post-review.sh does."""
+    return f"<!-- codex-policy-sha schema_version=2 {sha} -->\n\n{body}"
+
+
 def build(groups, login=FLEET):
     err = io.StringIO()
     reviews = [review for kind, rows in groups if kind == "review" for review in rows if review.get("user")]
@@ -110,8 +115,8 @@ class FeedbackTests(unittest.TestCase):
 
     def test_newer_comments_evicting_the_latest_review_body_keep_its_head_and_blockers(self):
         blocker = finding("a.py", 1, "still open")
-        latest = row(marked("s" * 2700, [blocker]), commit="c" * 40)
-        older = row(marked("old", []), at="2026-10-24T12:00:00Z", commit="d" * 40)
+        latest = row(stamped(marked("s" * 2700, [blocker]), "c" * 40), commit="c" * 40)
+        older = row(stamped(marked("old", []), "d" * 40), at="2026-10-24T12:00:00Z", commit="d" * 40)
         comments = [row("n" * 2800, "author", f"2026-10-26T12:0{i}:00Z") for i in range(5)]
         value, _ = build([("review", [older, latest]), ("comment", comments)])
         self.assertEqual([item["commit_id"] for item in value["items"] if item["kind"] == "review"], ["d" * 40])
@@ -119,7 +124,7 @@ class FeedbackTests(unittest.TestCase):
 
     def test_long_review_body_keeps_every_blocker(self):
         blockers = [finding("a.py", n, f"finding {n}\n  continued") for n in range(40)]
-        value, _ = build([("review", [row(marked("s" * 3000, blockers))])])
+        value, _ = build([("review", [row(stamped(marked("s" * 3000, blockers)))])])
         self.assertTrue(value["items"][0]["body_truncated"])
         self.assertEqual(value["last_review"]["blocking"], blockers)
 
@@ -130,14 +135,14 @@ class FeedbackTests(unittest.TestCase):
                     {"path": "c.py", "line": 3, "rule": "x", "message": "no severity blocks"}]
         advisory = finding("b.py", 1, f"optional\n{literal}", "advisory")
         body = post([blockers[0], advisory, blockers[1], blockers[2]], f"Policy loaded.\n{literal}")
-        value, _ = build([("review", [row(body)])])
+        value, _ = build([("review", [row(body, commit="c" * 40)])])
         self.assertEqual(value["last_review"]["blocking"], blockers)
-        value, _ = build([("review", [row(post([advisory]))])])
+        value, _ = build([("review", [row(post([advisory]), commit="c" * 40)])])
         self.assertEqual(value["last_review"]["blocking"], [])
 
     def test_only_the_posting_login_sets_the_boundary(self):
-        own = row(marked("fleet", [finding("a.py", 1, "open")]), commit="c" * 40)
-        other = row(marked("self lane", []), "github-actions[bot]", "2026-10-26T12:00:00Z", "e" * 40)
+        own = row(stamped(marked("fleet", [finding("a.py", 1, "open")]), "c" * 40), commit="c" * 40)
+        other = row(stamped(marked("self lane", []), "e" * 40), "github-actions[bot]", "2026-10-26T12:00:00Z", "e" * 40)
         value, _ = build([("review", [own, other])])
         self.assertEqual(value["last_review"], {"commit_id": "c" * 40, "blocking": [finding("a.py", 1, "open")]})
         value, _ = build([("review", [own, other])], "github-actions[bot]")
@@ -146,8 +151,8 @@ class FeedbackTests(unittest.TestCase):
         self.assertIsNone(value["last_review"])
 
     def test_api_order_not_timestamp_picks_the_latest_review(self):
-        first = row(marked("first", [finding("a.py", 1, "open")]), commit="c" * 40)
-        second = row(marked("second", []), commit="d" * 40)
+        first = row(stamped(marked("first", [finding("a.py", 1, "open")]), "c" * 40), commit="c" * 40)
+        second = row(stamped(marked("second", []), "d" * 40), commit="d" * 40)
         value, _ = build([("review", [first, second])])
         self.assertEqual(value["last_review"], {"commit_id": "d" * 40, "blocking": []})
 
@@ -193,8 +198,8 @@ class FeedbackTests(unittest.TestCase):
     def test_deleted_accounts_are_skipped_and_the_review_proceeds(self):
         blocker = finding("a.py", 1, "open")
         ghost = {**row("spam"), "user": None}
-        for reviews, comments in (([ghost, row(marked("fleet", [blocker]))], []),
-                                  ([row(marked("fleet", [blocker]))], [ghost])):
+        for reviews, comments in (([ghost, row(stamped(marked("fleet", [blocker])))], []),
+                                  ([row(stamped(marked("fleet", [blocker])))], [ghost])):
             rc, out, _ = run(reviews, comments)
             self.assertEqual(rc, 0)
             value = json.loads(out)
@@ -203,7 +208,7 @@ class FeedbackTests(unittest.TestCase):
 
     def test_absent_user_key_fails_while_explicit_null_user_is_skipped(self):
         """Only GitHub's explicit null means a deleted account; a row with no user key is malformed history."""
-        review = row(marked("fleet", []))
+        review = row(stamped(marked("fleet", [])))
         absent = {key: value for key, value in row("spam").items() if key != "user"}
         for reviews, comments in (([absent, review], []), ([review], [absent]), ([{}], [])):
             rc, out, err = run(reviews, comments, graphql=github([review]))
@@ -215,7 +220,7 @@ class FeedbackTests(unittest.TestCase):
             self.assertEqual(json.loads(out)["last_review"], {"commit_id": "b" * 40, "blocking": []})
 
     def test_unedited_review_marker_is_trusted_from_the_provenance_read(self):
-        review = row(marked("fleet", [finding("a.py", 1, "open")]))
+        review = row(stamped(marked("fleet", [finding("a.py", 1, "open")])))
         rc, out, _ = run([review])
         self.assertEqual((rc, json.loads(out)["last_review"]),
                          (0, {"commit_id": "b" * 40, "blocking": [finding("a.py", 1, "open")]}))
@@ -257,7 +262,8 @@ class FeedbackTests(unittest.TestCase):
             api.assert_not_called()
 
     def test_environment_login_and_explicit_argument_precedence(self):
-        reviews = [row(marked("self", []), "github-actions[bot]", commit="c" * 40), row(marked("fleet", []))]
+        reviews = [row(stamped(marked("self", []), "c" * 40), "github-actions[bot]", commit="c" * 40),
+                   row(stamped(marked("fleet", [])))]
         for extra, expected in (([], "c" * 40), ([FLEET], "b" * 40)):
             out = io.StringIO()
             with (patch.dict(os.environ, {"REVIEWER_LOGIN": "github-actions[bot]"}),
@@ -282,6 +288,26 @@ class FeedbackTests(unittest.TestCase):
               contextlib.redirect_stderr(io.StringIO())):
             self.assertEqual(feedback.main(["owner", "repo", "1", HEAD]), 2)
         api.assert_not_called()
+
+    def test_forged_second_line_sha_marker_means_first_review(self):
+        """Sha binding on the second line (not first) is not recognized; head gets a first review."""
+        sha = "b" * 40
+        # First line is blank; sha marker appears on the second line — not canonical.
+        body = f"\n<!-- codex-policy-sha schema_version=2 {sha} -->\n\n{marked('text', [])}"
+        rc, out, err = run([row(body)])
+        self.assertEqual(rc, 0)
+        self.assertIsNone(json.loads(out)["last_review"])
+        self.assertIn("unbound or reattributed", err)
+
+    def test_reassigned_sha_means_first_review(self):
+        """Body sha binding disagrees with GraphQL commit_id (GitHub reassignment per issue #906)."""
+        # commit_id in REST row = "b" * 40, but body was stamped with old_sha (prior commit).
+        old_sha = "e4fdbad8a200395079f913ee872d342e9315bca3"
+        body = f"<!-- codex-policy-sha schema_version=2 {old_sha} -->\n\n{marked('text', [])}"
+        rc, out, err = run([row(body)])  # row() uses commit="b" * 40 by default
+        self.assertEqual(rc, 0)
+        self.assertIsNone(json.loads(out)["last_review"])
+        self.assertIn("unbound or reattributed", err)
 
 
 if __name__ == "__main__":
