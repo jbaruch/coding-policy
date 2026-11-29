@@ -1,3 +1,7 @@
+## 0.10.54 — 2026-11-29
+
+- fix(review): Bind policy verdicts to the analyzed commit (#913)
+
 ## 0.10.53 — 2026-11-29
 
 - Update actions/setup-go action to v7.1.0 (#909)
