@@ -92,7 +92,8 @@ After modifying rules, audit for cross-rule alignment:
 
 - No duplicated bullets across rules — if two rules say the same thing, one should reference the other
 - Don't duplicate long command literals or contract statements between rules and skills
-- Rules state the contract
+- Rules state the behavior
+- A script's interface contract lives in its header or a skill reference, never in a rule
 - Skills (or their scripts) carry the executable form per `rules/script-delegation.md`
 - New rules don't contradict existing ones
 - Skills follow the conventions their own rules prescribe

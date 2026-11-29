@@ -61,7 +61,7 @@
 - In step bodies, use the path that resolves at the invocation site
 - Repo-relative when the skill runs only from a clone of this repo: `skills/<name>/<script>`
 - Plugin-mount path when the skill runs only inside a consumer: `.tessl/plugins/<workspace>/<plugin>/skills/<name>/<script>`
-- A resolved plugin or skill root when the skill runs in both, under the scoped installed-plugin bootstrap in `rules/script-delegation.md` or that plugin's own named lookup rule
+- A resolved plugin or skill root when the skill runs in both, under the scoped installed-plugin bootstrap in `rules/script-delegation.md` or the lookup contract stated in that plugin's skill reference or in the located script's header
 - Don't mix conventions inside one SKILL.md — if one step invokes via a mount path, every other script-invoking step must too
 - Include the expected input/output contract in the step description
 

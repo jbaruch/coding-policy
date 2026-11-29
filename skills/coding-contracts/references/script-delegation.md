@@ -76,13 +76,15 @@
 
 Scripts follow the baseline in `rules/file-hygiene.md` (exit codes, stderr, idempotency) plus these requirements:
 
-- **JSON-producing**: output structured data, not prose
+- **JSON-producing**: output a program or agent parses or branches on is structured JSON, not prose
+- **Human-read documents**: a script whose output a person reads verbatim — a Markdown dashboard, an issue body, message text — prints that document, and its header states the format
 - **Self-error-handling**: exit non-zero on failure, write a diagnostic message to stderr
 - **Single-purpose**: one script does one thing — compose scripts, don't build monoliths
 
-- Narrow exception for another plugin's scoped skill lookup or stdout contract.
+- Narrow exception for locating another plugin's skill script or relying on another plugin script's non-JSON stdout.
 - Applies to an installed plugin or a plugin authored in its own verified repository.
 - Preconditions are binding: read `skills/release/references/script-output-contracts.md` Scoped Plugin Contracts before relying on it.
+- A script that calls its runtime's interfaces — host IPC task files, MCP tools, a provider API — is integration code: it reads and writes each interface in the shape the interface owner's contract and tests define.
 - Every other command block follows Scripts Are Real Files and Script Requirements unchanged.
 
 - Narrow exception for `skills/release/registry-baseline.sh` and `skills/release/confirm-tessl-landed.sh` version or verified baseline stdout.

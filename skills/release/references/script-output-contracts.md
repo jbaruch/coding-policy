@@ -4,22 +4,40 @@ These preconditions bind the exceptions named in `rules/script-delegation.md`.
 
 ## Scoped Plugin Contracts
 
-Applies to another plugin's scoped skill lookup or stdout contract, for an
-installed plugin or one authored in its own verified repository.
+Applies when a script locates another plugin's skill script, or relies on
+another plugin script's non-JSON stdout, for an installed plugin or one
+authored in its own verified repository.
+
+A script that calls its runtime's interfaces (host IPC task files, MCP tools, a
+provider API) is integration code outside this section. It reads and writes
+each interface in the shape the interface owner's existing contract defines,
+and the owner's tests cover that shape. This section adds no authority beyond
+the owner's contract.
 
 Preconditions (all required):
 
-1. The plugin's named rule enumerates its authored scope, co-shipped targets and input/output contract.
+1. The other plugin declares the lookup scope, the co-shipped scripts a caller locates and each script's input/output contract in that script's header or docstring or in a skill reference the caller reads, never in a rule.
 2. Regression coverage verifies the declared lookup and output behavior.
 3. The exception grants no runtime authority and waives no check after lookup.
 4. During source authoring, the review proves plugin identity from the trusted base manifest matching the reviewed repository.
-5. During source authoring, the review reads the head's declared regular rule blobs and checks their self-consistency.
+5. During source authoring, the review reads that declaration from the head's committed regular files and checks it against the scripts it names.
 
 Every other command block follows Scripts Are Real Files and Script Requirements unchanged.
 
 ## Release Readback Consumers
 
-`rules/ci-safety.md` names the release readback scope and co-shipped targets.
+`jbaruch/coding-policy` owns the scoped helper contract for `skills/release/**` and `skills/learning-pass/scripts/learning-delivery.py` consumers.
+These co-shipped targets live under `skills/release/`:
+
+| Target | Input → successful output |
+| --- | --- |
+| `resolve-publish-run.sh` | owner, repository, source commit, workflow and optional ref → JSON `database_id` |
+| `confirm-tessl-landed.sh` | workspace, plugin, captured baseline and run id → landed version plus newline |
+| `verify-moderation-cleared.sh` | workspace, plugin and published version → JSON moderation verdict |
+| `fleet_publish_wait.py` | consumer repository, merged source SHA and optional central run id → JSON source-bound run selection after bounded enqueue waiting |
+| `fleet_publish_resolver.py` | consumer repository, merged source SHA and optional central run id → JSON source-bound central run selection |
+| `fleet_publish_confirm.py` | consumer repository, merged source SHA, baseline and central run id → JSON exact-version publication confirmation |
+
 The consumer resolves only the host-installed `jbaruch/coding-policy` provider;
 caller data cannot choose a replacement root or executable. Resolve an
 installation-root alias once, then validate the actual provider manifest's
