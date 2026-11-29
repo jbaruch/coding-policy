@@ -1,3 +1,7 @@
+## 0.10.60 — 2026-11-29
+
+- fix(release): Fit policy rules in Antigravity (#916)
+
 ## 0.10.59 — 2026-11-29
 
 - Update module go.yaml.in/yaml/v3 to v4 (#910)
