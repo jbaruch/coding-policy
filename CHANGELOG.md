@@ -1,3 +1,7 @@
+## 0.10.55 — 2026-11-29
+
+- Update dependency @openai/codex to v0.172.0 (#792)
+
 ## 0.10.54 — 2026-11-29
 
 - fix(review): Bind policy verdicts to the analyzed commit (#913)
