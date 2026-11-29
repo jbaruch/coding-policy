@@ -10,7 +10,9 @@ alwaysApply: true
 - Defect: concrete trigger, reachable path and material consequence.
 - Policy mismatch: cite the binding clause and source.
 - For a blocker about a claimed state, cite a current supported path or violation of an independently binding explicit contract.
-- Name the producer or transition, such as a writer, migration, import, restore, rollback or documented failure. Include production concurrency and untrusted input boundaries. Impossible fixtures and future writers do not prove current defects.
+- Name the producer or transition, such as a writer, migration, import, restore, rollback or documented failure.
+- Include production concurrency and untrusted input boundaries.
+- Impossible fixtures and future writers do not prove current defects.
 - Label unproven harm. Hardening without a defect or obligation is optional.
 
 ## Severity and Remedy
