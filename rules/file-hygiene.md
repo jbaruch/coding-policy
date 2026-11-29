@@ -6,34 +6,27 @@ alwaysApply: true
 
 ## .gitignore
 
-- Maintain a proper `.gitignore` for the project's language and tooling
-- Cover: build artifacts, cache directories, IDE/editor files, OS files, dependency directories
-- Use templates from github/gitignore as a starting point
+- Use a tooling-appropriate `.gitignore` covering build output, caches, editors, OS files and dependencies.
+- Start with a github/gitignore template.
 
 ## Generated Files
 
-- Never commit generated files (compiled output, bundled assets, rendered docs)
-- If a file can be reproduced from source, it doesn't belong in the repo
-- **Exception — platform-required compiled artifacts:** when the hosting platform must read a compiled file directly and cannot invoke the compiler itself (e.g., gh-aw `.lock.yml` workflow files compiled from `.md` sources by `gh aw compile`; dependency lock files like `package-lock.json`, `Cargo.lock`, `go.sum`), commit both source and compiled form. Mark the compiled file as generated via `.gitattributes` (`linguist-generated=true`, `merge=ours`) so diffs stay readable and merges don't conflict
-- Per-machine installer state is not a dependency lock file (see `rules/dependency-management.md` Pinning)
+- Do not commit reproducible output.
+- Allow compiled artifacts only when the host must read them and cannot compile them. Commit source and output.
+- Commit dependency lock files, not per-machine installer state.
+- Mark allowed compiled output `linguist-generated=true` and `merge=ours` in `.gitattributes`.
 
 ## Standalone Scripts
 
-- Scripts must have entry-point guards (e.g., `if __name__ == "__main__"` in Python, `if (require.main === module)` in Node)
+- Guard standalone entry points.
 
 ## I/O Conventions
-
-- stdout for program output, stderr for errors and diagnostics
-- Exit 0 on success, non-zero on failure
-- Use meaningful exit codes when the platform supports them
-
-## Idempotency
-
-- Scripts should be safe to run multiple times
-- Don't fail if a directory already exists, a file was already processed, or a resource was already created
+- Send results to stdout and diagnostics to stderr.
+- Exit 0 on success, nonzero on failure. Use meaningful codes when supported.
+- Keep reruns safe when outputs or resources already exist.
 
 ## Session Scratchpads
 
-- Use `.coding-policy-disposable/` inside an available native scratchpad for reproducible files and temporary environments.
+- Put reproducible files and temporary environments in `.coding-policy-disposable/` inside a native scratchpad.
 - Keep deliverables, continuation material, shared files and background-task inputs outside it.
-- SessionEnd cleanup follows `skills/release/hooks/session-end-cleanup.py`'s contract.
+- Follow `skills/release/hooks/session-end-cleanup.py` for SessionEnd cleanup.
