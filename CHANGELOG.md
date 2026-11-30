@@ -1,3 +1,7 @@
+## 0.10.61 — 2026-11-30
+
+- fix(policy): Retire content-only direct pushes (#917)
+
 ## 0.10.60 — 2026-11-29
 
 - fix(release): Fit policy rules in Antigravity (#916)
