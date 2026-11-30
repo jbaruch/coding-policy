@@ -82,12 +82,6 @@
 
 ## Protected Branches
 
-- Don't push directly to `main` or `master` (except under the Content-Only Direct-Push Carve-Out below)
-- All changes go through pull requests (same exception applies)
-
-## Content-Only Direct-Push Carve-Out
-
-- Narrow exception for content-only edits within an explicit, narrowly scoped path-glob set, which may land on the default branch directly
-- Applies when the edited paths are prose or data artifacts a human audience reads directly, not code and not context artifacts an agent loads
-- Preconditions are binding: read `skills/release/references/ci-safety-carve-outs.md` Content-Only Direct-Push Carve-Out before relying on it
-- Every other branch / path in the repo still goes through pull requests
+- Use pull requests for changes to default and protected branches. The only direct-push exception is the publish workflow's own bookkeeping under the `skills/release/references/ci-safety-carve-outs.md` Publish-Pipeline Loop-Prevention Carve-Out.
+- Persona and prompt files are agent context even if they are Markdown or limited to specific paths.
+- Stage persona and prompt edits outside live agent context. Activate only the revision reviewed and merged through the pull request.

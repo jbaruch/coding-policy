@@ -6,13 +6,14 @@ alwaysApply: true
 
 ## Required Read
 
-- Read the named sections of `skills/coding-contracts/references/ci-safety.md` before acting.
+- Read named sections of `skills/coding-contracts/references/ci-safety.md` before acting.
 - CI configuration changes → `Hands Off CI Config` and `Install, Don't Skip`.
 - Pushes, PR review reads, review handling and merges → `Always Watch CI`.
+- Persona/prompt edits or activation → `Protected Branches`.
 - Diagnosing queued checks with no Actions run → `Checks Not Starting`.
 - Diagnosing a publish run → `Publish Outcomes`.
 - Looking up a release readback helper → `Canonical Release Readback`.
-- Relying on a CI exception → its named carve-out.
+- CI exceptions → their named carve-outs.
 - Before releasing a package or plugin, read `Publication Confirmation` in `skills/release/references/release-contract.md`.
 
 ## Branches and Commits
@@ -21,8 +22,8 @@ alwaysApply: true
 - Use `<type>-<issue-number>` only where existing branches follow that pattern.
 - Flag branch naming only before a PR exists.
 - Never add CI-skip markers such as `[skip ci]`.
-- Use pull requests outside a binding direct-push carve-out.
-- Never push directly to protected branches, including `main` and `master`, outside a binding carve-out.
+- Use PRs for default and protected branches.
+- Only the Publish-Pipeline Loop-Prevention Carve-Out permits direct pushes.
 
 ## CI and Review
 
