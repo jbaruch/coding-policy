@@ -21,8 +21,8 @@ alwaysApply: true
 - Use `<type>-<issue-number>` only where existing branches follow that pattern.
 - Flag branch naming only before a PR exists.
 - Never add CI-skip markers such as `[skip ci]`.
-- Use pull requests for changes to default and protected branches.
-- The only direct-push exception is the publish workflow's own bookkeeping under the [Publish-Pipeline Loop-Prevention Carve-Out](../skills/release/references/ci-safety-carve-outs.md#publish-pipeline-loop-prevention-carve-out).
+- Use PRs for default and protected branches.
+- Only the Publish-Pipeline Loop-Prevention Carve-Out permits direct pushes.
 
 ## CI and Review
 

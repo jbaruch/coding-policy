@@ -84,4 +84,4 @@
 
 - Use pull requests for changes to default and protected branches. The only direct-push exception is the publish workflow's own bookkeeping under the [Publish-Pipeline Loop-Prevention Carve-Out](../../release/references/ci-safety-carve-outs.md#publish-pipeline-loop-prevention-carve-out).
 - Persona and prompt files are agent context even if they are Markdown or limited to specific paths.
-- If you write those files directly, stage the proposed edit somewhere the agent does not load it. Activate only the revision reviewed and merged through the pull request.
+- Stage persona and prompt edits outside live agent context. Activate only the revision reviewed and merged through the pull request.
