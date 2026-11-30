@@ -6,13 +6,14 @@ alwaysApply: true
 
 ## Required Read
 
-- Read the named sections of `skills/coding-contracts/references/ci-safety.md` before acting.
+- Read named sections of `skills/coding-contracts/references/ci-safety.md` before acting.
 - CI configuration changes → `Hands Off CI Config` and `Install, Don't Skip`.
 - Pushes, PR review reads, review handling and merges → `Always Watch CI`.
+- Persona/prompt edits or activation → `Protected Branches`.
 - Diagnosing queued checks with no Actions run → `Checks Not Starting`.
 - Diagnosing a publish run → `Publish Outcomes`.
 - Looking up a release readback helper → `Canonical Release Readback`.
-- Relying on a CI exception → its named carve-out.
+- CI exceptions → their named carve-outs.
 - Before releasing a package or plugin, read `Publication Confirmation` in `skills/release/references/release-contract.md`.
 
 ## Branches and Commits
