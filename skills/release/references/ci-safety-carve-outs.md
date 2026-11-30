@@ -30,18 +30,3 @@ The full preconditions of each `rules/ci-safety.md` carve-out, moved out of the 
   9. Keep other workflows eligible on a path-filtered bookkeeping push
 - In this repository, `.github/workflows/publish.yml` owns the ignored path set. Auto-bump, the deploy-key push, the exact-main-ref guard and source-bound publication confirmation remain required
 - Every other protected-branch write follows Protected Branches
-
-## Content-Only Direct-Push Carve-Out
-
-- Applies when the edited paths are prose / data artifacts a human audience reads directly — not code, not context artifacts an agent loads (rules, skills, scripts, manifests, workflow files, configuration)
-- The push may go directly to `main` or `master` without a PR review cycle
-- Preconditions (each consuming repo, all required):
-  1. Repo documents an authority-of-record rule in its own plugin naming the carve-out — the exact path globs, why those paths qualify as content not code/context, and what policy review the direct-push does NOT carry
-  2. Carve-out scopes to one or more named path globs — never a broad wildcard like `**/*.md`. Globs that would match `rules/**`, `skills/**`, workflow files (`*.yml` or `*.yaml`), `.tessl-plugin/plugin.json`, `package.json`, or any executable/loaded artifact (regardless of extension) are mis-scoped
-  3. Push-time enforcement keeps any out-of-glob change from landing on the protected branch via direct push (allowlist semantics), satisfied by form A or form B. Post-push CI checks satisfy neither
-     - Form A — server-side gate: a GitHub push ruleset with path restriction, a pre-receive hook, or an equivalent server-side gate rejects the ref update
-     - Form B — client-side content-only diff gate: permitted only where the platform cannot express server-side allowlist enforcement (e.g., github.com personal repos)
-       - The publishing tool runs the gate as a deterministic script (per `rules/script-delegation.md`), never agent judgment and never a bounded classification
-       - The gate enumerates the paths the push would change on the protected branch and direct-pushes only when every one matches a declared content glob
-       - Any out-of-glob path forces an automatic branch + PR fallback — never an operator-say-so override
-       - The authority-of-record rule (precondition 1) names the gate script
