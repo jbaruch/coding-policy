@@ -103,9 +103,11 @@ Tessl imports. Combined native-session acceptance lives in
 
 On-demand [review calibration](skills/coding-contracts/references/review-calibration.md) compares a small fixed PR sample with the same role, instructions and source packet for both models. Assess useful defects, unsupported blockers, unnecessary work and observed rounds. The ordinary Codex-policy and Claude-quality lanes have different contexts and do not establish a matched model comparison.
 
-Fleet consumers can commit `.github/fleet-review-manifests` with one repository-relative manifest path per line, such as `tessl-workspace/tessl.json`. Blank lines and comments beginning with `#` are allowed. The policy reviewer reads the list and manifests from the captured PR target commit. An absent or blank/comment-only list uses only the root `tessl.json`. First-party (`jbaruch/`) plugins may use `latest` in extra manifests; third-party plugins declare exact registry versions. Missing or invalid optional manifests and unavailable optional installs appear in the review summary while review continues with the available rules.
+The fleet policy reviewer loads the latest published ACR release of Coding Policy. It selects additional GitHub packages from the captured target commit's root `agents.yaml`. Use an exact release tag or commit, or `latest` for a first-party package. The reviewer validates an authored `agent-plugin.yaml` at the captured PR head.
 
-A structurally valid `jbaruch/nanoclaw-core` declaration with a `version` and no `source` in a trusted manifest enrolls Core. The reviewer installs its own fixed Core version regardless of the declared version. If the reviewer cannot materialize enrolled Core, it stops before review.
+For legacy Tessl dependencies, fleet consumers can commit `.github/fleet-review-manifests` with one repository-relative manifest path per line, such as `tessl-workspace/tessl.json`. Blank lines and comments beginning with `#` are allowed. The policy reviewer reads the list and manifests from the captured PR target commit. An absent or blank/comment-only list uses only the root `tessl.json` for Tessl. First-party (`jbaruch/`) plugins may use `latest` in extra manifests; third-party plugins declare exact registry versions. Missing or invalid optional manifests and unavailable optional installs appear in the review summary while review continues with the available rules.
+
+A structurally valid `jbaruch/nanoclaw-core` declaration with a `version` and no `source` in a trusted Tessl manifest enrolls Core. The reviewer installs its own fixed Core version regardless of the declared version. If the reviewer cannot materialize enrolled Core, it stops before review.
 
 ### Historical central fleet publication
 

@@ -80,6 +80,22 @@ jobs:
           "$acr" install "$GITHUB_WORKSPACE" --project "$project" --non-interactive
           "$acr" realize --project "$project" --dry-run
 
+          # Exercise the private, single-agent layout consumed by fleet review.
+          reviewer="$scratch/fleet-provider"
+          mkdir "$reviewer"
+          if ! "$acr" install "$GITHUB_WORKSPACE" --project "$reviewer" --agent codex --freshness none --non-interactive >/dev/null 2>&1 ||
+             ! "$acr" realize --project "$reviewer" >/dev/null 2>&1; then
+            echo 'Could not render the fleet review evidence; check the package and Codex adapter.' >&2
+            exit 1
+          fi
+          for rule in rules/*.md; do
+            name=${rule##*/}
+            grep -Fx "### Rule: ${name%.md}" "$reviewer/AGENTS.md" >/dev/null
+          done
+          reference=.codex/skills/acr__jbaruch__coding-policy__coding-contracts/references/ci-safety.md
+          grep -F "$reference" "$reviewer/AGENTS.md" >/dev/null
+          test -s "$reviewer/$reference"
+
   unit-tests:
     needs: [diagnostics, lint, acr-manifest]
     runs-on: ubuntu-26.04

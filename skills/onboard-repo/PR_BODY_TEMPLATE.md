@@ -22,7 +22,7 @@ Codex checks policy compliance; Claude independently reviews code quality and bu
 
 ### 3. Load indicator (so the consumer can confirm policy actually loaded)
 
-Note that the fleet review's summary begins `Policy loaded: N rule files from jbaruch/coding-policy.` and each finding names the violated rule in bold (e.g. `**ci-safety**`) — seeing the `Policy loaded:` line confirms the poller's `tessl install` loaded the policy. A summary that never reports `Policy loaded: N rule files` is a signal the install step did not run.
+The fleet review summary begins `Policy loaded: N rule files from jbaruch/coding-policy.` The count covers the rules the reviewer read from the published ACR release. Each finding names its governing rule in bold (for example, `**ci-safety**`).
 
 ### 4. (Conditional) "Action required before merge" — only if Step 1 preflight emitted warnings
 
