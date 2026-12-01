@@ -142,6 +142,9 @@ if cmd == "install":
               "commit": "1" * 40, "contentHash": "sha256:" + "2" * 64}]}
 elif cmd == "realize":
     source = (project / "agents.yaml").read_text().removeprefix("github:")
+    if source == "third-party/empty":
+        print('{"ok":true,"command":"realize","result":{}}')
+        sys.exit(0)
     (project / ".codex").mkdir()
     (project / ".codex/config.toml").write_text("config-sentinel")
     if source != "third-party/commit" and not (bin_dir / "missing-rules").exists():
@@ -494,6 +497,7 @@ dependencies:
   - {source: 'github:jbaruch/nanoclaw-core', requested: v0.0.1}
   - {source: 'github:third-party/missing', requested: v1.0.0}
   - {source: 'github:third-party/failed', requested: v1.0.0}
+  - {source: 'github:third-party/empty', requested: v1.0.0}
   - {source: 'vendor:fixture/local-source-sentinel', requested: vendored}
   - {source: 'github:third-party/override', requested: local, path: local-source-sentinel}
   - {source: 'github:third-party/floating', requested: latest}
@@ -521,12 +525,13 @@ JSON
     review_fixture main MOVE_TRACKING_BASE=main CORE_CONTEXT_LOG="$CODEXH/core.log" ADVANCE_HEAD=1 CHECK_PROVIDER_PATHS=1
     if [[ "$RC" -eq 0 && $(cat "$BIN/validated") == "$head" && -s "$CODEXH/core.log" &&
         $(cat "$CODEXH/installs") == 'install --strict --yes third-party/legacy@3.0.0' &&
-        $(cat "$BIN/acr-log") == $'github:jbaruch/coding-policy@v1.0.0\ngithub:jbaruch/provider@latest\ngithub:third-party/pinned@v2.0.0\ngithub:third-party/commit@deadbee\ngithub:third-party/missing@v1.0.0\ngithub:third-party/failed@v1.0.0' ]] &&
+        $(cat "$BIN/acr-log") == $'github:jbaruch/coding-policy@v1.0.0\ngithub:jbaruch/provider@latest\ngithub:third-party/pinned@v2.0.0\ngithub:third-party/commit@deadbee\ngithub:third-party/missing@v1.0.0\ngithub:third-party/failed@v1.0.0\ngithub:third-party/empty@v1.0.0' ]] &&
         grep -qF "$base...$head" "$CODEXH/prompt" &&
         grep -qF "\"status\": \"$mode\"" "$CODEXH/prompt" &&
         jq -e --arg head "$head" '.commit_id == $head and .event == "APPROVE" and
           (.body | contains("ACR authority unavailable for third-party/missing") and
           contains("ACR authority unavailable for third-party/failed") and contains("conflicting base declarations")
+          and contains("ACR authority unavailable for third-party/empty; the realization supplied no rules or skill contracts. Check that the provider version selected in the base agents.yaml supplies Codex rules or skills, then rerun the review.")
           and contains("canonical GitHub source") and contains("third-party/override") and contains("third-party/floating")
           and contains("jbaruch/held"))' "$CODEXH/posted.jsonl" >/dev/null &&
         ! grep -qE 'local-source-sentinel|head-only|validator-output-sentinel|bad-config-sentinel|bad-lock-sentinel' \

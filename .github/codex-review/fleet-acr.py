@@ -91,7 +91,8 @@ def materialize(root, env, name, requested):
             line.startswith(b"### Rule: ") for line in rules.read_bytes().splitlines())):
         raise Unavailable("restore the mandatory Coding Policy rules and skill contracts")
     if not has_rules and not has_skills:
-        raise Unavailable("the realization supplied no rules or skill contracts")
+        raise Unavailable("the realization supplied no rules or skill contracts. Check that the provider version "
+                          "selected in the base agents.yaml supplies Codex rules or skills, then rerun the review")
     return {"provider": name, "requested": requested, "version": version, "commit": lock["commit"],
             "rules": str(rules) if has_rules else None, "skills": str(skills) if has_skills else None}
 
