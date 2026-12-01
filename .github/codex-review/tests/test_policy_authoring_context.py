@@ -133,6 +133,29 @@ artifacts:
         self.assertEqual(result["rules"], [rule])
         self.assertEqual(result["rule_blobs"], {rule: self.git("rev-parse", f"{head}:{rule}")})
 
+    def test_consumer_version_sequence_preserves_committed_rule_authority(self):
+        rule = "rules/lookup.md"
+        manifest = """\
+schemaVersion: 1
+name: jbaruch/example
+version: 1.0.0
+description: Consumer version fixture
+source: {repository: https://github.com/jbaruch/example}
+artifacts:
+  rules:
+    - id: lookup
+      path: rules/lookup.md
+      activation: {mode: always}
+"""
+        self.write("agent-plugin.yaml", manifest)
+        self.write(rule, "committed rule\n")
+        base = self.save()
+        self.write("agent-plugin.yaml", manifest.replace("1.0.0", "[1, 0, 1]"))
+        head = self.save()
+        result = MODULE.context("jbaruch/example", base, head)
+        self.assertTrue(result["eligible"])
+        self.assertEqual(result["rule_blobs"], {rule: self.git("rev-parse", f"{base}:{rule}")})
+
     def test_acr_source_must_match_the_repository_on_both_refs(self):
         base = self.provider()
         self.write("rules/lookup.md", "committed rule\n")

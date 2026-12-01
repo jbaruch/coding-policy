@@ -15,7 +15,6 @@ import (
 
 type metadata struct {
 	Name       string   `json:"name"`
-	Version    string   `json:"version"`
 	Repository string   `json:"repository"`
 	Rules      []string `json:"rules"`
 }
@@ -47,11 +46,25 @@ func dependencies(input io.Reader) (any, error) {
 	return project.Dependencies, nil
 }
 
+func centralStamp(input io.Reader) (any, error) {
+	var stamp struct {
+		SchemaVersion int    `yaml:"schemaVersion" json:"-"`
+		Name          string `yaml:"name" json:"name"`
+		Version       string `yaml:"version" json:"version"`
+	}
+	if err := decode(input, &stamp); err != nil {
+		return nil, err
+	}
+	if stamp.SchemaVersion != 1 {
+		return nil, errors.New("declare schemaVersion: 1")
+	}
+	return stamp, nil
+}
+
 func project(input io.Reader) (metadata, error) {
 	var manifest struct {
 		SchemaVersion int    `yaml:"schemaVersion"`
 		Name          string `yaml:"name"`
-		Version       string `yaml:"version"`
 		Source        struct {
 			Repository string `yaml:"repository"`
 		} `yaml:"source"`
@@ -65,7 +78,7 @@ func project(input io.Reader) (metadata, error) {
 		return metadata{}, errors.New("declare schemaVersion: 1")
 	}
 
-	result := metadata{Name: manifest.Name, Version: manifest.Version, Repository: manifest.Source.Repository, Rules: []string{}}
+	result := metadata{Name: manifest.Name, Repository: manifest.Source.Repository, Rules: []string{}}
 	if !utf8.ValidString(result.Name) || !utf8.ValidString(result.Repository) {
 		return metadata{}, errors.New("use valid UTF-8 in name and source.repository")
 	}
@@ -124,8 +137,10 @@ func main() {
 		result, err = project(os.Stdin)
 	case len(os.Args) == 2 && os.Args[1] == "dependencies":
 		result, err = dependencies(os.Stdin)
+	case len(os.Args) == 2 && os.Args[1] == "central-stamp":
+		result, err = centralStamp(os.Stdin)
 	default:
-		err = errors.New("supply a manifest on stdin or select dependencies for agents.yaml")
+		err = errors.New("supply a manifest on stdin, select dependencies for agents.yaml, or select central-stamp for mandatory Coding Policy")
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

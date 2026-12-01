@@ -137,7 +137,7 @@ def main():
     # The normal publisher advances this manifest in the trusted driver checkout.
     try:
         with (Path(__file__).resolve().parents[2] / "agent-plugin.yaml").open("rb") as manifest:
-            rc, stamp = output([str(decoder)], root, env, manifest)
+            rc, stamp = output([str(decoder), "central-stamp"], root, env, manifest)
     except (OSError, Unavailable) as exc:
         sys.exit(f"error: cannot read the central Coding Policy release stamp; restore the manifest and decoder: {exc}")
     version = stamp.get("version")
