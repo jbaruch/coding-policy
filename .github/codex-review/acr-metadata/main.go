@@ -15,6 +15,7 @@ import (
 
 type metadata struct {
 	Name       string   `json:"name"`
+	Version    string   `json:"version"`
 	Repository string   `json:"repository"`
 	Rules      []string `json:"rules"`
 }
@@ -50,6 +51,7 @@ func project(input io.Reader) (metadata, error) {
 	var manifest struct {
 		SchemaVersion int    `yaml:"schemaVersion"`
 		Name          string `yaml:"name"`
+		Version       string `yaml:"version"`
 		Source        struct {
 			Repository string `yaml:"repository"`
 		} `yaml:"source"`
@@ -63,7 +65,7 @@ func project(input io.Reader) (metadata, error) {
 		return metadata{}, errors.New("declare schemaVersion: 1")
 	}
 
-	result := metadata{Name: manifest.Name, Repository: manifest.Source.Repository, Rules: []string{}}
+	result := metadata{Name: manifest.Name, Version: manifest.Version, Repository: manifest.Source.Repository, Rules: []string{}}
 	if !utf8.ValidString(result.Name) || !utf8.ValidString(result.Repository) {
 		return metadata{}, errors.New("use valid UTF-8 in name and source.repository")
 	}

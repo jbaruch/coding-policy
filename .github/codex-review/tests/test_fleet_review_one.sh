@@ -136,8 +136,9 @@ if cmd == "install":
         print('{"ok":true,"result":{"dependencies":[]}}')
         sys.exit(0)
     (project / "agents.yaml").write_text(source)
+    tag = requested if source == "github:jbaruch/coding-policy" else "v1.0.0"
     result = {"dependencies": [{"source": source, "requested": requested, "kind": "release",
-              "tag": "v1.0.0", "releaseId": 17, "packageVersion": "1.0.0",
+              "tag": tag, "releaseId": 17, "packageVersion": tag.removeprefix("v"),
               "commit": "1" * 40, "contentHash": "sha256:" + "2" * 64}]}
 elif cmd == "realize":
     source = (project / "agents.yaml").read_text().removeprefix("github:")
@@ -172,10 +173,15 @@ EOF
 import json
 from pathlib import Path
 import sys
-assert sys.argv[-1] == "https://github.com/jbaruch/coding-policy/releases/download/v1.0.0/acr-package.json"
-print(json.dumps({"metadataVersion": 1, "name": "jbaruch/coding-policy", "version": "1.0.0", "tag": "v1.0.0",
+spec = Path(__file__).with_name("acr-log").read_text().splitlines()[-1]
+source, tag = spec.split("@")
+assert source == "github:jbaruch/coding-policy"
+assert sys.argv[-1] == f"https://github.com/jbaruch/coding-policy/releases/download/{tag}/acr-package.json"
+if Path(__file__).with_name("missing-asset").exists():
+    sys.exit(22)  # curl --fail for an unpublished asset
+print(json.dumps({"metadataVersion": 1, "name": "jbaruch/coding-policy", "version": tag.removeprefix("v"), "tag": tag,
                   "commit": "1" * 40, "contentHash": "sha256:" + "2" * 64}
-                 if not Path(__file__).with_name("missing-asset").exists() else {}))
+                 if not Path(__file__).with_name("bad-asset").exists() else {}))
 EOF
   cat > "$bin/codex" <<'EOF'
 #!/usr/bin/env bash
@@ -218,6 +224,7 @@ EOF
   cp "$(dirname "$SCRIPT")/../reviewer_failure.py" "$central/.github/reviewer_failure.py"
   cp "$(dirname "$SCRIPT")/fleet-acr.py" "$(dirname "$SCRIPT")/fleet-manifests.py" "$(dirname "$SCRIPT")/post-review.sh" \
     "$(dirname "$SCRIPT")/assert-no-secret-leak.sh" "$central/.github/codex-review/"
+  printf '%s\n' 'schemaVersion: 1' 'name: jbaruch/coding-policy' 'version: 1.0.0' > "$central/agent-plugin.yaml"
   echo '{}'     > "$central/.github/codex-review/fleet-schema.json"
   echo 'prompt' > "$central/.github/codex-review/fleet-prompt.md"
   cat > "$central/.github/codex-review/prior-feedback.py" <<'PY'
@@ -514,7 +521,7 @@ JSON
     review_fixture main MOVE_TRACKING_BASE=main CORE_CONTEXT_LOG="$CODEXH/core.log" ADVANCE_HEAD=1 CHECK_PROVIDER_PATHS=1
     if [[ "$RC" -eq 0 && $(cat "$BIN/validated") == "$head" && -s "$CODEXH/core.log" &&
         $(cat "$CODEXH/installs") == 'install --strict --yes third-party/legacy@3.0.0' &&
-        $(cat "$BIN/acr-log") == $'github:jbaruch/coding-policy@latest\ngithub:jbaruch/provider@latest\ngithub:third-party/pinned@v2.0.0\ngithub:third-party/commit@deadbee\ngithub:third-party/missing@v1.0.0\ngithub:third-party/failed@v1.0.0' ]] &&
+        $(cat "$BIN/acr-log") == $'github:jbaruch/coding-policy@v1.0.0\ngithub:jbaruch/provider@latest\ngithub:third-party/pinned@v2.0.0\ngithub:third-party/commit@deadbee\ngithub:third-party/missing@v1.0.0\ngithub:third-party/failed@v1.0.0' ]] &&
         grep -qF "$base...$head" "$CODEXH/prompt" &&
         grep -qF "\"status\": \"$mode\"" "$CODEXH/prompt" &&
         jq -e --arg head "$head" '.commit_id == $head and .event == "APPROVE" and
@@ -527,6 +534,15 @@ JSON
       ok "$mode exact-head validation and mixed base-selected providers preserve the original verdict"
     else bad "$mode ACR validation, isolation, selection or posting failed (rc=$RC)"; fi
   done
+  # Only the central publisher's stamp advances. The consumer still requests v0.0.1.
+  printf '%s\n' 'schemaVersion: 1' 'name: jbaruch/coding-policy' 'version: 1.0.1' > "$CENTRAL/agent-plugin.yaml" &&
+    rm "$BIN/acr-log" && touch "$BIN/missing-asset" || exit 2
+  review_fixture main
+  if [[ "$RC" -ne 0 && $(cat "$BIN/acr-log") == 'github:jbaruch/coding-policy@v1.0.1' &&
+        ! -e "$CODEXH/prompt" && ! -e "$CODEXH/posted.jsonl" ]] &&
+      grep -qF 'jbaruch/coding-policy@v1.0.1; no verdict' "$CODEXH/stderr" && grep -qF acr-package.json "$CODEXH/stderr"; then
+    ok 'central stamp advances the exact mandatory tag and an unpublished asset stops review'
+  else bad "renewed central pin must wait for its matching publication (rc=$RC)"; fi
   rmwarn "$BIN" "$CENTRAL" "$CODEXH"
 }
 
@@ -795,9 +811,10 @@ t_install_refusal_and_posting() {
       grep -qF 'mandatory Coding Policy rules' "$CODEXH/stderr"; then
     ok "missing mandatory rules stop review after a successful realization"
   else bad "mandatory rules must be readable before review"; fi
-  rm "$BIN/missing-rules" && touch "$BIN/missing-asset" || exit 2
+  rm "$BIN/missing-rules" && touch "$BIN/bad-asset" || exit 2
   review_fixture main
-  if [[ "$RC" -ne 0 && ! -e "$CODEXH/posted.jsonl" ]] && grep -qF acr-package.json "$CODEXH/stderr"; then
+  if [[ "$RC" -ne 0 && ! -e "$CODEXH/prompt" && ! -e "$CODEXH/posted.jsonl" ]] &&
+      grep -qF "jbaruch/coding-policy@v1.0.0; no verdict" "$CODEXH/stderr" && grep -qF acr-package.json "$CODEXH/stderr"; then
     ok "unverified mandatory publication stops before posting"
   else bad "mandatory install must match its publisher asset"; fi
   local oid

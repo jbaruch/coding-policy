@@ -21,12 +21,12 @@ class Unavailable(ValueError):
     """The native tool could not establish this evidence."""
 
 
-def output(command, cwd, env):
+def output(command, cwd, env, stdin=subprocess.DEVNULL):
     # A package file inventory or a diagnostic can be large. Bound the bytes
     # decoded into the review process, and never forward the native message.
     with tempfile.TemporaryFile(dir=env["TMPDIR"]) as out, tempfile.TemporaryFile(dir=env["TMPDIR"]) as err:
         try:
-            proc = subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+            proc = subprocess.run(command, cwd=cwd, env=env, stdin=stdin,
                                   stdout=out, stderr=err, timeout=120)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise Unavailable("restore the pinned tool and its public GitHub access") from exc
@@ -61,13 +61,16 @@ def materialize(root, env, name, requested):
 
     if name == POLICY:
         tag = lock.get("tag")
-        if (lock.get("kind") != "release" or tag not in (version, "v" + version) or
+        if (lock.get("kind") != "release" or tag != requested or tag != "v" + version or
                 not re.fullmatch(r"sha256:[a-f0-9]{64}", lock.get("contentHash", ""))):
             raise Unavailable("the mandatory resolution must identify a published release")
         # This ACR version accepts releases without the publisher's metadata.
-        # Read the asset for the already resolved tag; never resolve latest again.
-        rc, asset = output(["curl", "-qfsSL", "--proto", "=https", "--max-filesize", "1048576",
-                            f"https://github.com/{POLICY}/releases/download/{tag}/acr-package.json"], project, env)
+        # Check the publisher's receipt for the centrally stamped tag.
+        try:
+            rc, asset = output(["curl", "-qfsSL", "--proto", "=https", "--max-filesize", "1048576",
+                                f"https://github.com/{POLICY}/releases/download/{tag}/acr-package.json"], project, env)
+        except Unavailable as exc:
+            raise Unavailable("check that acr-package.json is published and accessible") from exc
         expected = {"metadataVersion": 1, "name": POLICY, "version": version, "tag": tag,
                     "commit": lock["commit"], "contentHash": lock["contentHash"]}
         if rc or any(asset.get(key) != value for key, value in expected.items()):
@@ -128,12 +131,25 @@ def main():
            "ACR_STATE_HOME": str(root / "state"), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
            "GIT_TERMINAL_PROMPT": "0"}
     providers, limitations = [], []
-    for name, requested in [(POLICY, "latest"), *json.load(sys.stdin)["acr"]]:
+    decoder = Path(os.environ.get("ACR_METADATA_DECODER", ""))
+    if not decoder.is_absolute():
+        sys.exit("error: build the central ACR metadata decoder before selecting mandatory Coding Policy")
+    # The normal publisher advances this manifest in the trusted driver checkout.
+    try:
+        with (Path(__file__).resolve().parents[2] / "agent-plugin.yaml").open("rb") as manifest:
+            rc, stamp = output([str(decoder)], root, env, manifest)
+    except (OSError, Unavailable) as exc:
+        sys.exit(f"error: cannot read the central Coding Policy release stamp; restore the manifest and decoder: {exc}")
+    version = stamp.get("version")
+    if (rc or stamp.get("name") != POLICY or not isinstance(version, str)
+            or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)):
+        sys.exit("error: restore the central Coding Policy manifest with its exact published version")
+    for name, requested in [(POLICY, "v" + version), *json.load(sys.stdin)["acr"]]:
         try:
             providers.append(materialize(root, env, name, requested))
         except Unavailable as exc:
             if name == POLICY:
-                sys.exit(f"error: ACR did not install mandatory {POLICY}; {exc} and rerun")
+                sys.exit(f"error: ACR did not install mandatory {POLICY}@{requested}; no verdict: {exc} and rerun")
             limitations.append(f"ACR authority unavailable for {name}; {exc}.")
     validation = validate(checkout, sys.argv[3], root, env)
     if validation and validation["status"] == "unavailable":
