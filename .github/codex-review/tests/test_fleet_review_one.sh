@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests for fleet-review-one.sh with local Git commits, the real manifest
-# reader and poster, and stubbed GitHub, Tessl and Codex. No network.
+# reader and poster, and stubbed GitHub, ACR, Tessl and Codex. No network.
 #
 # Run: bash .github/codex-review/tests/test_fleet_review_one.sh
 # Exit 0 on all-pass; non-zero with a per-test diagnostic on failure.
@@ -102,18 +102,115 @@ printf '%s\n' "$*" >> "$CODEX_HOME/installs"
 case "${spec%@*}" in
   third-party/nonzero) echo 'installer-output-sentinel' >&2; exit 3 ;;
   third-party/refused) echo 'installer-output-sentinel'; exit 0 ;;
-  jbaruch/coding-policy) if [[ -n "${POLICY_REFUSAL:-}" ]]; then exit "$POLICY_REFUSAL"; fi ;;
+  jbaruch/coding-policy) exit 4 ;;
 esac
 mkdir -p ".tessl/plugins/${spec%@*}/rules"
+EOF
+  cat > "$bin/acr" <<'EOF'
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+bin_dir = Path(__file__).parent
+assert not {"GH_TOKEN", "GITHUB_TOKEN", "TESSL_TOKEN", "CODEX_HOME", "CODEX_AUTH_JSON"} & os.environ.keys()
+cmd, *args = sys.argv[1:]
+project = Path(args[args.index("--project") + 1])
+assert project.is_absolute() and not (project / ".git").exists()
+assert Path(os.environ["HOME"]).is_relative_to(Path(os.environ["TMPDIR"]))
+if cmd == "install":
+    spec = args[0]
+    source, requested = spec.split("@")
+    assert source.startswith("github:") and args[args.index("--agent")+1] == "codex"
+    with (bin_dir / "acr-log").open("a") as log:
+        print(spec, file=log)
+    refused = bin_dir / "refusal"
+    if refused.exists() and source.endswith("coding-policy"):
+        print("installer-output-sentinel", file=sys.stderr)
+        sys.exit(int(refused.read_text()))
+    if source.endswith("/failed"):
+        sys.exit(3)
+    if source.endswith("/missing"):
+        print('{"ok":true,"result":{"dependencies":[]}}')
+        sys.exit(0)
+    (project / "agents.yaml").write_text(source)
+    tag = requested if source == "github:jbaruch/coding-policy" else "v1.0.0"
+    result = {"dependencies": [{"source": source, "requested": requested, "kind": "release",
+              "tag": tag, "releaseId": 17, "packageVersion": tag.removeprefix("v"),
+              "commit": "1" * 40, "contentHash": "sha256:" + "2" * 64}]}
+elif cmd == "realize":
+    source = (project / "agents.yaml").read_text().removeprefix("github:")
+    if source == "third-party/empty":
+        print('{"ok":true,"command":"realize","result":{}}')
+        sys.exit(0)
+    (project / ".codex").mkdir()
+    (project / ".codex/config.toml").write_text("config-sentinel")
+    if source != "third-party/commit" and not (bin_dir / "missing-rules").exists():
+        (project / "AGENTS.md").write_text("### Rule: " + source)
+    skills = project / ".codex/skills" / ("acr__" + source.replace("/", "__") + "__contracts")
+    skills.mkdir(parents=True)
+    (skills / "SKILL.md").write_text(source)
+    result = {}
+elif cmd == "validate":
+    target = Path(args[0])
+    assert Path.cwd() != target and project != target
+    assert subprocess.run([str(bin_dir / "real-git"), "-C", target, "symbolic-ref", "-q", "HEAD"]).returncode == 1
+    committed = subprocess.check_output([str(bin_dir / "real-git"), "-C", target, "show", "HEAD:agent-plugin.yaml"])
+    assert (target / "agent-plugin.yaml").read_bytes() == committed
+    (bin_dir / "validated").write_bytes(subprocess.check_output([str(bin_dir / "real-git"), "-C", target, "rev-parse", "HEAD"]))
+    if committed.startswith(b"invalid") or committed.startswith(b"unavailable"):
+        error = {"code": "operation_failed", "message": "validator-output-sentinel"}
+        if committed.startswith(b"invalid"):
+            error.update(code="invalid_version", field="version")
+        print(json.dumps({"ok": False, "command": cmd, "error": error}), file=sys.stderr)
+        sys.exit(1)
+    result = {"valid": True, "files": ["agent-plugin.yaml"], "name": "jbaruch/repo-a", "version": "1.0.0"}
+else:
+    sys.exit(2)
+print(json.dumps({"ok": True, "command": cmd, "result": result}))
+EOF
+  cat > "$bin/curl" <<'EOF'
+#!/usr/bin/env python3
+import json
+from pathlib import Path
+import sys
+spec = Path(__file__).with_name("acr-log").read_text().splitlines()[-1]
+source, tag = spec.split("@")
+assert source == "github:jbaruch/coding-policy"
+assert sys.argv[-1] == f"https://github.com/jbaruch/coding-policy/releases/download/{tag}/acr-package.json"
+if Path(__file__).with_name("missing-asset").exists():
+    sys.exit(22)  # curl --fail for an unpublished asset
+print(json.dumps({"metadataVersion": 1, "name": "jbaruch/coding-policy", "version": tag.removeprefix("v"), "tag": tag,
+                  "commit": "1" * 40, "contentHash": "sha256:" + "2" * 64}
+                 if not Path(__file__).with_name("bad-asset").exists() else {}))
 EOF
   cat > "$bin/codex" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 # Record argv one arg per line (so the test can assert the model pin), then
 # write the canned structured result to the --output-last-message path.
-[[ -z "${GH_TOKEN+x}" ]]
+[[ -z "${GH_TOKEN+x}" && -z "${TESSL_TOKEN+x}" && ! -e .git && ! -e .codex && ! -e AGENTS.md ]]
 if [ -n "${CODEX_ARGV_LOG:-}" ]; then printf '%s\n' "$@" > "$CODEX_ARGV_LOG"; fi
 if [ -n "${CODEX_PROMPT_LOG:-}" ]; then cat > "$CODEX_PROMPT_LOG"; else cat >/dev/null; fi
+if [[ -n "${CHECK_PROVIDER_PATHS:-}" ]]; then
+  python3 - "$CODEX_PROMPT_LOG" <<'PYTEST'
+import json
+from pathlib import Path
+import sys
+line = next(line for line in Path(sys.argv[1]).read_text().splitlines() if line.startswith("Central ACR evidence ("))
+context = json.loads(line.split(": ", 1)[1])
+for row in context["providers"]:
+    name = row["provider"]
+    skills = Path(row["skills"])
+    assert [skill.read_text() for skill in skills.glob("*/SKILL.md")] == [name]
+    if name == "third-party/commit":
+        assert row["rules"] is None
+    else:
+        assert Path(row["rules"]).read_text() == "### Rule: " + name
+PYTEST
+fi
 out=""
 while [ $# -gt 0 ]; do [ "$1" = "--output-last-message" ] && out="${2:-}"; shift; done
 report='{"summary":"Policy loaded: 21 rule files from jbaruch/coding-policy.","findings":[]}'
@@ -122,13 +219,15 @@ if [ -n "${ADVANCE_HEAD:-}" ]; then "$REAL_GIT" -C "$CODEX_HOME/remote" update-r
 exit 0
 EOF
   chmod +x "$bin"/*
+  ln -s "$REAL_GIT" "$bin/real-git"
 
   # Fleet prompt/schema + the shared drivers all live under .github/codex-review.
   mkdir -p "$central/.github/codex-review" "$central/skills/release"
   cp "$(dirname "$SCRIPT")/../../skills/release/review-lanes.sh" "$central/skills/release/"
   cp "$(dirname "$SCRIPT")/../reviewer_failure.py" "$central/.github/reviewer_failure.py"
-  cp "$(dirname "$SCRIPT")/fleet-manifests.py" "$(dirname "$SCRIPT")/post-review.sh" \
+  cp "$(dirname "$SCRIPT")/fleet-acr.py" "$(dirname "$SCRIPT")/fleet-manifests.py" "$(dirname "$SCRIPT")/post-review.sh" \
     "$(dirname "$SCRIPT")/assert-no-secret-leak.sh" "$central/.github/codex-review/"
+  printf '%s\n' 'schemaVersion: 1' 'name: jbaruch/coding-policy' 'version: 1.0.0' > "$central/agent-plugin.yaml"
   echo '{}'     > "$central/.github/codex-review/fleet-schema.json"
   echo 'prompt' > "$central/.github/codex-review/fleet-prompt.md"
   cat > "$central/.github/codex-review/prior-feedback.py" <<'PY'
@@ -376,8 +475,80 @@ review_fixture() {
   local branch="$1"; shift
   rm -f "$CODEXH/installs" "$CODEXH/prompt" "$CODEXH/posted.jsonl" "$CODEXH/cloned" || exit 2
   RC=0
-  OUT=$(env PATH="$BIN:$PATH" GH_TOKEN=tok CENTRAL_DIR="$CENTRAL" CODEX_HOME="$CODEXH" \
+  OUT=$(env PATH="$BIN:$PATH" GH_TOKEN=tok TESSL_TOKEN=fixture CENTRAL_DIR="$CENTRAL" CODEX_HOME="$CODEXH" \
     CODEX_PROMPT_LOG="$CODEXH/prompt" "$@" bash "$SCRIPT" jbaruch repo-a 7 "$branch" 2>"$CODEXH/stderr") || RC=$?
+}
+
+t_acr_review() {
+  local env_line remote base head mode
+  env_line=$(make_env) || exit 2
+  read -r BIN CENTRAL CODEXH <<< "$env_line"
+  remote="$CODEXH/remote"
+  cat > "$remote/agents.yaml" <<'YAML' || exit 2
+schemaVersion: 5
+agents: [claude-code]
+freshness: install
+dependencies:
+  - {source: 'github:jbaruch/coding-policy', requested: v0.0.1}
+  - {source: 'github:jbaruch/provider', requested: latest}
+  - {source: 'github:third-party/pinned', requested: v2.0.0}
+  - {source: 'github:third-party/commit', requested: deadbee}
+  - {source: 'github:third-party/conflict', requested: v1.2.0}
+  - {source: 'github:jbaruch/nanoclaw-core', requested: v0.0.1}
+  - {source: 'github:third-party/missing', requested: v1.0.0}
+  - {source: 'github:third-party/failed', requested: v1.0.0}
+  - {source: 'github:third-party/empty', requested: v1.0.0}
+  - {source: 'vendor:fixture/local-source-sentinel', requested: vendored}
+  - {source: 'github:third-party/override', requested: local, path: local-source-sentinel}
+  - {source: 'github:third-party/floating', requested: latest}
+  - {source: 'github:jbaruch/held', requested: latest, hold: {pin: v1.0.0}}
+YAML
+  cat > "$remote/tessl.json" <<'JSON' || exit 2
+{"dependencies":{"jbaruch/coding-policy":{"version":"latest"},"third-party/pinned":{"version":"2.0.0"},"third-party/conflict":{"version":"2.0.0"},"jbaruch/nanoclaw-core":{"version":"^0.1.160"},"third-party/legacy":{"version":"3.0.0"}}}
+JSON
+  commit_fixture "$remote" && base=$("$REAL_GIT" -C "$remote" rev-parse HEAD) &&
+    "$REAL_GIT" -C "$remote" checkout -qb migrated || exit 2
+  # Tracked head configuration, lock and installed files are all data. None
+  # configures the resolver, validator or reviewer, or collides with its evidence.
+  mkdir -p "$remote/.agents" "$remote/.codex/skills/acr__jbaruch__coding-policy__contracts" &&
+    echo 'bad-lock-sentinel' > "$remote/.agents/registry.lock" &&
+    echo 'bad-config-sentinel' > "$remote/.codex/config.toml" &&
+    echo 'wrong provider' > "$remote/.codex/skills/acr__jbaruch__coding-policy__contracts/SKILL.md" &&
+    echo 'untrusted head rules' > "$remote/AGENTS.md" &&
+    echo 'agent-plugin.yaml ident' > "$remote/.gitattributes" &&
+    echo 'dependencies: [{source: "github:jbaruch/head-only", requested: latest}]' > "$remote/agents.yaml" || exit 2
+  for mode in valid invalid unavailable; do
+    printf '%s\n%s\n' "$mode" "\$Id\$" > "$remote/agent-plugin.yaml" &&
+      commit_fixture "$remote" && head=$("$REAL_GIT" -C "$remote" rev-parse HEAD) &&
+      "$REAL_GIT" -C "$remote" update-ref refs/pull/7/head HEAD || exit 2
+    rm -f "$BIN/acr-log" || exit 2
+    review_fixture main MOVE_TRACKING_BASE=main CORE_CONTEXT_LOG="$CODEXH/core.log" ADVANCE_HEAD=1 CHECK_PROVIDER_PATHS=1
+    if [[ "$RC" -eq 0 && $(cat "$BIN/validated") == "$head" && -s "$CODEXH/core.log" &&
+        $(cat "$CODEXH/installs") == 'install --strict --yes third-party/legacy@3.0.0' &&
+        $(cat "$BIN/acr-log") == $'github:jbaruch/coding-policy@v1.0.0\ngithub:jbaruch/provider@latest\ngithub:third-party/pinned@v2.0.0\ngithub:third-party/commit@deadbee\ngithub:third-party/missing@v1.0.0\ngithub:third-party/failed@v1.0.0\ngithub:third-party/empty@v1.0.0' ]] &&
+        grep -qF "$base...$head" "$CODEXH/prompt" &&
+        grep -qF "\"status\": \"$mode\"" "$CODEXH/prompt" &&
+        jq -e --arg head "$head" '.commit_id == $head and .event == "APPROVE" and
+          (.body | contains("ACR authority unavailable for third-party/missing") and
+          contains("ACR authority unavailable for third-party/failed") and contains("conflicting base declarations")
+          and contains("ACR authority unavailable for third-party/empty; the realization supplied no rules or skill contracts. Check that the provider version selected in the base agents.yaml supplies Codex rules or skills, then rerun the review.")
+          and contains("canonical GitHub source") and contains("third-party/override") and contains("third-party/floating")
+          and contains("jbaruch/held"))' "$CODEXH/posted.jsonl" >/dev/null &&
+        ! grep -qE 'local-source-sentinel|head-only|validator-output-sentinel|bad-config-sentinel|bad-lock-sentinel' \
+          "$CODEXH/prompt" "$CODEXH/stderr" "$CODEXH/posted.jsonl"; then
+      ok "$mode exact-head validation and mixed base-selected providers preserve the original verdict"
+    else bad "$mode ACR validation, isolation, selection or posting failed (rc=$RC)"; fi
+  done
+  # Only the central publisher's stamp advances. The consumer still requests v0.0.1.
+  printf '%s\n' 'schemaVersion: 1' 'name: jbaruch/coding-policy' 'version: 1.0.1' > "$CENTRAL/agent-plugin.yaml" &&
+    rm "$BIN/acr-log" && touch "$BIN/missing-asset" || exit 2
+  review_fixture main
+  if [[ "$RC" -ne 0 && $(cat "$BIN/acr-log") == 'github:jbaruch/coding-policy@v1.0.1' &&
+        ! -e "$CODEXH/prompt" && ! -e "$CODEXH/posted.jsonl" ]] &&
+      grep -qF 'jbaruch/coding-policy@v1.0.1; no verdict' "$CODEXH/stderr" && grep -qF acr-package.json "$CODEXH/stderr"; then
+    ok 'central stamp advances the exact mandatory tag and an unpublished asset stops review'
+  else bad "renewed central pin must wait for its matching publication (rc=$RC)"; fi
+  rmwarn "$BIN" "$CENTRAL" "$CODEXH"
 }
 
 t_root_only() {
@@ -401,7 +572,7 @@ t_root_only() {
     fi
     review_fixture main MOVE_TRACKING_BASE=main
     if [[ "$RC" -eq 0 && $(cat "$CODEXH/installs") == \
-      $'install --yes --accept-warnings jbaruch/coding-policy\ninstall --strict --yes --accept-warnings jbaruch/provider\ninstall --strict --yes third-party/policy@2.3.4' ]] &&
+      $'install --strict --yes --accept-warnings jbaruch/provider\ninstall --strict --yes third-party/policy@2.3.4' ]] &&
         jq -e '.event == "APPROVE" and (.body | contains("limitations") | not)' "$CODEXH/posted.jsonl" >/dev/null; then
       ok "$list base list keeps root installs despite a malformed head root and head-only list"
     else
@@ -431,8 +602,8 @@ t_base_selection_and_repair() {
   metadata='{"number":7,"base":{"ref":"release/1.x","repo":{"full_name":"jbaruch/repo-a"}}}'
   review_fixture release/1.x PR_METADATA="$metadata" MOVE_TRACKING_BASE=release/1.x
   if [[ "$RC" -eq 0 && $(cat "$CODEXH/installs") == \
-    $'install --yes --accept-warnings jbaruch/coding-policy\ninstall --strict --yes third-party/shared@1.2.3\ninstall --strict --yes third-party/base@3.4.5-rc.2+build.7' ]] &&
-      grep -qF "git diff $base...$head" "$CODEXH/prompt" &&
+    $'install --strict --yes third-party/shared@1.2.3\ninstall --strict --yes third-party/base@3.4.5-rc.2+build.7' ]] &&
+      grep -qF "diff --no-ext-diff --no-textconv $base...$head" "$CODEXH/prompt" &&
       grep -qF "\"base\": \"$base\", \"head\": \"$head\"" "$CODEXH/prompt" &&
       jq -e --arg head "$head" '.commit_id == $head and .event == "APPROVE" and
         (.body | contains("listed manifest is missing on the base") and contains("third-party/conflict: conflicting versions"))' \
@@ -468,7 +639,7 @@ t_unusable_manifests() {
   printf '%s' '{"dependencies":{"jbaruch/nanoclaw-core":{"version":"1.0.0","source":"source-input-sentinel"},"jbaruch/optional":{"version":"latest"},"third-party/range":{"version":"pin-input-sentinel"}}}' \
     > "$remote/unsupported.json" && ln -s unsupported.json "$remote/link.json" && commit_fixture "$remote" || exit 2
   review_fixture main CORE_CONTEXT_LOG="$CODEXH/core.log"
-  if [[ "$RC" -eq 0 && ! -e "$CODEXH/core.log" && $(wc -l < "$CODEXH/installs") -eq 2 ]] &&
+  if [[ "$RC" -eq 0 && ! -e "$CODEXH/core.log" && $(wc -l < "$CODEXH/installs") -eq 1 ]] &&
       grep -qFx 'install --strict --yes --accept-warnings jbaruch/optional' "$CODEXH/installs" &&
       jq -e '.event == "APPROVE" and (.body | contains("line 6: use a regular committed file") and
         contains("line 7: use a repository-relative path") and contains("line 8: use a repository-relative path") and
@@ -519,8 +690,8 @@ t_malformed_root_repair() {
     if [[ "$mode" == replacement ]]; then repair_head=$head; fi
     review_fixture main MOVE_TRACKING_BASE=main CORE_CONTEXT_LOG="$CODEXH/core.log"
     if [[ "$RC" -eq 0 && ! -e "$CODEXH/core.log" && $(cat "$CODEXH/installs") == \
-      $'install --yes --accept-warnings jbaruch/coding-policy\ninstall --strict --yes third-party/base@1.2.3' ]] &&
-        grep -qF "git diff $base...$head" "$CODEXH/prompt" &&
+      $'install --strict --yes third-party/base@1.2.3' ]] &&
+        grep -qF "diff --no-ext-diff --no-textconv $base...$head" "$CODEXH/prompt" &&
         grep -qF "$limitation" "$CODEXH/prompt" &&
         jq -e --arg head "$head" --arg limitation "$limitation" '.commit_id == $head and .event == "APPROVE" and
           (.body | contains("\n\nReview installation limitations\n- " + $limitation + "\n"))' "$CODEXH/posted.jsonl" >/dev/null &&
@@ -581,6 +752,8 @@ t_dispatch_and_checkout_trust() {
       bad "GitHub PR metadata was not validated (rc=$RC)"
     fi
   done
+  printf '%s\n' '{"dependencies":{"jbaruch/legacy":{"version":"latest"}}}' > "$remote/tessl.json" &&
+    commit_fixture "$remote" || exit 2
   "$REAL_GIT" -C "$remote" checkout -q candidate && ln -s missing "$remote/.tessl" &&
     commit_fixture "$remote" && "$REAL_GIT" -C "$remote" update-ref refs/pull/7/head HEAD || exit 2
   review_fixture main
@@ -628,14 +801,27 @@ t_install_refusal_and_posting() {
     bad "the amended summary was not guarded (rc=$RC)"
   fi
   for mode in 0 3; do
-    review_fixture main POLICY_REFUSAL="$mode"
+    echo "$mode" > "$BIN/refusal" || exit 2
+    review_fixture main
     if [[ "$RC" -ne 0 && ! -e "$CODEXH/prompt" && ! -e "$CODEXH/posted.jsonl" ]] &&
         grep -qF 'did not install mandatory jbaruch/coding-policy' "$CODEXH/stderr"; then
-      ok "mandatory policy refusal with Tessl exit $mode stops before review"
+      ok "mandatory policy refusal with ACR exit $mode stops before review"
     else
-      bad "mandatory policy refusal with Tessl exit $mode must stop (rc=$RC)"
+      bad "mandatory policy refusal with ACR exit $mode must stop (rc=$RC)"
     fi
   done
+  rm "$BIN/refusal" && touch "$BIN/missing-rules" || exit 2
+  review_fixture main
+  if [[ "$RC" -ne 0 && ! -e "$CODEXH/prompt" && ! -e "$CODEXH/posted.jsonl" ]] &&
+      grep -qF 'mandatory Coding Policy rules' "$CODEXH/stderr"; then
+    ok "missing mandatory rules stop review after a successful realization"
+  else bad "mandatory rules must be readable before review"; fi
+  rm "$BIN/missing-rules" && touch "$BIN/bad-asset" || exit 2
+  review_fixture main
+  if [[ "$RC" -ne 0 && ! -e "$CODEXH/prompt" && ! -e "$CODEXH/posted.jsonl" ]] &&
+      grep -qF "jbaruch/coding-policy@v1.0.0; no verdict" "$CODEXH/stderr" && grep -qF acr-package.json "$CODEXH/stderr"; then
+    ok "unverified mandatory publication stops before posting"
+  else bad "mandatory install must match its publisher asset"; fi
   local oid
   oid=$("$REAL_GIT" -C "$remote" rev-parse main:tessl.json) || exit 2
   review_fixture main DROP_BLOB="$oid"
@@ -661,6 +847,7 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   t_core_context_from_trusted_base
   t_core_context_refusal_stops_review
   t_no_core_without_base_enrollment
+  t_acr_review
   t_root_only
   t_base_selection_and_repair
   t_unusable_manifests

@@ -19,6 +19,48 @@ type metadata struct {
 	Rules      []string `json:"rules"`
 }
 
+// Only these base declaration fields can select an installation. Holds, path
+// overrides and future dependency options must not silently change its meaning.
+type declaration struct {
+	Source    string               `yaml:"source" json:"source"`
+	Requested string               `yaml:"requested" json:"requested"`
+	Extra     map[string]yaml.Node `yaml:",inline" json:"-"`
+	Plain     bool                 `yaml:"-" json:"plain"`
+}
+
+func dependencies(input io.Reader) (any, error) {
+	var project struct {
+		SchemaVersion int           `yaml:"schemaVersion"`
+		Dependencies  []declaration `yaml:"dependencies"`
+	}
+	if err := decode(input, &project); err != nil {
+		return nil, err
+	}
+	// Project versions supported by the pinned CLI.
+	if project.SchemaVersion < 1 || project.SchemaVersion > 6 {
+		return nil, errors.New("unsupported agents.yaml schemaVersion")
+	}
+	for i := range project.Dependencies {
+		project.Dependencies[i].Plain = len(project.Dependencies[i].Extra) == 0
+	}
+	return project.Dependencies, nil
+}
+
+func centralStamp(input io.Reader) (any, error) {
+	var stamp struct {
+		SchemaVersion int    `yaml:"schemaVersion" json:"-"`
+		Name          string `yaml:"name" json:"name"`
+		Version       string `yaml:"version" json:"version"`
+	}
+	if err := decode(input, &stamp); err != nil {
+		return nil, err
+	}
+	if stamp.SchemaVersion != 1 {
+		return nil, errors.New("declare schemaVersion: 1")
+	}
+	return stamp, nil
+}
+
 func project(input io.Reader) (metadata, error) {
 	var manifest struct {
 		SchemaVersion int    `yaml:"schemaVersion"`
@@ -29,14 +71,8 @@ func project(input io.Reader) (metadata, error) {
 		Artifacts yaml.Node `yaml:"artifacts"`
 	}
 
-	decoder := yaml.NewDecoder(input)
-	// Do not pass syntax errors through to logs. They can quote the manifest.
-	if err := decoder.Decode(&manifest); err != nil {
-		return metadata{}, errors.New("repair the YAML declaration")
-	}
-	var extra yaml.Node
-	if err := decoder.Decode(&extra); err != io.EOF {
-		return metadata{}, errors.New("provide exactly one YAML document")
+	if err := decode(input, &manifest); err != nil {
+		return metadata{}, err
 	}
 	if manifest.SchemaVersion != 1 {
 		return metadata{}, errors.New("declare schemaVersion: 1")
@@ -80,8 +116,32 @@ func project(input io.Reader) (metadata, error) {
 	return result, nil
 }
 
+func decode(input io.Reader, record any) error {
+	decoder := yaml.NewDecoder(input)
+	// Do not pass syntax errors through to logs. They can quote the manifest.
+	if err := decoder.Decode(record); err != nil {
+		return errors.New("repair the YAML declaration")
+	}
+	var extra yaml.Node
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return errors.New("provide exactly one YAML document")
+	}
+	return nil
+}
+
 func main() {
-	result, err := project(os.Stdin)
+	var result any
+	var err error
+	switch {
+	case len(os.Args) == 1:
+		result, err = project(os.Stdin)
+	case len(os.Args) == 2 && os.Args[1] == "dependencies":
+		result, err = dependencies(os.Stdin)
+	case len(os.Args) == 2 && os.Args[1] == "central-stamp":
+		result, err = centralStamp(os.Stdin)
+	default:
+		err = errors.New("supply a manifest on stdin, select dependencies for agents.yaml, or select central-stamp for mandatory Coding Policy")
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
