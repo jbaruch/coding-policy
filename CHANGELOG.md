@@ -1,3 +1,7 @@
+## 0.10.62 — 2026-12-01
+
+- fix(ci): Load fleet policy review authority through ACR (#920)
+
 ## 0.10.61 — 2026-11-30
 
 - fix(policy): Retire content-only direct pushes (#917)
