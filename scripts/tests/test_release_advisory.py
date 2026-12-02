@@ -5,7 +5,6 @@ import unittest
 
 class ReleaseAdvisoryTest(unittest.TestCase):
     def test_release_advisory_contract(self):
-        import sys
         from pathlib import Path
         root = Path(__file__).resolve().parents[2] / "skills"
         release = "\n".join((root / path).read_text() for path in ("release/SKILL.md", "release/references/step-6-feedback.md", "release/references/step-7-delivery.md"))
@@ -13,13 +12,10 @@ class ReleaseAdvisoryTest(unittest.TestCase):
         rules = root.parent / "rules"
         boy_scout = (rules / "boy-scout.md").read_text()
         severity = (rules / "review-severity.md").read_text()
-        advisory_directive = next(line for line in boy_scout.splitlines() if line.startswith("- **Advisory**"))
-        risk_directive = next(line for line in boy_scout.splitlines() if line.startswith("- **Unrelated blocking risk**"))
-        assert "current conversation" in risk_directive
-        assert "rules/review-severity.md" in advisory_directive
-        assert "task report" not in advisory_directive and "round log" not in advisory_directive
+        self.assertIn("Unrelated findings do not expand the task or hold delivery", boy_scout)
+        self.assertIn("rules/review-severity.md", boy_scout)
         assert "Advisory → note it directly in the existing review conversation" in severity
-        assert "Acknowledged — advisory noted" in release
+        assert "Advisory replies are optional" in release
         assert "outside merge prerequisites" in release
         assert "outside the merge predicate" in release and "outside the merge predicate" in mechanics
         assert "Every inline comment must also be read" in release

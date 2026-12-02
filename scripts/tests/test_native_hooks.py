@@ -37,7 +37,6 @@ class NativeHooksTest(unittest.TestCase):
                 skill, hook = installed_layout(project, host)
                 for event, owner, content in (
                     ("session-start", "session-start.sh", "#!/bin/bash\ncat\n"),
-                    ("stop-handoff", "stop-handoff-hygiene.sh", "#!/bin/bash\ncat\n"),
                     ("session-end", "session-end-cleanup.py", "import sys\nsys.stdout.write(sys.stdin.read())\n"),
                 ):
                     target = skill / "hooks" / owner

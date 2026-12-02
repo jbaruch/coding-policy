@@ -4,23 +4,7 @@ alwaysApply: true
 
 # Ship on Green
 
-## Merge on Green
-
-- Merge when required checks pass and no exit below applies.
-- Do not ask, suggest or wait for human confirmation.
-- Apply to every merge, including outside `skills/release`.
-
-## Verify High-Impact Changes
-
-- Wide-reaching, always-on, production or deleting changes get more tests, tighter review and pristine-checkout lint.
-- High impact alone is not an exit.
-
-## Only Three Exits
-
-- **Red** — a required check fails or is pending.
-- **No undo** — `git revert` cannot restore it. Examples include force-push over protected history, immutable published artifacts, deleted data and sent external messages.
-- Shipping to prod or publishing a supersedable bump is not No undo.
-- **Murky** — the task source states conflicting options without a default.
-- Use a stated default.
-- CI verification feeds Red under `rules/ci-safety.md`.
-- Unaddressed advisories are not Red under `rules/review-severity.md`.
+- For work authorized to ship, merge when required CI and review gates pass and the delivery choice is clear. Do not ask for a second confirmation.
+- Test and review high-impact changes more carefully. Impact alone is not a reason to pause.
+- Stop for a failing or pending gate, an unresolved delivery choice, or an irreversible action that was not authorized. A supersedable release is not irreversible for this rule.
+- Advisory findings do not hold the merge.

@@ -2,7 +2,7 @@
 
 ## The Core Principle
 
-- Everything deterministic → script. A fixed answer set read by meaning → bounded classification. Everything else requiring reasoning → skill/LLM
+- Reusable deterministic logic → script. A fixed answer set read by meaning → bounded classification. Everything else requiring reasoning → skill/LLM
 - If the logic can be expressed as a pure function with known inputs and outputs, it's a script
 - If the answer is one of a fixed enumerated set, picking it requires reading meaning, and the question's input carries everything the answer depends on, it's a bounded classification
 - Any other question requiring judgment, synthesis, or context-dependent decisions stays in the skill
@@ -21,7 +21,7 @@
 
 ## Existing Tools and Presentation
 
-- Narrow exception for one-off use of an existing authorized tool: no additional wrapper is required; its access checks and workflow remain binding.
+- Use an existing authorized tool directly for one-off work. Its access checks and workflow still apply.
 - Narrow exception to the deterministic-logic principle for presentation in an existing model-rendered flow: headings, grouping adjacent rows for display, suppressing repeated labels or links, and wording may stay with the model.
 - In that presentation, keep the underlying returned data and its order unchanged; introduce no stored shape, state, authority or side effect.
 - New provider integration code, deterministic multi-step orchestration, data parsing, calculations and reusable machine-readable transformations belong in scripts.

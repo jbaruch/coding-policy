@@ -55,14 +55,13 @@ skills/release/references/step-3-versioning.md
 Apply the inspected channels' semver and publisher-mode requirements.
 Proceed immediately to Step 4.
 
-## Step 4 — Request Reviews
+## Step 4 — Automatic Reviews
 
 ```text
 skills/release/references/step-4-review.md
 ```
 
-Confirm both automatic reviewers were triggered.
-Proceed immediately to Step 5.
+Reviews start automatically. Use Step 5 to confirm their results.
 
 ## Step 5 — Watch PR State
 

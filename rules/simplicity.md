@@ -16,7 +16,7 @@ alwaysApply: true
 - State the problem and smallest solution in conversation or PR.
 - Before correcting the same area again, restate the problem in the requester’s words and name the simplest feasible approach.
 - Try instructions, agent action, platform behavior or deletion before automation.
-- Consider alternatives to issue proposals and reviewer remedies.
+- Prefer a smaller remedy when it meets the same requirement. Keep unrelated defects separate instead of expanding the change to fix them.
 - Name the simpler options’ gaps. Justify machinery with requirements, platform gaps, maintenance and failure likelihood and impact.
 - Keep justification brief. Add no approval gate.
 

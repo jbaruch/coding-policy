@@ -151,10 +151,6 @@ artifacts:
       event: session-start
       path: skills/release/native-hook.sh
       args: [session-start]
-    - id: coding-stop-handoff
-      event: stop
-      path: skills/release/native-hook.sh
-      args: [stop-handoff]
     - id: coding-session-end
       event: session-end
       path: skills/release/native-hook.sh

@@ -2,35 +2,33 @@
 
 [![tessl](https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.tessl.io%2Fv1%2Fbadges%2Fjbaruch%2Fcoding-policy)](https://tessl.io/registry/jbaruch/coding-policy)
 
-Coding policy plugin for Baruch's AI agents. Language-agnostic code quality rules plus Tessl-specific plugin authoring standards — covering commits, testing, error handling, skill structure, and script delegation.
+Coding Policy is a context plugin for Baruch’s AI agents. It gives them a small, language-agnostic set of
+engineering rules and a repeatable way to release changes. The rules cover
+commits, tests, errors, dependencies, file hygiene, CI, secrets, and formatting.
 
-## What's New
+Keep shared rules focused on decisions that apply across repositories. Put
+release and onboarding steps in their on-demand skills, and leave
+repository-specific conventions in the repository that owns them. Add automation
+when it prevents a concrete failure that instructions or the platform cannot
+already handle.
 
-- Local worktree and branch cleanup — anything origin can restore is removed without a word; work that exists nowhere else is reported, never touched
-  - `check-leftover-worktrees` runs at session start for the session's own repository
-  - An idle clean worktree whose HEAD origin holds is removed
-  - A local branch origin holds or merged is deleted
-  - GitHub's delete-branch-on-merge setting handles merged PR branches on origin
-  - An idle dirty or unpushed worktree and an unpushed local branch are listed for the operator
-- `stop-handoff-hygiene` hook — a `Stop` hook (Claude Code + Codex) that blocks the handoff once (loop-safe via `stop_hook_active`) when `prune-worktrees.sh --dry-run` would remove leftover worktrees or local branches, or on diagnostics findings in the changed set; a dirty working tree is reported, not blocked
-- `check-acr-latest` hook — the ACR counterpart of `check-tessl-latest`: runs `acr freshness run --policy install` in a project with `agents.yaml`, so ACR dependencies at `latest` update at session start instead of being reported as behind. Never blocks
-- `check-tessl-latest` hook — runs `tessl update` every session and reports each `jbaruch/*` dependency's version, flagging one pinned instead of `latest` (`rules/dependency-management.md`). Never blocks
-- `session-start` hook — the plugin's one `SessionStart` entry, native for Claude Code and Codex and portable for other agents: runs every SessionStart hook and merges their statuses into one payload
-- `check-git-sync` hook — fetches origin every session and fast-forwards a local default branch strictly behind `origin/<default>` (`rules/sync-before-work.md`). A diverged branch is reported only. Never blocks
-- Policy review runs on the OpenAI Codex CLI authenticated by a ChatGPT subscription (no API key) via `.github/workflows/review-codex.yml`, reviewing every PR against the in-tree `rules/*.md`; Claude stays as the complementary code-quality lane
-- 27 rules — 21 always-on, 6 conditional (scoped via `applyTo:` to the files where the rule's prescriptions actually fire). Breakdown: 10 covering code quality, 7 covering plugin authoring, 1 covering concurrency, 1 covering review discipline, 1 covering reviewer-feedback reading, 1 covering review severity, 1 covering external-repo action scope, 1 covering response communication, 1 covering merge/ship autonomy, 1 covering hook-status reporting, 1 covering design simplicity, 1 covering Required Read loading
-- `release` skill — structured PR + merge workflow with separate Codex policy and Claude code-quality reviews; blocking findings from either hold the merge
-- `onboard-repo` skill (renamed from `install-reviewer`) — bootstrap a consumer repo onto coding-policy: enroll it in the central fleet policy reviewer, pin its `jbaruch/*` tessl deps to `latest`, and add the tessl-generated-artifacts `.gitignore` block so agents never commit per-developer output
-- `adopt-fork-pr` skill — bring a fork PR's branch into the base repo as a same-repo PR the reviewer can run on
-- 0.3.0 added `onboard-repo` upgrade mode (`--override`) — refreshes the reviewer artifacts in place instead of requiring a manual `git rm`-and-rerun
-- Language-agnostic: works with any stack, no Python/JS assumptions
-
-See [CHANGELOG.md](CHANGELOG.md) for full version history.
+See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## Installation
 
-```
+Choose the distribution channel your project uses. Both ship the same policy source.
+
+**Tessl**
+
+```sh
 tessl install jbaruch/coding-policy
+```
+
+**ACR**
+
+```sh
+acr install github:jbaruch/coding-policy@latest
+acr realize
 ```
 
 ## Contributor setup
@@ -102,8 +100,8 @@ Tessl imports. Combined native-session acceptance lives in
 | Discipline | [boy-scout](rules/boy-scout.md) | Fix coherent in-scope defects; record unrelated blocking risks once; advisories and maintenance create no delivery obligation |
 | Scope | [external-repo-contributions](rules/external-repo-contributions.md) | Default deny on issues, PRs, comments, reactions, and discussions in repos the operator does not own; explicit permission required per repo and action type |
 | Communication | [response-clarity](rules/response-clarity.md) | Lead with the answer or action. Give verifiable outcomes and plain errors. Confirm destructive actions. |
-| Discipline | [ship-on-green](rules/ship-on-green.md) | Green gate is the approval — merge, never ask; flag/confirm/"say go" count as asking; stakes raise care not permission; three objective exits only — Red / No undo / Murky |
-| Automation | [hook-action-reporting](rules/hook-action-reporting.md) | Relay the full startup status once and act within the authority for each reported item. |
+| Discipline | [ship-on-green](rules/ship-on-green.md) | Merge authorized work once required gates pass, without asking twice. |
+| Automation | [hook-action-reporting](rules/hook-action-reporting.md) | Summarize actionable startup findings and leave reported work alone without authorization. |
 
 ## Skills
 
@@ -138,19 +136,16 @@ The release skill owns the hooks.
 | [check-tessl-latest](skills/release/hooks/check-tessl-latest.sh) | SessionStart (via session-start) | Runs `tessl update --yes` and reports every `jbaruch/*` dependency's version, flagging one pinned instead of `latest` (`rules/dependency-management.md`). Third-party pins are out of scope. Never blocks. |
 | [check-acr-latest](skills/release/hooks/check-acr-latest.sh) | SessionStart (via session-start) | In a project with `agents.yaml`, runs `acr freshness run --policy install` once the checkout is freshly fetched, contains origin's default branch, and has a clean tree: reconciles ACR dependencies declared `latest`, realizes changed files, and reports ACR's output (a `restart_required` notice included). An unsafe checkout gets a "not updated" status naming why, and nothing changes. Pinned tags and commits never move; `agents.yaml` is not rewritten. An `acr` older than `ACR_MIN_VERSION` (top of the script) is reported, not run. It is the deterministic check for the Runtime-Managed Manifest Carve-Out's consumer `agents.yaml` (`rules/dependency-management.md`): it names `github:jbaruch/*` dependencies not at `latest` and refuses to update while `.agents/registry.lock` is committed or not gitignored. Silent without `agents.yaml`. Never blocks. |
 | [check-leftover-worktrees](skills/release/hooks/check-leftover-worktrees.sh) | SessionStart (via session-start) | Cleans the session's own repository through its owner script, `skills/release/lib/prune-worktrees.sh`. Idle clean worktrees origin holds and local branches origin holds or merged go silently. GitHub's delete-branch-on-merge setting handles merged PR branches on origin. Lists only what the operator must decide: idle dirty or unpushed worktrees and unpushed local branches. A failed, timed-out or tool-less check is one "could not check" line. Runs under `skills/release/lib/bounded-run.sh` and never blocks. |
-| [stop-handoff-hygiene](skills/release/hooks/stop-handoff-hygiene.sh) | Stop (Claude Code + Codex) | Blocks the handoff once (loop-safe via `stop_hook_active`) on worktrees and local branches `skills/release/lib/prune-worktrees.sh --dry-run` would remove (naming the command that removes them), or diagnostics findings in the changed set (uncommitted `.sh`/`.py`, linted with shellcheck/pyright). Dirty or unpushed idle worktrees and a dirty working tree are reported, not blocked. Fail-open. |
 | [session-end-cleanup](skills/release/hooks/session-end-cleanup.py) | SessionEnd (Claude Code + Codex), sessionEnd (Cursor) | Removes the ending session's opt-in `.coding-policy-disposable` scratchpad folder. See [file-hygiene](rules/file-hygiene.md) and the script's docstring for the cleanup contract. |
 
 ## Philosophy
 
 - **Language-agnostic code rules.** The code quality rules (commits through formatting) apply to Python, TypeScript, Go, Rust, Java — any language. No framework-specific assumptions.
-- **Tessl-specific authoring rules.** The Authoring-category rules in the table above are specific to the Tessl plugin workflow. They codify how to build, test, and ship plugins.
+- **Context authoring rules.** These apply when working on plugin artifacts. Channel-specific requirements apply only to the channel in use.
 - **One concern per rule.** Each file covers one topic. Easy to read, easy to reference, easy to override if a project needs an exception.
 - **Opinionated but practical.** These rules reflect real patterns found across 17+ repositories and the Tessl plugin authoring workflow. They solve problems that actually come up when agents write and ship code.
 - **Scoped by intent, filtered cheapest first.** Universal rules are `alwaysApply: true`. Rules whose prescriptions only fire in specific files or actions are `alwaysApply: false` with `applyTo:` declaring the scope. A host may omit them by script, then bounded classifier, and the agent's model narrows whatever reaches it. See `rules/rule-frontmatter.md`.
 
-## ACR distribution
+## Maintainers
 
-The retained general rules, skills and hooks are declared in `agent-plugin.yaml` at the same explicit version as the Tessl manifest. Install with `acr install github:jbaruch/coding-policy@latest`, then `acr realize`.
-
-The serialized publish workflow auto-bumps the patch version and commits both manifests with the CHANGELOG stamp in one guarded push. PRs leave both manifest versions unchanged. After confirming Tessl availability, the dependent ACR job publishes the immutable tag and release asset from that bookkeeping commit. Retry a failed ACR job on the same run with `gh run rerun <run-id> --failed`; keep the original successful Tessl job and registry baseline. An ACR retry keeps the same version and commit; never move an existing tag or infer one channel's success from the other. For rejected bookkeeping pushes, follow [partial publication recovery](skills/release/references/PUBLICATION.md#partial-publication-recovery). Enrolling another plugin repository on the reusable publish pipeline is a maintainer step documented in [docs/fleet-publish-setup.md](docs/fleet-publish-setup.md).
+See [fleet publishing](docs/fleet-publish-setup.md) for enrollment and release recovery.

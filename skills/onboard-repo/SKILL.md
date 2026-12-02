@@ -40,9 +40,17 @@ bash "$KS/preflight.sh"
 
 Runs every precondition (git worktree, GitHub CLI install + auth, packaged templates present, origin remote, plus mode-dependent branch/target state) and returns one JSON object: `{"ok": bool, "override": bool, "failures": [...], "warnings": [...]}`. Upgrade mode also refuses a rewritable target carrying uncommitted edits.
 
-- **Exit 0, empty `failures`** — every precondition passed; proceed to Step 2.
+- **Exit 0, empty `failures`** — every precondition passed; report license evidence, then proceed to Step 2.
 - **Exit 1, populated `failures`** — report each failure's `reason` verbatim and stop. Every failure carries a concrete recovery command.
-- **Non-empty `warnings`** — informational only; never affects `ok` or the exit code. Report each `reason` verbatim alongside the Step 1 outcome and remember them for Step 7's PR body. Do not stop; proceed to Step 2.
+- **Non-empty `warnings`** — informational only; never affects `ok` or the exit code. Report each `reason` verbatim alongside the Step 1 outcome and remember them for Step 7's PR body. Do not stop.
+
+Check the root license files, README, and project manifests for an existing
+project license. Report what you found and where, or say that no project
+license was found in the sources checked. Identify unreadable or conflicting
+sources separately. Do not count a dependency’s license as the project’s.
+
+This is advisory. Leave license choice to the maintainer, do not write license
+files or metadata, and continue to Step 2 even if no license is found.
 
 ## Step 2 — Establish Feature Branch
 

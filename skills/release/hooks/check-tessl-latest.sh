@@ -12,7 +12,7 @@
 # are out of scope — they pin normally.
 #
 # The status text begins with the "Session-start status — " marker so the agent
-# surfaces it to the user (rules/hook-action-reporting.md).
+# can summarize actionable findings (rules/hook-action-reporting.md).
 #
 # Design choices, shared with the other SessionStart hooks:
 #   - It DOES something (updates + reads resolved state), it does not re-state a rule.
