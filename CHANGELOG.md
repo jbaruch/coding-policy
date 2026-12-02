@@ -1,3 +1,7 @@
+## 0.10.66 — 2026-12-02
+
+- chore(deps): update dependency node to v26.14.0 (#919)
+
 ## 0.10.65 — 2026-12-02
 
 - chore(deps): update dependency @anthropic-ai/claude-code to v2.1.334 (#918)
