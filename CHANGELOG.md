@@ -1,3 +1,7 @@
+## 0.10.65 — 2026-12-02
+
+- chore(deps): update dependency @anthropic-ai/claude-code to v2.1.334 (#918)
+
 ## 0.10.64 — 2026-12-02
 
 - chore(deps): update dependency @openai/codex to v0.173.0 (#921)
