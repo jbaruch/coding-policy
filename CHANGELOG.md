@@ -1,3 +1,7 @@
+## 0.10.67 — 2026-12-02
+
+- chore(config): migrate Renovate config (#923)
+
 ## 0.10.66 — 2026-12-02
 
 - chore(deps): update dependency node to v26.14.0 (#919)
