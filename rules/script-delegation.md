@@ -8,11 +8,12 @@ description: Deterministic operations → script, a fixed answer set read by mea
 
 ## Required Read
 
-- Before choosing, authoring or invoking scripts, bounded classifiers and automation, or choosing model reasoning, or relying on any exception to this rule, read `skills/coding-contracts/references/script-delegation.md` in full.
+- Before designing or changing reusable automation or a bounded classifier, or relying on an exception, read `skills/coding-contracts/references/script-delegation.md` in full.
 
 ## Boundary
 
-- Deterministic logic uses executable scripts.
+- Use existing tools directly for one-off work. Do not add wrappers just to invoke them.
+- Put reusable deterministic logic in executable scripts.
 - Bounded classification needs its approved bounds.
 - Reasoning stays with the model.
 - Classification approval waives no unrelated gate.

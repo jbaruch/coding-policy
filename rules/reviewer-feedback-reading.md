@@ -18,7 +18,6 @@ description: Read original review feedback before disposition or merge.
 - States, inline-comment counts and non-blocking labels are gate or loop signals, not substitutes for the text.
 - Act under `rules/review-severity.md` after reading.
 
-## Report the Substance
+## Report the Outcome
 
-- Name each reviewer whose feedback you read.
-- Summarize each review's substance separately, not just its state.
+- Summarize findings that affect the change or the decision to merge.

@@ -6,10 +6,11 @@ alwaysApply: true
 
 ## Required Read
 
-- Before creating, reading, writing, migrating, renaming or removing persistent state artifacts, or relying on any exception to this rule, read `skills/coding-contracts/references/stateful-artifacts.md` in full.
+- Before designing or changing how a skill stores or consumes state across runs, changing an artifact’s lifecycle, or relying on an exception, read `skills/coding-contracts/references/stateful-artifacts.md` in full.
 
 ## Boundary
 
-- Require an owner, versioned schema and reader/writer contract.
+- Give cross-run state an owner and a documented, versioned format.
+- Use the existing reader contract for ordinary reads. Do not re-audit the format on each read.
 - Verify recalled state against its live source.
 - Only the owner migrates.

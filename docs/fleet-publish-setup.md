@@ -141,3 +141,7 @@ A genuinely bespoke release stays bespoke — e.g. `fifty-tabs-of-fares` publish
 library (wheel + tag + GH release) in the same job as the version write, and runs
 `publish-mode: as-is`. Library releases and any repo whose publish is not "lint → review →
 tessl publish a plugin/tile" are out of scope for the reusable workflow.
+
+## Publishing Coding Policy
+
+The serialized publish workflow auto-bumps the patch version and commits both manifests with the CHANGELOG stamp in one guarded push. PRs leave both manifest versions unchanged. After confirming Tessl availability, the dependent ACR job publishes the immutable tag and release asset from that bookkeeping commit. Retry a failed ACR job on the same run with `gh run rerun <run-id> --failed`; keep the original successful Tessl job and registry baseline. An ACR retry keeps the same version and commit; never move an existing tag or infer one channel's success from the other. For rejected bookkeeping pushes, follow [partial publication recovery](../skills/release/references/PUBLICATION.md#partial-publication-recovery).

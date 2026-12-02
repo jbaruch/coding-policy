@@ -176,7 +176,7 @@ main() {
   # A fetch failure (offline, auth, timeout) is a no-op, not a broken session —
   # warn and report unverified sync. Comparing against
   # a remote-tracking ref no fetch refreshed would risk a false "in sync"
-  # (rules/sync-before-work.md Staleness Poisons Conclusions).
+  # (rules/sync-before-work.md).
   if ! "${fetch[@]}" 2>/dev/null; then
     warn "git fetch origin failed or timed out — check connectivity; cannot verify sync against a current origin/${db}"
     emit_notice "Session-start status — git: \`${db}\` sync not verified against a current \`origin/${db}\` this session — run \`git fetch origin\`, then \`git status\` (rules/sync-before-work.md)."
@@ -200,7 +200,7 @@ main() {
 
   # Diverged needs judgment (which side wins), so it stays a report.
   if (( ahead > 0 )); then
-    emit_notice "Session-start status — Local \`${db}\` has diverged from \`origin/${db}\` (${behind} behind, ${ahead} ahead) — reconcile before working (rules/sync-before-work.md): \`git fetch origin\`, then rebase \`${db}\` onto \`origin/${db}\` (a fast-forward won't apply)."
+    emit_notice "Session-start status — Local \`${db}\` has diverged from \`origin/${db}\` (${behind} behind, ${ahead} ahead) — local commits were left untouched. Start new work from \`origin/${db}\` (rules/sync-before-work.md)."
     return 0
   fi
 

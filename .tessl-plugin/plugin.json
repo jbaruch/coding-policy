@@ -67,16 +67,6 @@
           ]
         }
       ],
-      "Stop": [
-        {
-          "hooks": [
-            {
-              "type": "command",
-              "command": "bash \"${TESSL_PLUGIN_DIR}/skills/release/native-hook.sh\" stop-handoff"
-            }
-          ]
-        }
-      ],
       "SessionEnd": [
         {
           "hooks": [
@@ -95,16 +85,6 @@
             {
               "type": "command",
               "command": "bash \"${TESSL_PLUGIN_DIR}/skills/release/native-hook.sh\" session-start"
-            }
-          ]
-        }
-      ],
-      "Stop": [
-        {
-          "hooks": [
-            {
-              "type": "command",
-              "command": "bash \"${TESSL_PLUGIN_DIR}/skills/release/native-hook.sh\" stop-handoff"
             }
           ]
         }

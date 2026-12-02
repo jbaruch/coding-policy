@@ -1,30 +1,10 @@
 ---
 alwaysApply: true
-description: Fetch and start from the fresh remote default before repository work
+description: Start repository work from a freshly fetched remote default or the ref the task names
 ---
 
 # Sync Before Work
 
-## Fetch First
-
-- Run `git fetch origin` before reading or changing a repository for a task.
-- Start from the current remote default.
-
-## Align the Checkout
-
-- Fast-forward local default to `origin/<default>`.
-- Resolve a stale or divergent default by rebase or reset before branching.
-- Branch from the synced default.
-
-## Staleness Poisons Conclusions
-
-- Recheck materially stale conclusions on the fresh tree.
-- If the task references missing files, skills or steps, fetch and re-derive.
-
-## Working Against a Pinned Ref
-
-- Narrow exception for an older ref.
-- Preconditions:
-  1. The user names the ref or commit.
-  2. State you start from it instead of `origin/<default>`.
-- Otherwise use the synced remote default.
+- Use the current session's successful startup fetch for the same repository. Otherwise run `git fetch origin`.
+- Start new work from the fetched remote default. Fast-forward an idle local default when safe. If it diverged, preserve its local commits and use the remote default for new work.
+- When the task names a specific ref, review or edit that ref instead. Recheck conclusions drawn from stale source.

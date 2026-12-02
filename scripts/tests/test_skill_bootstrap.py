@@ -22,19 +22,22 @@ ACCEPTED_ORIGINS = (
 )
 
 
-def block_calls(file, block):
+def block_calls(file, block, shared_bootstrap=None):
     lines = block.strip().splitlines()
     owned = re.compile(r"\$(?:KS|CP)/|\.tessl/plugins/jbaruch/coding-policy/skills/|^[ \t]*(?:bash|python3) +[\"']?skills/", re.M)
     if not owned.search(block):
         return []
-    if not lines or not lines[0].lstrip().startswith("KS="):
+    if lines and lines[0].lstrip().startswith("KS="):
+        bootstrap = lines.pop(0).strip()
+    elif shared_bootstrap is not None:
+        bootstrap = shared_bootstrap
+    else:
         raise AssertionError("covered invocation lacks the KS bootstrap in " + str(file))
-    bootstrap = lines[0].strip()
     target = re.match(r"KS=\.tessl/plugins/jbaruch/coding-policy/skills/([a-z-]+)/;", bootstrap)
     if target is None:
         raise AssertionError("unsupported bootstrap in " + str(file))
     result = []
-    for line in lines[1:]:
+    for line in lines:
         if not owned.search(line) or re.search(r"\.(?:sh|py)(?:[\"' \t]|$)", line) is None:
             continue
         match = re.match(r'\s*(bash|python3) "\$KS/([^"\n]+)"', line)
@@ -51,8 +54,13 @@ def invocations():
     for file in sorted((ROOT / "skills").rglob("*.md")):
         if "tests" in file.relative_to(ROOT).parts:
             continue
+        shared_bootstrap = None
         for block in re.findall(r"```bash\n(.*?)```", file.read_text(), re.S):
-            result.extend(block_calls(file, block))
+            calls = block_calls(file, block, shared_bootstrap)
+            if file == ROOT / "skills/onboard-repo/SKILL.md" and calls and shared_bootstrap is None:
+                self_kind, shared_bootstrap = calls[0][1:3]
+                assert self_kind == "onboard-repo"
+            result.extend(calls)
     return result
 
 

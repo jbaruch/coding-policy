@@ -214,9 +214,12 @@ main() {
   g -C "$TMP/r8" add f                    || die "git add in r8 failed"
   g -C "$TMP/r8" commit -q -m local       || die "git commit in r8 failed"   # ahead by 1
   commit_push "$SEED" "c2"                                                    # origin moves -> behind by 1
+  local local_tip8
+  local_tip8="$(g -C "$TMP/r8" rev-parse HEAD)" || die "read r8 HEAD"
   run "$TMP/r8"
-  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | jq -e '.additionalContext | test("Session-start status") and test("diverged") and test("rebase")' >/dev/null 2>&1; then
-    pass; else fail "diverged: expected marker divergence notice, got RC=$RC OUT=$OUT"; fi
+  if [[ $RC -eq 0 && "$(g -C "$TMP/r8" rev-parse HEAD)" == "$local_tip8" ]] \
+     && printf '%s' "$OUT" | jq -e '.additionalContext | contains("diverged") and contains("Start new work from `origin/main`")' >/dev/null 2>&1; then
+    pass; else fail "diverged: expected preserved local HEAD and remote branch guidance, got RC=$RC OUT=$OUT"; fi
 
   # 10. A session in a linked worktree fetches: origin moves, the hook runs
   #     from the worktree, and the shared refs/remotes/origin/* now hold the

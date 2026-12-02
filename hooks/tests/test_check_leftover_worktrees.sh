@@ -499,20 +499,17 @@ main() {
 
   # The hook is inert: its marker proves execution without any remote write.
   # A control ref update proves each fixture's hook is executable and active.
-  local event hook_log configured_hooks native
+  local hook_log configured_hooks native
   native="${HERE}/../../skills/release/native-hook.sh"
-  for event in session-start stop-handoff; do
-    echo "configured Git hooks do not run during ${event} cleanup"
-    mk_case "git-hooks-${event}"
-    quiet "local spent branch" git -C "$SHARED" branch spent main
-    quiet "stage marker" git -C "$BARE" update-ref refs/heads/stage-marker main
-    if [[ "$event" == session-start ]]; then
-      quiet "spent worktree" git -C "$SHARED" worktree add -q --detach "$ROOT/spent" main
-      age_wt "$ROOT/spent" "$AGED_MTIME"
-    fi
-    configured_hooks="$CASE/repo-hooks"; hook_log="$CASE/hook-ran"
-    mkdir -p "$configured_hooks" || die "mkdir hooks failed"
-    cat > "$configured_hooks/reference-transaction" <<'SH' || die "write hook failed"
+  echo "configured Git hooks do not run during session-start cleanup"
+  mk_case "git-hooks-session-start"
+  quiet "local spent branch" git -C "$SHARED" branch spent main
+  quiet "stage marker" git -C "$BARE" update-ref refs/heads/stage-marker main
+    quiet "spent worktree" git -C "$SHARED" worktree add -q --detach "$ROOT/spent" main
+    age_wt "$ROOT/spent" "$AGED_MTIME"
+  configured_hooks="$CASE/repo-hooks"; hook_log="$CASE/hook-ran"
+  mkdir -p "$configured_hooks" || die "mkdir hooks failed"
+  cat > "$configured_hooks/reference-transaction" <<'SH' || die "write hook failed"
 #!/usr/bin/env bash
 set -euo pipefail
 cat >/dev/null
@@ -520,32 +517,25 @@ if [[ "$1" == committed ]]; then
   printf 'reference hook ran\n' >> "${FIXTURE_HOOK_LOG:?}"
 fi
 SH
-    chmod +x "$configured_hooks/reference-transaction" || die "chmod hook failed"
-    quiet "configure hooks" git -C "$SHARED" config core.hooksPath "$configured_hooks"
-    quiet "hook control" env FIXTURE_HOOK_LOG="$hook_log" git -C "$SHARED" update-ref refs/heads/probe main
-    [[ -s "$hook_log" ]] || die "control did not execute the configured hook"
-    quiet "remove probe" git -c core.hooksPath=/dev/null -C "$SHARED" update-ref -d refs/heads/probe
-    rm "$hook_log" || die "remove hook marker failed"
-    origin_before="$(git -C "$BARE" for-each-ref --format='%(refname) %(objectname)' refs/heads)" || die "read origin refs failed"
-    RC=0
-    OUT="$(cd "$SHARED" && env WORKTREE_ROOT="$ROOT" PRUNE_NOW="$PRUNE_NOW" \
-      PRUNE_IDLE_HOURS=24 LEFTOVER_BUDGET_SEC=3600 FIXTURE_HOOK_LOG="$hook_log" \
-      SESSION_START_HOOKS=check-leftover-worktrees \
-      bash "$native" "$event" <<<'{}' 2>"$CASE/hook.err")" || RC=$?
-    ERR="$(cat "$CASE/hook.err")"
-    origin_after="$(git -C "$BARE" for-each-ref --format='%(refname) %(objectname)' refs/heads)" || die "read origin refs failed"
-    if [[ $RC -ne 0 || -e "$hook_log" || "$origin_before" != "$origin_after" ]] \
-       || [[ "$(git -C "$SHARED" config --get core.hooksPath)" != "$configured_hooks" ]]; then
-      fail "${event}: RC=$RC OUT=$OUT ERR=$ERR"
-    elif [[ "$event" == session-start ]]; then
-      if [[ -z "$OUT" && ! -e "$ROOT/spent" ]] && ! has_branch spent; then pass
-      else fail "session-start did not clean local work: OUT=$OUT ERR=$ERR"; fi
-    else
-      if has_branch spent && git -C "$SHARED" show-ref --verify --quiet refs/remotes/origin/stage-marker \
-         && python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["decision"] == "block" and "branch spent" in d["reason"] else 1)' <<<"$OUT"; then pass
-      else fail "stop did not fetch and preview local cleanup: OUT=$OUT ERR=$ERR"; fi
-    fi
-  done
+  chmod +x "$configured_hooks/reference-transaction" || die "chmod hook failed"
+  quiet "configure hooks" git -C "$SHARED" config core.hooksPath "$configured_hooks"
+  quiet "hook control" env FIXTURE_HOOK_LOG="$hook_log" git -C "$SHARED" update-ref refs/heads/probe main
+  [[ -s "$hook_log" ]] || die "control did not execute the configured hook"
+  quiet "remove probe" git -c core.hooksPath=/dev/null -C "$SHARED" update-ref -d refs/heads/probe
+  rm "$hook_log" || die "remove hook marker failed"
+  origin_before="$(git -C "$BARE" for-each-ref --format='%(refname) %(objectname)' refs/heads)" || die "read origin refs failed"
+  RC=0
+  OUT="$(cd "$SHARED" && env WORKTREE_ROOT="$ROOT" PRUNE_NOW="$PRUNE_NOW" \
+    PRUNE_IDLE_HOURS=24 LEFTOVER_BUDGET_SEC=3600 FIXTURE_HOOK_LOG="$hook_log" \
+    SESSION_START_HOOKS=check-leftover-worktrees \
+    bash "$native" session-start <<<'{}' 2>"$CASE/hook.err")" || RC=$?
+  ERR="$(cat "$CASE/hook.err")"
+  origin_after="$(git -C "$BARE" for-each-ref --format='%(refname) %(objectname)' refs/heads)" || die "read origin refs failed"
+  if [[ $RC -ne 0 || -e "$hook_log" || "$origin_before" != "$origin_after" ]] \
+     || [[ "$(git -C "$SHARED" config --get core.hooksPath)" != "$configured_hooks" ]]; then
+    fail "session-start: RC=$RC OUT=$OUT ERR=$ERR"
+  elif [[ -z "$OUT" && ! -e "$ROOT/spent" ]] && ! has_branch spent; then pass
+  else fail "session-start did not clean local work: OUT=$OUT ERR=$ERR"; fi
 
   echo
   echo "passed=${PASS} failed=${FAIL}"

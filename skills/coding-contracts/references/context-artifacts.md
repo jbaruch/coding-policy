@@ -105,4 +105,4 @@ After editing a rule, audit its repository against each obligation the edit adds
 
 - Check the edited rule itself and every repository surface governed by the changed obligation.
 - Fix drift introduced by the edit in the same PR.
-- Handle independently substantiated pre-existing findings under `rules/boy-scout.md` How to Apply and `rules/review-severity.md`.
+- Handle independently substantiated pre-existing findings under `rules/boy-scout.md` and `rules/review-severity.md`.

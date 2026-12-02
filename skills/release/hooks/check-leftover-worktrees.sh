@@ -114,8 +114,7 @@ main() {
   rc=0
   list="$(mktemp -d "${TMPDIR:-/tmp}/check-leftover-worktrees.XXXXXX")" || { cannot_check "mktemp failed; make ${TMPDIR:-/tmp} writable."; return 0; }
   # Captured to a file and git's own exit checked before anything is parsed,
-  # as hooks/stop-handoff-hygiene.sh reads it: a git failure is named as one,
-  # never folded into the parser's verdict.
+  # so a git failure is not mistaken for a parser verdict.
   git worktree list --porcelain -z >"${list}/out" 2>"${list}/err" || rc=$?
   list_err="$(cat "${list}/err")"
   if (( rc != 0 )); then

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run a generic policy hook from a Tessl skill or an ACR native hook copy.
-# argv: session-start|stop-handoff|session-end. stdin/stdout and status belong to the owner.
+# argv: session-start|session-end. stdin/stdout and status belong to the owner.
 # Exit 2 on invalid event, 1 with a stderr diagnostic on installation failure.
 set -euo pipefail
 
@@ -8,9 +8,8 @@ main() {
   local event="${1:-}" owner src here skill hooks host interpreter=bash
   case "$event" in
     session-start) owner=session-start.sh ;;
-    stop-handoff) owner=stop-handoff-hygiene.sh ;;
     session-end) owner=session-end-cleanup.py; interpreter=python3 ;;
-    *) echo 'usage: native-hook.sh session-start|stop-handoff|session-end' >&2; return 2 ;;
+    *) echo 'usage: native-hook.sh session-start|session-end' >&2; return 2 ;;
   esac
   case "${BASH_SOURCE[0]}" in
     */*) src="${BASH_SOURCE[0]%/*}" ;;
