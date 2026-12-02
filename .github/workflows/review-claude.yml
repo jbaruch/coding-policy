@@ -30,7 +30,7 @@ jobs:
           node-version: "26.13.1"
       # renovate: datasource=npm depName=@anthropic-ai/claude-code
       - name: Install Claude CLI
-        run: npm install -g @anthropic-ai/claude-code@2.1.332
+        run: npm install -g @anthropic-ai/claude-code@2.1.334
       - name: Verify real CLI context isolation
         run: python3 .github/claude-review/check-isolation.py
       - name: Mint the dedicated Claude reviewer App token
