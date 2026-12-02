@@ -1,3 +1,7 @@
+## 0.10.64 — 2026-12-02
+
+- chore(deps): update dependency @openai/codex to v0.173.0 (#921)
+
 ## 0.10.63 — 2026-12-02
 
 - chore(deps): update actions/setup-node digest to 8fccf15 (#922)
