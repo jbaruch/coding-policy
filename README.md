@@ -53,6 +53,20 @@ or Git configuration. Renovate renews the frozen Gitleaks revision in
 Maintainers review pre-commit's installation pin monthly and re-pin its release
 commit above in a dedicated dependency change.
 
+After editing `.github/renovate.json`, run this command from the repository root.
+
+```sh
+npx --yes --package=renovate@45.11.2 -- renovate-config-validator --strict --no-global .github/renovate.json
+```
+
+Maintainers check the validator pin against [Renovate releases](https://github.com/renovatebot/renovate/releases)
+monthly and update it in a dedicated dependency change when a newer stable release is available.
+
+`--no-global` checks the file as repository configuration. `--strict` makes the
+check fail if the file needs migration. The
+[`dependencyDashboard.autoclose`](https://docs.renovatebot.com/configuration-options/#dependencydashboardautoclose)
+setting lets Renovate close the dashboard issue when no updates remain.
+
 ## What's Included
 
 Compact rules keep startup boundaries and point to the relevant
