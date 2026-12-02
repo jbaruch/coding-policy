@@ -1,3 +1,7 @@
+## 0.10.68 — 2026-12-02
+
+- refactor(policy): Simplify coding guidance and release handoffs (#924)
+
 ## 0.10.67 — 2026-12-02
 
 - chore(config): migrate Renovate config (#923)
