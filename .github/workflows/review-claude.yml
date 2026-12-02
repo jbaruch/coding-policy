@@ -27,7 +27,7 @@ jobs:
       # renovate: datasource=github-tags depName=actions/setup-node
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "26.13.1"
+          node-version: "26.14.0"
       # renovate: datasource=npm depName=@anthropic-ai/claude-code
       - name: Install Claude CLI
         run: npm install -g @anthropic-ai/claude-code@2.1.334
