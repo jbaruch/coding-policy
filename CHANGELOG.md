@@ -1,3 +1,7 @@
+## 0.10.63 — 2026-12-02
+
+- chore(deps): update actions/setup-node digest to 8fccf15 (#922)
+
 ## 0.10.62 — 2026-12-01
 
 - fix(ci): Load fleet policy review authority through ACR (#920)
