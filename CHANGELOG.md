@@ -1,3 +1,7 @@
+## 0.10.70 — 2026-12-03
+
+- chore(deps): update dependency @anthropic-ai/claude-code to v2.1.335 (#925)
+
 ## 0.10.69 — 2026-12-03
 
 - refactor(policy): Retain useful checks without extra stages (#926)
