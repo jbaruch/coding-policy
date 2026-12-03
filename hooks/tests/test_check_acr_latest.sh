@@ -141,14 +141,14 @@ main() {
   run "$PROJECT" FAKE_OUT="network unreachable" FAKE_RC=1
   local quoted
   quoted="$(printf '%q' "$PROJECT")"
-  if [[ $RC -eq 0 ]] && context | grep -q "failed (exit 1)" && context | grep -q "network unreachable" \
-    && context | grep -qF -- "--project ${quoted} --policy install\` to diagnose"; then
+  if [[ $RC -eq 0 ]] && context | grep "failed (exit 1)" >/dev/null && context | grep "network unreachable" >/dev/null \
+    && context | grep -F -- "--project ${quoted} --policy install\` to diagnose" >/dev/null; then
     pass; else fail "acr failure: expected a quoted diagnose command, got OUT=$OUT"; fi
 
   # 5. acr missing -> the install command.
   mk_project p5
   OUT="$(cd "$PROJECT" && env ACR_BIN="$TMP/no-such-acr" bash "$SCRIPT" </dev/null 2>"$TMP/err")"; RC=$?; read_calls
-  if [[ $RC -eq 0 ]] && context | grep -q "brew install jbaruch/agentic-context-registry/acr"; then
+  if [[ $RC -eq 0 ]] && context | grep "brew install jbaruch/agentic-context-registry/acr" >/dev/null; then
     pass; else fail "acr missing: expected the install command, got OUT=$OUT"; fi
 
   # 7. behind origin -> not updated, acr never called.
@@ -157,21 +157,21 @@ main() {
   git -C "$SEED" commit -q -am next || die "seed commit failed"
   git -C "$SEED" push -q origin main || die "seed push failed"
   run "$PROJECT" FAKE_OUT="Updated something"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep -q "not updated" && context | grep -q "does not contain \`origin/main\`"; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "not updated" >/dev/null && context | grep "does not contain \`origin/main\`" >/dev/null; then
     pass; else fail "behind: expected a skip naming origin/main, got OUT=$OUT calls=$CALLS"; fi
 
   # 8. uncommitted changes -> not updated, acr never called.
   mk_project p8
   printf 'scratch\n' > "$PROJECT/notes.txt" || die "cannot write notes.txt"
   run "$PROJECT" FAKE_OUT="Updated something"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep -q "uncommitted changes"; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "uncommitted changes" >/dev/null; then
     pass; else fail "dirty: expected a skip naming uncommitted changes, got OUT=$OUT calls=$CALLS"; fi
 
   # 9. fetch fails -> not updated, acr never called.
   mk_project p9
   rm -rf "$ORIGIN" || die "cannot remove $ORIGIN"
   run "$PROJECT" FAKE_OUT="Updated something"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep -q "fetching origin failed"; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "fetching origin failed" >/dev/null; then
     pass; else fail "fetch failure: expected a skip, got OUT=$OUT calls=$CALLS"; fi
 
   # 10. outside git with agents.yaml -> installs; there is no checkout to sync.
@@ -186,7 +186,7 @@ main() {
   # 11. acr older than the hook's floor -> an upgrade status, never run.
   mk_project p11
   run "$PROJECT" FAKE_VERSION=0.1.9 FAKE_OUT="Updated something"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep -q "acr 0.1.9 is older than" && context | grep -q "brew upgrade"; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "acr 0.1.9 is older than" >/dev/null && context | grep "brew upgrade" >/dev/null; then
     pass; else fail "old acr: expected an upgrade status and no run, got OUT=$OUT calls=$CALLS"; fi
 
   # 12. a committed registry lock -> not updated, untrack guidance.
@@ -197,34 +197,34 @@ main() {
   git -C "$PROJECT" commit -q -m lock || die "commit lock failed"
   git -C "$PROJECT" push -q origin main || die "push lock failed"
   run "$PROJECT" FAKE_OUT="Updated something"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep -q "registry.lock\` is committed" && context | grep -q "git rm --cached"; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null && context | grep "git rm --cached" >/dev/null; then
     pass; else fail "tracked lock: expected a refusal with untrack guidance, got OUT=$OUT calls=$CALLS"; fi
 
   # 13. a pinned jbaruch dependency -> the carve-out NOTE, and the update still runs.
   mk_project p13
   run "$PROJECT" FAKE_OUT="Updated x" FAKE_LIST='{"ok":true,"result":{"dependencies":[{"declaration":{"source":"github:jbaruch/coding-policy","requested":"v0.3.1"}},{"declaration":{"source":"github:other/pkg","requested":"v1"}}]}}'
   if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${PROJECT} --policy install" ]] \
-    && context | grep -q "github:jbaruch/coding-policy@v0.3.1" && ! context | grep -q "other/pkg"; then
+    && context | grep "github:jbaruch/coding-policy@v0.3.1" >/dev/null && ! context | grep "other/pkg" >/dev/null; then
     pass; else fail "pinned dep: expected a NOTE naming only the jbaruch pin, got OUT=$OUT calls=$CALLS"; fi
 
   # 14. portable mode (under tessl) -> the update runs as natively.
   mk_project p14
   run "$PROJECT" SESSION_START_MODE=portable FAKE_OUT="Updated x"
   if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${PROJECT} --policy install" ]] \
-    && context | grep -q "Updated x"; then
+    && context | grep "Updated x" >/dev/null; then
     pass; else fail "portable: expected the update to run, got OUT=$OUT calls=$CALLS"; fi
 
   # 15. a failed fetch reports its exit code, never git's message (it can carry a URL).
   mk_project p15
   git -C "$PROJECT" remote set-url origin "https://user:s3cr3t-token@example.invalid/repo.git" || die "set-url failed"
   run "$PROJECT" GIT_TERMINAL_PROMPT=0 FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep -q "fetching origin failed (exit" && ! context | grep -q "s3cr3t"; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "fetching origin failed (exit" >/dev/null && ! context | grep "s3cr3t" >/dev/null; then
     pass; else fail "fetch redaction: expected a URL-free failure, got OUT=$OUT"; fi
 
   # 16. an unreadable version -> reinstall guidance, not "upgrade".
   mk_project p16
   run "$PROJECT" FAKE_VERSION=dev FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep -q "not a release version" && ! context | grep -q "brew upgrade"; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "not a release version" >/dev/null && ! context | grep "brew upgrade" >/dev/null; then
     pass; else fail "bad version: expected reinstall guidance, got OUT=$OUT"; fi
 
   # 17. jq only (no python3): the carve-out check still runs, and the update.
@@ -239,7 +239,7 @@ main() {
     FAKE_LIST='{"ok":true,"result":{"dependencies":[{"declaration":{"source":"github:jbaruch/y","requested":"v2"}}]}}' \
     "$tools/bash" "$SCRIPT" </dev/null 2>"$TMP/err")"; RC=$?; read_calls
   if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${PROJECT} --policy install" ]] \
-    && jq -r .additionalContext <<<"$OUT" | grep -q "github:jbaruch/y@v2"; then
+    && jq -r .additionalContext <<<"$OUT" | grep "github:jbaruch/y@v2" >/dev/null; then
     pass; else fail "jq only: expected the check and the update (and the no-timeout fetch fallback), got OUT=$OUT calls=$CALLS err=$(cat "$TMP/err")"; fi
   rm -f "$TMP/calls" || die "cannot reset calls"
 
@@ -265,7 +265,7 @@ main() {
   git -C "$SEED" push -q origin develop || die "seed push failed"
   git -C "$ORIGIN" symbolic-ref HEAD refs/heads/develop || die "origin HEAD switch failed"
   run "$PROJECT" FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep -q "does not contain \`origin/develop\`"; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "does not contain \`origin/develop\`" >/dev/null; then
     pass; else fail "renamed default: expected a skip naming origin/develop, got OUT=$OUT calls=$CALLS"; fi
 
   # 20. no ignore rule for the lock -> not updated, .gitignore guidance.
@@ -275,7 +275,7 @@ main() {
   git -C "$PROJECT" commit -q -m "drop ignore" || die "commit failed"
   git -C "$PROJECT" push -q origin main || die "push failed"
   run "$PROJECT" FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep -q "is not gitignored" && context | grep -q "Add \`.agents/\` to \`.gitignore\`"; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "is not gitignored" >/dev/null && context | grep "Add \`.agents/\` to \`.gitignore\`" >/dev/null; then
     pass; else fail "unignored lock: expected a refusal with .gitignore guidance, got OUT=$OUT calls=$CALLS"; fi
 
   # 21. a zero fetch timeout never switches the bound off (the default applies).
@@ -293,7 +293,7 @@ main() {
   run "$PROJECT" PATH="$broken:$PATH" FAKE_OUT="Updated x" \
     FAKE_LIST='{"ok":true,"result":{"dependencies":[{"declaration":{"source":"github:jbaruch/z","requested":"v3"}}]}}'
   if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${PROJECT} --policy install" ]] \
-    && jq -r .additionalContext <<<"$OUT" | grep -q "github:jbaruch/z@v3"; then
+    && jq -r .additionalContext <<<"$OUT" | grep "github:jbaruch/z@v3" >/dev/null; then
     pass; else fail "broken python3: expected the jq fallback to run the check, got OUT=$OUT calls=$CALLS err=$(cat "$TMP/err")"; fi
 
   # 23. the fetched ref is not origin's live tip (here the fetch refspec skips
@@ -305,7 +305,7 @@ main() {
   git -C "$SEED" commit -q -am moved || die "seed commit failed"
   git -C "$SEED" push -q origin main || die "seed push failed"
   run "$PROJECT" FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep -q "moved during the check"; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "moved during the check" >/dev/null; then
     pass; else fail "stale fetched ref: expected a skip, got OUT=$OUT calls=$CALLS"; fi
 
   # 24. the safety fetch never runs repo code: a reference-transaction hook
@@ -323,9 +323,9 @@ main() {
   # 25. ACR's output is masked before it reaches the session.
   mk_project p25
   run "$PROJECT" FAKE_RC=1 FAKE_OUT="fatal: https://jb:s3cret@github.com/x.git token ghp_abcDEF123 BEARER upTok3n.x bEaReR mixTok3n Basic YmFzaWNzZWNyZXQ= basic YTpi key sk-shortK"
-  if [[ $RC -eq 0 ]] && context | grep -q "github.com/x.git" && ! context | grep -q "s3cret" && ! context | grep -q "abcDEF123" \
-    && ! context | grep -q "upTok3n" && ! context | grep -q "mixTok3n" && ! context | grep -q "YmFzaWNzZWNyZXQ" \
-    && ! context | grep -q "YTpi" && ! context | grep -q "shortK"; then
+  if [[ $RC -eq 0 ]] && context | grep "github.com/x.git" >/dev/null && ! context | grep "s3cret" >/dev/null && ! context | grep "abcDEF123" >/dev/null \
+    && ! context | grep "upTok3n" >/dev/null && ! context | grep "mixTok3n" >/dev/null && ! context | grep "YmFzaWNzZWNyZXQ" >/dev/null \
+    && ! context | grep "YTpi" >/dev/null && ! context | grep "shortK" >/dev/null; then
     pass; else fail "redaction: expected masked credentials, got OUT=$OUT"; fi
 
   echo "─────────────────────────────────────────────"

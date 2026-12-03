@@ -166,8 +166,8 @@ t_tracked_deletion_via_rm_flagged() {
   failures=()
   check_no_dirty_target_edits
   [[ ${#failures[@]} -eq 1 ]] || { echo "    FAIL: expected 1 failure, got ${#failures[@]}: ${failures[*]}" >&2; return 1; }
-  echo "${failures[0]}" | grep -q "tracked deletion" || { echo "    FAIL: expected 'tracked deletion' marker; got: ${failures[0]}" >&2; return 1; }
-  echo "${failures[0]}" | grep -q "fleet-review-enabled" || { echo "    FAIL: expected fleet-review-enabled path; got: ${failures[0]}" >&2; return 1; }
+  echo "${failures[0]}" | grep "tracked deletion" >/dev/null || { echo "    FAIL: expected 'tracked deletion' marker; got: ${failures[0]}" >&2; return 1; }
+  echo "${failures[0]}" | grep "fleet-review-enabled" >/dev/null || { echo "    FAIL: expected fleet-review-enabled path; got: ${failures[0]}" >&2; return 1; }
 }
 
 # `git rm` form removes the path from index AND working tree while it
@@ -178,8 +178,8 @@ t_tracked_deletion_via_git_rm_flagged() {
   failures=()
   check_no_dirty_target_edits
   [[ ${#failures[@]} -eq 1 ]] || { echo "    FAIL: expected 1 failure, got ${#failures[@]}: ${failures[*]}" >&2; return 1; }
-  echo "${failures[0]}" | grep -q "tracked deletion" || { echo "    FAIL: expected 'tracked deletion' marker; got: ${failures[0]}" >&2; return 1; }
-  echo "${failures[0]}" | grep -q "fleet-review-enabled" || { echo "    FAIL: expected fleet-review-enabled path; got: ${failures[0]}" >&2; return 1; }
+  echo "${failures[0]}" | grep "tracked deletion" >/dev/null || { echo "    FAIL: expected 'tracked deletion' marker; got: ${failures[0]}" >&2; return 1; }
+  echo "${failures[0]}" | grep "fleet-review-enabled" >/dev/null || { echo "    FAIL: expected fleet-review-enabled path; got: ${failures[0]}" >&2; return 1; }
 }
 
 # Multi-target deletion: every deleted target must surface, not just
@@ -190,8 +190,8 @@ t_multiple_tracked_deletions_all_flagged() {
   failures=()
   check_no_dirty_target_edits
   [[ ${#failures[@]} -eq 1 ]] || { echo "    FAIL: expected 1 aggregated failure, got ${#failures[@]}: ${failures[*]}" >&2; return 1; }
-  echo "${failures[0]}" | grep -q "fleet-review-enabled (tracked deletion)" || { echo "    FAIL: missing fleet-review-enabled in: ${failures[0]}" >&2; return 1; }
-  echo "${failures[0]}" | grep -q "review-trigger.yml (tracked deletion)" || { echo "    FAIL: missing review-trigger.yml in: ${failures[0]}" >&2; return 1; }
+  echo "${failures[0]}" | grep "fleet-review-enabled (tracked deletion)" >/dev/null || { echo "    FAIL: missing fleet-review-enabled in: ${failures[0]}" >&2; return 1; }
+  echo "${failures[0]}" | grep "review-trigger.yml (tracked deletion)" >/dev/null || { echo "    FAIL: missing review-trigger.yml in: ${failures[0]}" >&2; return 1; }
 }
 
 # Sanity: with all targets present and unmodified, the check must not
@@ -210,7 +210,7 @@ t_uncommitted_edits_flagged() {
   failures=()
   check_no_dirty_target_edits
   [[ ${#failures[@]} -eq 1 ]] || { echo "    FAIL: expected 1 failure, got ${#failures[@]}: ${failures[*]}" >&2; return 1; }
-  echo "${failures[0]}" | grep -q "fleet-review-enabled (uncommitted edits)" || { echo "    FAIL: expected fleet-review-enabled (uncommitted edits); got: ${failures[0]}" >&2; return 1; }
+  echo "${failures[0]}" | grep "fleet-review-enabled (uncommitted edits)" >/dev/null || { echo "    FAIL: expected fleet-review-enabled (uncommitted edits); got: ${failures[0]}" >&2; return 1; }
 }
 
 # --- driver ---

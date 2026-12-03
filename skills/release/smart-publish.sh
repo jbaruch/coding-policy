@@ -567,7 +567,7 @@ sys.stdout.write(lines[-1] if lines else "")
       # closed, never a silent "no signature" (rules/error-handling.md Shell
       # Error Handling: an expected non-result is not a tool failure).
       local match_rc=0
-      printf '%s' "$last_line" | grep -qiE "$CREDIT_SIGNATURE_REGEX" || match_rc=$?
+      grep -qiE "$CREDIT_SIGNATURE_REGEX" <<< "$last_line" || match_rc=$?
       if [[ $match_rc -eq 0 ]]; then
         credit_signature=true
         terminal_class=credit
@@ -576,9 +576,9 @@ sys.stdout.write(lines[-1] if lines else "")
       fi
       if [[ "$terminal_class" == "other" ]]; then
         local timeout_rc=0
-        printf '%s' "$last_line" | grep -qiE "$TIMEOUT_SIGNATURE_REGEX" || timeout_rc=$?
+        grep -qiE "$TIMEOUT_SIGNATURE_REGEX" <<< "$last_line" || timeout_rc=$?
         if [[ $timeout_rc -eq 0 ]]; then
-          terminal_class=timeout
+          terminal_class='timeout'
         elif [[ $timeout_rc -ne 1 ]]; then
           echo "smart-publish: warning: timeout-signature match failed (grep exit ${timeout_rc}) — the run stays RED; inspect the publish step's captured output in the run log by hand before retrying." >&2
         fi

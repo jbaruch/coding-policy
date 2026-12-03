@@ -231,7 +231,7 @@ fi
 reset_mocks
 queue 1 "$(body_json pending '' '')"   # sticky-last => every call is pending
 out=$(main acme widget 1.2.3); rc=$?
-if [[ $rc -eq 1 ]] && echo "$out" | jq -e '.ok == false' >/dev/null 2>&1 && echo "$out" | grep -q "budget"; then
+if [[ $rc -eq 1 ]] && echo "$out" | jq -e '.ok == false' >/dev/null 2>&1 && echo "$out" | grep "budget" >/dev/null; then
   pass "budget exhausted: exit 1 with budget diagnostic"
 else
   fail "budget exhausted (rc=$rc out=$out)"

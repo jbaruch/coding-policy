@@ -137,11 +137,11 @@ resolve_workspace() {
 # tessl exposes no distinct exit code for the billing failure; if it ever
 # does, prefer that over string matching.
 is_credit_outage() {
-  if printf '%s' "$1" | grep -qiF 'run out of credits' \
-    && printf '%s' "$1" | grep -qF '403'; then
+  if grep -qiF 'run out of credits' <<< "$1" \
+    && grep -qF '403' <<< "$1"; then
     return 0
   fi
-  printf '%s' "$1" | grep -qE '^[^[:alnum:]]*Your organization has run out of credits\. Upgrade your plan or buy more credits to continue\.$'
+  grep -qE '^[^[:alnum:]]*Your organization has run out of credits\. Upgrade your plan or buy more credits to continue\.$' <<< "$1"
 }
 
 # Emit the operator-facing warning and run-summary note for one skill that
@@ -227,7 +227,7 @@ _marker_log() {
   # narrow. The 2>/dev/null is paired with an explicit exit-2 handler here, not
   # a stand-in for one (grep: 0 match, 1 no-match, 2 bad regex).
   grc=0
-  printf '' | grep -qE "$PUBLISH_MARKER_PATTERN" 2>/dev/null || grc=$?
+  grep -qE "$PUBLISH_MARKER_PATTERN" </dev/null 2>/dev/null || grc=$?
   if [ "$grc" -eq 2 ]; then
     echo "::error::resolve_publish_marker: invalid PUBLISH_MARKER_PATTERN='${PUBLISH_MARKER_PATTERN}' (not a valid extended regexp)." >&2
     return 1
@@ -247,7 +247,7 @@ _marker_log() {
   # First commit whose SUBJECT matches (pattern already validated above).
   while IFS=$'\t' read -r sha subject; do
     [ -z "$sha" ] && continue
-    if printf '%s' "$subject" | grep -qE "$PUBLISH_MARKER_PATTERN"; then
+    if printf '%s' "$subject" | grep -E "$PUBLISH_MARKER_PATTERN" >/dev/null; then
       printf '%s' "$sha"
       return 0
     fi

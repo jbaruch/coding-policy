@@ -83,12 +83,12 @@ main() {
 
   # 3. a failing hook is named, and the others still arrive.
   run one broken two
-  if [[ $RC -eq 0 ]] && context | grep -qF "hook broken exited 3; run \`bash $DIR/broken.sh\`" && context | grep -q "— one" && context | grep -q "— two"; then
+  if [[ $RC -eq 0 ]] && context | grep -F "hook broken exited 3; run \`bash $DIR/broken.sh\`" >/dev/null && context | grep "— one" >/dev/null && context | grep "— two" >/dev/null; then
     pass; else fail "failed hook: expected a status naming it, got RC=$RC OUT=$OUT"; fi
 
   # 4. a hook printing non-JSON is named, and the others still arrive.
   run noisy one
-  if [[ $RC -eq 0 ]] && context | grep -q "hook noisy printed something other than" && context | grep -q "— one"; then
+  if [[ $RC -eq 0 ]] && context | grep "hook noisy printed something other than" >/dev/null && context | grep "— one" >/dev/null; then
     pass; else fail "bad output: expected a status naming it, got RC=$RC OUT=$OUT"; fi
 
   # 5. execute the manifest routes; quoting is proved by the delivered payload.
@@ -168,7 +168,7 @@ PY
   printf '#!/usr/bin/env bash\nexit 2\n' > "$shims/jq" || die "cannot write the jq shim"
   chmod +x "$shims/python3" "$shims/jq" || die "cannot make the shims executable"
   OUT="$(PATH="$shims:$PATH" SESSION_START_HOOKS="one" bash "$DIR/session-start.sh" </dev/null 2>"$TMP/err")"; RC=$?
-  if [[ $RC -eq 0 ]] && context | grep -q "could not parse hook one's output" && ! context | grep -q "printed something other"; then
+  if [[ $RC -eq 0 ]] && context | grep "could not parse hook one's output" >/dev/null && ! context | grep "printed something other" >/dev/null; then
     pass; else fail "parser failure: expected a parser status, got RC=$RC OUT=$OUT err=$(cat "$TMP/err")"; fi
 
   # 11. a hooks directory whose name ends in a newline still finds its hooks;
