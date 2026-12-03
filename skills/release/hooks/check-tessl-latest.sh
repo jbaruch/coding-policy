@@ -24,9 +24,9 @@
 #   stdin : consensus SessionStart JSON — not read.
 #   stdout: on a consumer repo, one JSON object {"additionalContext": "<status>"}
 #           whose text begins with "Session-start status — versions: ".
-#           Three cases emit nothing at all: no manifest (not a consumer), no
-#           jbaruch/* dependency, and an unparseable manifest (warned to stderr,
-#           no status — there is no dependency list to report on).
+#           No manifest (not a consumer) or no jbaruch/* dependency emits nothing.
+#           An unparseable manifest emits a versions: unavailable status and
+#           warns to stderr that the pin check is unavailable.
 #   exit  : always 0. A best-effort failure that still leaves something to
 #           report — a failed `tessl update`, a missing jq, an unreadable
 #           resolved-state file — warns to stderr AND emits the status, which
@@ -87,7 +87,7 @@ main() {
       (.dependencies // {} | to_entries | sort_by(.key)[])
       | select(.key | startswith("jbaruch/"))
       | "\(.key)\t\(.value.version // "")"' "$manifest" 2>/dev/null)"; then
-    warn "could not parse ${manifest} — check it is valid JSON; skipping the versions status"
+    warn "could not parse ${manifest} — pin check unavailable. Check that the manifest is valid Tessl JSON."
     jq -n --arg c "Session-start status — versions: unavailable — could not parse ${manifest}. Managed pins could not be checked. Check that the manifest is valid Tessl JSON." '{additionalContext: $c}' \
       || warn "could not emit the versions status as JSON — skipping"
     return 0
