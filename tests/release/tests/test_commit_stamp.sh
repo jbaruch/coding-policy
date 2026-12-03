@@ -94,7 +94,7 @@ t_self_push_lands_one_commit() {
     python3 -c 'import sys; sys.stdout.buffer.write(sys.stdin.buffer.read().split(b"\n\n", 1)[1])' |
     cmp -s - <(printf 'Stamp CHANGELOG for the published version\n') \
     || { echo "    FAIL: raw remote commit message differs from the fixed message" >&2; return 1; }
-  git -C "$root/remote.git" show main:CHANGELOG.md | grep -q "new entry" \
+  git -C "$root/remote.git" show main:CHANGELOG.md | grep "new entry" >/dev/null \
     || { echo "    FAIL: remote CHANGELOG missing the stamped entry" >&2; return 1; }
 }
 

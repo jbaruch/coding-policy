@@ -119,24 +119,24 @@ main() {
 
   new_repo "$TMP/clean"
   run_check "$TMP/clean" "$AGED_FLOOR"
-  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | grep -qF '"ok":true'; then
+  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | grep -F '"ok":true' >/dev/null; then
     pass; else fail "a clean repo with no other worktrees exits 0, got RC=$RC OUT=$OUT"; fi
 
   new_repo "$TMP/unstaged"; echo edit >> "$TMP/unstaged/file.txt"; age "$TMP/unstaged/file.txt"
   run_check "$TMP/unstaged" "$AGED_FLOOR"
-  if [[ $RC -eq 1 ]] && printf '%s' "$ERRTEXT" | grep -qF 'publishes only what is committed'; then
+  if [[ $RC -eq 1 ]] && printf '%s' "$ERRTEXT" | grep -F 'publishes only what is committed' >/dev/null; then
     pass; else fail "an unstaged edit blocks, got RC=$RC ERR=$ERRTEXT"; fi
 
   new_repo "$TMP/staged"; echo edit >> "$TMP/staged/file.txt"; git -C "$TMP/staged" add file.txt
   age "$TMP/staged/file.txt"
   run_check "$TMP/staged" "$AGED_FLOOR"
-  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -qF '"staged":1'; then
+  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -F '"staged":1' >/dev/null; then
     pass; else fail "a staged edit blocks and is counted, got RC=$RC OUT=$OUT"; fi
 
   new_repo "$TMP/untracked"; echo scratch > "$TMP/untracked/leftover.txt"
   age "$TMP/untracked/leftover.txt"
   run_check "$TMP/untracked" "$AGED_FLOOR"
-  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -qF '"untracked":1'; then
+  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -F '"untracked":1' >/dev/null; then
     pass; else fail "an untracked file blocks and is counted, got RC=$RC OUT=$OUT"; fi
 
   # Junk the repo already ignores is not the caller's problem.
@@ -154,17 +154,17 @@ main() {
   echo lost >> "$TMP/selfverdict/file.txt"
   age "$TMP/selfverdict/file.txt"
   run_check "$TMP/selfverdict" "$AGED_FLOOR"
-  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -qF '"verdict":"abandoned"'; then
+  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -F '"verdict":"abandoned"' >/dev/null; then
     pass; else fail "an aged self leftover on a never-committed branch reads abandoned, got RC=$RC OUT=$OUT"; fi
 
   new_repo "$TMP/selffresh"; echo typing >> "$TMP/selffresh/file.txt"
   age "$TMP/selffresh/file.txt"
   run_check "$TMP/selffresh" "$FRESH_FLOOR"
-  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -qF '"verdict":"in_progress"'; then
+  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -F '"verdict":"in_progress"' >/dev/null; then
     pass; else fail "fresh self dirt still blocks but reads in_progress, got RC=$RC OUT=$OUT"; fi
 
   run_check "$TMP/clean" "$AGED_FLOOR"
-  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | grep -qF '"verdict":"clean"'; then
+  if [[ $RC -eq 0 ]] && printf '%s' "$OUT" | grep -F '"verdict":"clean"' >/dev/null; then
     pass; else fail "a clean self reads clean, got RC=$RC OUT=$OUT"; fi
 
   echo "▶ every other worktree" >&2
@@ -177,8 +177,8 @@ main() {
   run_check "$TMP/aband" "$AGED_FLOOR"
   if [[ $RC -eq 1 ]] \
      && [[ "$(verdict_for "$OUT" aband-wt)" == "abandoned" ]] \
-     && printf '%s' "$OUT" | grep -qF "\"age_hours\":${FROZEN_AGE_HOURS}" \
-     && printf '%s' "$ERRTEXT" | grep -qF 'carrying no commits of its own'; then
+     && printf '%s' "$OUT" | grep -F "\"age_hours\":${FROZEN_AGE_HOURS}" >/dev/null \
+     && printf '%s' "$ERRTEXT" | grep -F 'carrying no commits of its own' >/dev/null; then
     pass; else fail "an aged leftover on a never-committed branch blocks at the frozen age, got RC=$RC OUT=$OUT"; fi
 
   # Same shape, but the branch carries its own commit: git preserves it.
@@ -217,7 +217,7 @@ main() {
   run_check "$TMP/ancient" "$AGED_FLOOR"
   if [[ $RC -eq 1 ]] \
      && [[ "$(verdict_for "$OUT" ancient-wt)" == "abandoned" ]] \
-     && printf '%s' "$OUT" | grep -qF "\"age_hours\":${ANCIENT_AGE_HOURS}"; then
+     && printf '%s' "$OUT" | grep -F "\"age_hours\":${ANCIENT_AGE_HOURS}" >/dev/null; then
     pass; else fail "a path older than the old sentinel reports its real age, got RC=$RC OUT=$OUT"; fi
 
   # coding-policy#466: command substitution strips EVERY trailing newline, so a
@@ -260,7 +260,7 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   if git -C "$TMP/unmerged" merge -q side >/dev/null 2>&1; then die "expected a conflict"; fi
   age "$TMP/unmerged/file.txt"
   run_check "$TMP/unmerged" "$AGED_FLOOR"
-  if [[ $RC -eq 1 ]] && printf '%s' "$ERRTEXT" | grep -qF 'publishes only what is committed'; then
+  if [[ $RC -eq 1 ]] && printf '%s' "$ERRTEXT" | grep -F 'publishes only what is committed' >/dev/null; then
     pass; else fail "an unmerged path blocks, got RC=$RC OUT=$OUT"; fi
 
   # A deletion has no mtime of its own. Reading it as just-written made the one
@@ -294,7 +294,7 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   run_check "$TMP/renamed" "$AGED_FLOOR"
   if [[ $RC -eq 1 ]] \
      && [[ "$(verdict_for "$OUT" renamed-wt)" == "abandoned" ]] \
-     && printf '%s' "$ERRTEXT" | grep -qvF 'cannot read the modification time'; then
+     && printf '%s' "$ERRTEXT" | grep -vF 'cannot read the modification time' >/dev/null; then
     pass; else fail "a rename record is one path, got RC=$RC OUT=$OUT ERR=$ERRTEXT"; fi
 
   # A file edited under an old untracked directory. `--untracked-files=normal`
@@ -307,9 +307,9 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   age "$TMP/untrackeddir/scratch"
   run_check "$TMP/untrackeddir" "$SPLIT_FLOOR"
   if [[ $RC -eq 1 ]] \
-     && printf '%s' "$OUT" | grep -qF '"untracked":1' \
-     && printf '%s' "$OUT" | grep -qF '"age_hours":2' \
-     && printf '%s' "$OUT" | grep -qF '"verdict":"in_progress"'; then
+     && printf '%s' "$OUT" | grep -F '"untracked":1' >/dev/null \
+     && printf '%s' "$OUT" | grep -F '"age_hours":2' >/dev/null \
+     && printf '%s' "$OUT" | grep -F '"verdict":"in_progress"' >/dev/null; then
     pass; else fail "the file is aged, not its directory, got RC=$RC OUT=$OUT"; fi
 
   # An mtime the detector cannot read would decide a verdict it had to guess.
@@ -325,7 +325,7 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   OUT="$(cd "$TMP/nomtime" && PATH="$TMP/nostatbin:$CLOCKBIN:$PATH" LEFTOVERS_MIN_AGE_HOURS="$AGED_FLOOR" \
     bash "$SCRIPT_UNDER_TEST" --repo . 2>"$ERRFILE")"; RC=$?
   ERRTEXT="$(cat "$ERRFILE")"
-  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -qF 'cannot read the modification time'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -F 'cannot read the modification time' >/dev/null; then
     pass; else fail "an unreadable mtime exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   # A registered worktree git cannot enter may hold the only copy of the work.
@@ -336,7 +336,7 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   chmod 000 "$TMP/unsearchable-wt" || die "chmod"
   run_check "$TMP/unsearchable" "$AGED_FLOOR"
   chmod 755 "$TMP/unsearchable-wt" || die "chmod back"
-  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -qF 'cannot read git status'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -F 'cannot read git status' >/dev/null; then
     pass; else fail "an unsearchable registered worktree exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   # A registered path that is not a directory at all: `-d` is false here, where
@@ -346,7 +346,7 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   rm -rf "$TMP/notadir-wt" || die "rm"
   echo "not a worktree" > "$TMP/notadir-wt"
   run_check "$TMP/notadir" "$AGED_FLOOR"
-  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -qF 'not a readable directory'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -F 'not a readable directory' >/dev/null; then
     pass; else fail "a registered path that is not a directory exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   # A base ref that exists but does not resolve is damage, not absence: judging
@@ -355,18 +355,18 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   printf '%s\n' "0000000000000000000000000000000000000001" \
     > "$TMP/badref/.git/refs/remotes/origin/main" || die "write bad ref"
   run_check "$TMP/badref" "$AGED_FLOOR"
-  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -qF 'does not resolve to a commit'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -F 'does not resolve to a commit' >/dev/null; then
     pass; else fail "a damaged origin/main exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   echo "▶ usage and tool state" >&2
 
   mkdir -p "$TMP/notrepo"
   run_check "$TMP/notrepo" "$AGED_FLOOR"
-  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -qF 'not a git repository'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -F 'not a git repository' >/dev/null; then
     pass; else fail "a non-repository exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   OUT="$(bash "$SCRIPT_UNDER_TEST" --bogus 2>"$ERRFILE")"; RC=$?
-  if [[ $RC -eq 2 ]] && printf '%s' "$OUT" | grep -qF '"ok":false'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$OUT" | grep -F '"ok":false' >/dev/null; then
     pass; else fail "an unknown flag exits 2 with a parseable envelope, got RC=$RC OUT=$OUT"; fi
 
   # A floor that is not a whole number of hours would make every -ge comparison
@@ -374,17 +374,17 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   # worktree. It is refused up front instead.
   new_repo "$TMP/badfloor"
   run_check "$TMP/badfloor" "four"
-  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -qF 'LEFTOVERS_MIN_AGE_HOURS'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -F 'LEFTOVERS_MIN_AGE_HOURS' >/dev/null; then
     pass; else fail "a non-numeric age floor exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   run_check "$TMP/badfloor" "-1"
-  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -qF 'LEFTOVERS_MIN_AGE_HOURS'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -F 'LEFTOVERS_MIN_AGE_HOURS' >/dev/null; then
     pass; else fail "a negative age floor exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   # All digits, and past what the shell's arithmetic holds: every comparison
   # using it would exit 2, and a failed comparison reads as false.
   run_check "$TMP/badfloor" "999999999999999999999999"
-  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -qF 'ceiling'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -F 'ceiling' >/dev/null; then
     pass; else fail "an oversized age floor exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   # Leading zeros are a whole number written differently, not a bad value.
@@ -392,7 +392,7 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   echo lost >> "$TMP/zeropad/file.txt"
   age "$TMP/zeropad/file.txt"
   run_check "$TMP/zeropad" "0001"
-  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -qF '"verdict":"abandoned"'; then
+  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -F '"verdict":"abandoned"' >/dev/null; then
     pass; else fail "a zero-padded age floor is accepted, got RC=$RC OUT=$OUT ERR=$ERRTEXT"; fi
 
   # `rev-parse --abbrev-ref HEAD` prints HEAD and exits 0 on a detached HEAD, so
@@ -402,7 +402,7 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   echo lost >> "$TMP/detached/file.txt"
   age "$TMP/detached/file.txt"
   run_check "$TMP/detached" "$AGED_FLOOR"
-  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -qF '"branch":"DETACHED"'; then
+  if [[ $RC -eq 1 ]] && printf '%s' "$OUT" | grep -F '"branch":"DETACHED"' >/dev/null; then
     pass; else fail "a detached HEAD reads DETACHED, got RC=$RC OUT=$OUT"; fi
 
   # A control character is legal in a path and illegal raw inside a JSON string,
@@ -428,7 +428,7 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   OUT="$(cd "$TMP/noclock" && PATH="$TMP/noclockbin:$CLOCKBIN:$PATH" LEFTOVERS_MIN_AGE_HOURS="$AGED_FLOOR" \
     bash "$SCRIPT_UNDER_TEST" --repo . 2>"$ERRFILE")"; RC=$?
   ERRTEXT="$(cat "$ERRFILE")"
-  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -qF 'cannot read the system clock'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -F 'cannot read the system clock' >/dev/null; then
     pass; else fail "an unreadable clock exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   # An unreadable worktree is a tool error, never the "clean" it would otherwise
@@ -439,7 +439,7 @@ sys.exit(0 if doc["self"]["path"].endswith("\n") else 1)
   age "$TMP/unreadable-wt/file.txt"
   printf 'gitdir: /nonexistent/never/here\n' > "$TMP/unreadable-wt/.git" || die "corrupt gitdir"
   run_check "$TMP/unreadable" "$AGED_FLOOR"
-  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -qF 'unreadable-wt'; then
+  if [[ $RC -eq 2 ]] && printf '%s' "$ERRTEXT" | grep -F 'unreadable-wt' >/dev/null; then
     pass; else fail "a worktree git cannot read exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   echo "▶ selected release scope (#754)" >&2

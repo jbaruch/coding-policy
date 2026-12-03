@@ -138,9 +138,9 @@ JSON
   [[ "$(jq -r .findings <<<"$out")" == "1" ]]                       || { bad "blocking: findings 1 (got $out)"; rm -rf "$dir"; return; }
   [[ "$(jq -r .commit_id "$GH_CAPTURE")" == "$REVIEWED_SHA" ]] || { bad "blocking: findings must retain the analyzed source"; rm -rf "$dir"; return; }
   [[ "$(jq -r .blocking <<<"$out")" == "1" ]]                       || { bad "blocking: blocking 1 (got $out)"; rm -rf "$dir"; return; }
-  jq -r .body "$GH_CAPTURE" | grep -q "## Blocking findings"        || { bad "blocking: body has a Blocking section"; rm -rf "$dir"; return; }
-  jq -r .body "$GH_CAPTURE" | grep -q "skills/x/run.sh:3"           || { bad "blocking: body cites the finding path:line"; rm -rf "$dir"; return; }
-  jq -r .body "$GH_CAPTURE" | grep -q "error-handling"             || { bad "blocking: body names the rule"; rm -rf "$dir"; return; }
+  jq -r .body "$GH_CAPTURE" | grep "## Blocking findings" >/dev/null        || { bad "blocking: body has a Blocking section"; rm -rf "$dir"; return; }
+  jq -r .body "$GH_CAPTURE" | grep "skills/x/run.sh:3" >/dev/null           || { bad "blocking: body cites the finding path:line"; rm -rf "$dir"; return; }
+  jq -r .body "$GH_CAPTURE" | grep "error-handling" >/dev/null             || { bad "blocking: body names the rule"; rm -rf "$dir"; return; }
   ok "blocking finding -> REQUEST_CHANGES, Blocking section in body"
   rm -rf "$dir"
 }
@@ -161,8 +161,8 @@ JSON
   [[ "$(jq -r .blocking <<<"$out")" == "0" ]]                       || { bad "advisory: blocking 0 (got $out)"; rm -rf "$dir"; return; }
   [[ "$(jq -r .advisory <<<"$out")" == "1" ]]                       || { bad "advisory: advisory 1 (got $out)"; rm -rf "$dir"; return; }
   [[ "$(jq -r .event "$GH_CAPTURE")" == "APPROVE" ]]               || { bad "advisory: payload event APPROVE"; rm -rf "$dir"; return; }
-  jq -r .body "$GH_CAPTURE" | grep -q "## Advisory findings"        || { bad "advisory: body has an Advisory section"; rm -rf "$dir"; return; }
-  if jq -r .body "$GH_CAPTURE" | grep -q "## Blocking findings"; then bad "advisory: body must not have a Blocking section"; rm -rf "$dir"; return; fi
+  jq -r .body "$GH_CAPTURE" | grep "## Advisory findings" >/dev/null        || { bad "advisory: body has an Advisory section"; rm -rf "$dir"; return; }
+  if jq -r .body "$GH_CAPTURE" | grep "## Blocking findings" >/dev/null; then bad "advisory: body must not have a Blocking section"; rm -rf "$dir"; return; fi
   marker_is '[]'                                                    || { bad "advisory: an advisory never enters the marker"; rm -rf "$dir"; return; }
   ok "advisory-only -> APPROVE (never gates), Advisory section"
   rm -rf "$dir"
@@ -184,10 +184,10 @@ JSON
   [[ "$(jq -r .event <<<"$out")" == "REQUEST_CHANGES" ]]            || { bad "mixed: event REQUEST_CHANGES (got $out)"; rm -rf "$dir"; return; }
   [[ "$(jq -r .blocking <<<"$out")" == "1" ]]                       || { bad "mixed: blocking 1 (got $out)"; rm -rf "$dir"; return; }
   [[ "$(jq -r .advisory <<<"$out")" == "1" ]]                       || { bad "mixed: advisory 1 (got $out)"; rm -rf "$dir"; return; }
-  jq -r .body "$GH_CAPTURE" | grep -q "## Blocking findings"        || { bad "mixed: body has a Blocking section"; rm -rf "$dir"; return; }
-  jq -r .body "$GH_CAPTURE" | grep -q "## Advisory findings"        || { bad "mixed: body has an Advisory section"; rm -rf "$dir"; return; }
+  jq -r .body "$GH_CAPTURE" | grep "## Blocking findings" >/dev/null        || { bad "mixed: body has a Blocking section"; rm -rf "$dir"; return; }
+  jq -r .body "$GH_CAPTURE" | grep "## Advisory findings" >/dev/null        || { bad "mixed: body has an Advisory section"; rm -rf "$dir"; return; }
   marker_is "$(jq -c '[.findings[0]]' "$dir/final.json")"            || { bad "mixed: marker carries exactly the blocking finding"; rm -rf "$dir"; return; }
-  jq -r .body "$GH_CAPTURE" | tail -n 1 | grep -q '[^-]-->.*-->'      && { bad "mixed: message text must not close the marker comment"; rm -rf "$dir"; return; }
+  jq -r .body "$GH_CAPTURE" | tail -n 1 | grep '[^-]-->.*-->' >/dev/null      && { bad "mixed: message text must not close the marker comment"; rm -rf "$dir"; return; }
   ok "mixed blocking+advisory -> REQUEST_CHANGES, both sections, marker holds only the blocker"
   rm -rf "$dir"
 }

@@ -176,7 +176,7 @@ STUB
     chmod 000 "$pkg10" || die "chmod 000 $pkg10 failed"
     OUT="$(env "PATH=$STUBBIN:$PATH" TESSL_LATEST_MANIFEST="$m10" TESSL_STATE_DIR="$s10" bash "$SCRIPT" </dev/null 2>"$TMP/err10")"; RC=$?
     errU="$(cat "$TMP/err10")" || die "read $TMP/err10 failed"
-    if [[ $RC -eq 0 ]] && printf '%s' "$errU" | grep -q "unreadable" \
+    if [[ $RC -eq 0 ]] && printf '%s' "$errU" | grep "unreadable" >/dev/null \
        && has "version unknown" && ! has "install pending"; then
       pass; else fail "unreadable state file: expected 'unreadable' warning + 'version unknown' label, got RC=$RC err=$errU OUT=$OUT"; fi
   fi
@@ -190,7 +190,7 @@ STUB
   printf 'not json\n' > "$pkg11" || die "write $pkg11 failed"
   OUT="$(env "PATH=$STUBBIN:$PATH" TESSL_LATEST_MANIFEST="$m11" TESSL_STATE_DIR="$s11" bash "$SCRIPT" </dev/null 2>"$TMP/err11")"; RC=$?
   err11="$(cat "$TMP/err11")" || die "read $TMP/err11 failed"
-  if [[ $RC -eq 0 ]] && printf '%s' "$err11" | grep -q "could not parse" \
+  if [[ $RC -eq 0 ]] && printf '%s' "$err11" | grep "could not parse" >/dev/null \
      && has "version unknown" && ! has "install pending"; then
     pass; else fail "unparseable state file: expected parse warning + 'version unknown' label, got RC=$RC err=$err11 OUT=$OUT"; fi
 

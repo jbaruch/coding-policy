@@ -144,7 +144,7 @@ t_poll_dispatches_instead_of_reviewing() {
   local job
   while IFS= read -r job; do
     [[ "$job" == review ]] && continue
-    if job_block "$job" | grep -Eq 'fleet-review-one\.sh|claude-review/review\.py'; then
+    if job_block "$job" | grep -E 'fleet-review-one\.sh|claude-review/review\.py' >/dev/null; then
       bad "poll_dispatches: only the review job runs a review driver, job '$job' does too"; return
     fi
   done < <(awk '/^jobs:$/ { j = 1; next } j && /^  [A-Za-z0-9_-]+:$/ { sub(/:$/, ""); print $1 }' "$WORKFLOW")
@@ -239,7 +239,7 @@ t_event_inputs_stay_out_of_step_logs() {
   [[ "$script" == *GITHUB_EVENT_PATH* ]] || { bad 'review step must read the event file'; return; }
   if awk -v step="$step" 'index($0,"- name: " step) { active = 1; next }
       active && /- name:/ { exit }
-      active { print }' "$WORKFLOW" | grep -qF 'github.event.inputs'; then
+      active { print }' "$WORKFLOW" | grep -F 'github.event.inputs' >/dev/null; then
     bad 'review step config exposes dispatch values'; return
   fi
   work=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-test.XXXXXX") || exit 2

@@ -268,7 +268,7 @@ test_main_push_default_ref() {
   assert_eq "database_id" "34288062324" "$(database_id_of "$output")" || return 1
   assert_eq "gh call count" "1" "$(gh_calls)" || return 1
   assert_eq "sleep call count" "0" "$(sleep_calls)" || return 1
-  gh_args | grep -q -- "--branch main" || { echo "    FAIL: default ref should request --branch main, got: $(gh_args)" >&2; return 1; }
+  gh_args | grep -- "--branch main" >/dev/null || { echo "    FAIL: default ref should request --branch main, got: $(gh_args)" >&2; return 1; }
 }
 run "four-arg main push resolves without sleeping" test_main_push_default_ref
 
@@ -280,7 +280,7 @@ test_explicit_tag_ref() {
   output=$(main jbaruch agentic-context-registry "$SHA_RELEASE" "$WORKFLOW" "$TAG" 2>&1) || rc=$?
   assert_eq "exit code" "0" "$rc" || return 1
   assert_eq "database_id" "34188269042" "$(database_id_of "$output")" || return 1
-  gh_args | grep -q -- "--branch ${TAG}" || { echo "    FAIL: should request --branch ${TAG}, got: $(gh_args)" >&2; return 1; }
+  gh_args | grep -- "--branch ${TAG}" >/dev/null || { echo "    FAIL: should request --branch ${TAG}, got: $(gh_args)" >&2; return 1; }
 }
 run "explicit tag ref resolves the tag's push run" test_explicit_tag_ref
 
@@ -363,7 +363,7 @@ test_ref_with_no_run_is_not_found() {
   local stderr rc=0
   stderr=$(main jbaruch agentic-context-registry "$SHA_RELEASE" "$WORKFLOW" "$TAG" 2>&1 >/dev/null) || rc=$?
   [[ $rc -ne 0 ]] || { echo "    FAIL: expected non-zero exit when the requested ref has no run" >&2; return 1; }
-  echo "$stderr" | grep -q "$TAG" || { echo "    FAIL: stderr missing the requested ref, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "$TAG" >/dev/null || { echo "    FAIL: stderr missing the requested ref, got: ${stderr}" >&2; return 1; }
 }
 run "same commit on other refs only does not resolve" test_ref_with_no_run_is_not_found
 
@@ -415,8 +415,8 @@ test_ambiguous_matches_refused() {
   stderr=$(cat "$TMPDIR_TEST/err")
   assert_eq "exit code" "1" "$rc" || return 1
   assert_eq "stdout must carry no id" "" "$(database_id_of "$out")" || return 1
-  echo "$stderr" | grep -q "34188269042" || { echo "    FAIL: diagnostic should name the first candidate, got: ${stderr}" >&2; return 1; }
-  echo "$stderr" | grep -q "34199999999" || { echo "    FAIL: diagnostic should name the second candidate, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "34188269042" >/dev/null || { echo "    FAIL: diagnostic should name the first candidate, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "34199999999" >/dev/null || { echo "    FAIL: diagnostic should name the second candidate, got: ${stderr}" >&2; return 1; }
 }
 run "two matching runs are refused, not silently narrowed" test_ambiguous_matches_refused
 
@@ -427,8 +427,8 @@ test_budget_exhausted() {
   local stderr rc=0
   stderr=$(main jbaruch coding-policy "$SHA_MERGE" "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
   [[ $rc -ne 0 ]] || { echo "    FAIL: expected non-zero exit, got 0" >&2; return 1; }
-  echo "$stderr" | grep -q "$SHA_MERGE" || { echo "    FAIL: stderr missing SHA, got: ${stderr}" >&2; return 1; }
-  echo "$stderr" | grep -q "$WORKFLOW" || { echo "    FAIL: stderr missing workflow name, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "$SHA_MERGE" >/dev/null || { echo "    FAIL: stderr missing SHA, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "$WORKFLOW" >/dev/null || { echo "    FAIL: stderr missing workflow name, got: ${stderr}" >&2; return 1; }
 }
 run "budget exhausted exits non-zero with diagnostic" test_budget_exhausted
 
@@ -438,7 +438,7 @@ test_too_few_args() {
   local stderr rc=0
   stderr=$(main jbaruch coding-policy abc123 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$stderr" | grep -q "usage:" || { echo "    FAIL: stderr missing usage line, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "usage:" >/dev/null || { echo "    FAIL: stderr missing usage line, got: ${stderr}" >&2; return 1; }
 }
 run "three args exits 2 with usage" test_too_few_args
 
@@ -447,7 +447,7 @@ test_too_many_args() {
   local stderr rc=0
   stderr=$(main jbaruch coding-policy abc123 "$WORKFLOW" "$TAG" push extra 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$stderr" | grep -q "usage:" || { echo "    FAIL: stderr missing usage line, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "usage:" >/dev/null || { echo "    FAIL: stderr missing usage line, got: ${stderr}" >&2; return 1; }
 }
 run "seven args exits 2 with usage" test_too_many_args
 
@@ -456,7 +456,7 @@ test_empty_ref_rejected() {
   local stderr rc=0
   stderr=$(main jbaruch coding-policy abc123 "$WORKFLOW" "" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$stderr" | grep -q "ref must not be empty" || { echo "    FAIL: stderr should name the empty ref, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "ref must not be empty" >/dev/null || { echo "    FAIL: stderr should name the empty ref, got: ${stderr}" >&2; return 1; }
 }
 run "empty ref argument rejected" test_empty_ref_rejected
 
@@ -467,7 +467,7 @@ test_interval_zero_rejected() {
   local stderr rc=0
   stderr=$(main jbaruch coding-policy abc "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$stderr" | grep -q "INTERVAL_SEC" || { echo "    FAIL: stderr should name INTERVAL_SEC var, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "INTERVAL_SEC" >/dev/null || { echo "    FAIL: stderr should name INTERVAL_SEC var, got: ${stderr}" >&2; return 1; }
 }
 run "INTERVAL_SEC=0 rejected with named diagnostic" test_interval_zero_rejected
 
@@ -477,7 +477,7 @@ test_budget_negative_rejected() {
   local stderr rc=0
   stderr=$(main jbaruch coding-policy abc "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$stderr" | grep -q "BUDGET_SEC" || { echo "    FAIL: stderr should name BUDGET_SEC var, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "BUDGET_SEC" >/dev/null || { echo "    FAIL: stderr should name BUDGET_SEC var, got: ${stderr}" >&2; return 1; }
 }
 run "BUDGET_SEC=-5 rejected with named diagnostic" test_budget_negative_rejected
 
@@ -489,7 +489,7 @@ test_interval_gt_budget_rejected() {
   local stderr rc=0
   stderr=$(main jbaruch coding-policy abc "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "2" "$rc" || return 1
-  echo "$stderr" | grep -q "cannot exceed" || { echo "    FAIL: stderr should explain interval-vs-budget, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "cannot exceed" >/dev/null || { echo "    FAIL: stderr should explain interval-vs-budget, got: ${stderr}" >&2; return 1; }
 }
 run "INTERVAL_SEC > BUDGET_SEC rejected" test_interval_gt_budget_rejected
 
@@ -521,7 +521,7 @@ test_non_numeric_run_id_rejected() {
   local stderr rc=0
   stderr=$(main jbaruch coding-policy "$SHA_MERGE" "$WORKFLOW" 2>&1 >/dev/null) || rc=$?
   assert_eq "exit code" "1" "$rc" || return 1
-  echo "$stderr" | grep -q "expected numeric run id" || { echo "    FAIL: stderr should explain numeric validation, got: ${stderr}" >&2; return 1; }
+  echo "$stderr" | grep "expected numeric run id" >/dev/null || { echo "    FAIL: stderr should explain numeric validation, got: ${stderr}" >&2; return 1; }
 }
 run "non-numeric run id rejected with diagnostic" test_non_numeric_run_id_rejected
 
@@ -553,7 +553,7 @@ test_bookkeeping_tests_run_resolved() {
   assert_absent "publish-run id must not appear" "34288062324" "$output" || return 1
   assert_eq "gh call count" "1" "$(gh_calls)" || return 1
   assert_eq "sleep call count" "0" "$(sleep_calls)" || return 1
-  gh_args | grep -q -- "--branch main" || { echo "    FAIL: should request --branch main, got: $(gh_args)" >&2; return 1; }
+  gh_args | grep -- "--branch main" >/dev/null || { echo "    FAIL: should request --branch main, got: $(gh_args)" >&2; return 1; }
 }
 run "bookkeeping CI gate: Tests run resolved by source-commit SHA on main" test_bookkeeping_tests_run_resolved
 

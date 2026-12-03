@@ -65,7 +65,7 @@ main() {
 
   install_wrapper registry-baseline.sh registry-version.sh 2 '' 'registry unreachable'
   run_baseline
-  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -q "could not read the registry baseline"; then
+  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep "could not read the registry baseline" >/dev/null; then
     pass; else fail "a failing capture exits 2, got RC=$RC OUT=$OUT"; fi
 
   install_wrapper registry-baseline.sh registry-version.sh 3 '' 'log in with tessl login, then re-run'
@@ -75,7 +75,7 @@ main() {
 
   install_wrapper registry-baseline.sh registry-version.sh 0 '{"other":"field"}'
   run_baseline
-  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -qF "carries no .version"; then
+  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -F "carries no .version" >/dev/null; then
     pass; else fail "a payload without .version exits 2, got RC=$RC OUT=$OUT ERR=$ERRTEXT"; fi
 
   install_wrapper registry-baseline.sh registry-version.sh 0 'not json'
@@ -90,22 +90,22 @@ main() {
 
   install_wrapper confirm-tessl-landed.sh verify-publish-landed.sh 1 '{"ok":false,"reason":"registry did not advance"}'
   run_landed
-  if [[ $RC -eq 1 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -q "did not land — registry did not advance"; then
+  if [[ $RC -eq 1 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep "did not land — registry did not advance" >/dev/null; then
     pass; else fail "rc 1 stays a did-not-land verdict, got RC=$RC ERR=$ERRTEXT"; fi
 
   install_wrapper confirm-tessl-landed.sh verify-publish-landed.sh 2 '' 'run still in flight'
   run_landed
-  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -q "cannot tell whether the publish landed"; then
+  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep "cannot tell whether the publish landed" >/dev/null; then
     pass; else fail "rc 2 stays indeterminate rather than a failed publish, got RC=$RC ERR=$ERRTEXT"; fi
 
   install_wrapper confirm-tessl-landed.sh verify-publish-landed.sh 0 '{"ok":true}'
   run_landed
-  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -qF "carries no .current"; then
+  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -F "carries no .current" >/dev/null; then
     pass; else fail "a payload without .current exits 2, got RC=$RC ERR=$ERRTEXT"; fi
 
   install_wrapper confirm-tessl-landed.sh verify-publish-landed.sh 0 'not json'
   run_landed
-  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -q "is not JSON"; then
+  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep "is not JSON" >/dev/null; then
     pass; else fail "a non-JSON landed payload names the parse, not a missing .current, got RC=$RC ERR=$ERRTEXT"; fi
 
   # `jq` shadowed by a stub that is not on PATH: the wrapper must say so rather
@@ -119,7 +119,7 @@ main() {
   OUT="$(PATH="$TMP/nojq" bash "$TMP/confirm-tessl-landed.sh" ws plug 0.0.1 42 2>"$TMP/err")"
   RC=$?
   ERRTEXT="$(cat "$TMP/err")"
-  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -q "jq is not installed"; then
+  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep "jq is not installed" >/dev/null; then
     pass; else fail "an absent jq exits 2 naming jq, got RC=$RC ERR=$ERRTEXT"; fi
 
   # `registry-baseline.sh` carries the same guard and was uncovered: the suite
@@ -128,7 +128,7 @@ main() {
   OUT="$(PATH="$TMP/nojq" bash "$TMP/registry-baseline.sh" ws plug 2>"$TMP/err")"
   RC=$?
   ERRTEXT="$(cat "$TMP/err")"
-  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -qF "jq is not installed"; then
+  if [[ $RC -eq 2 && -z "$OUT" ]] && printf '%s' "$ERRTEXT" | grep -F "jq is not installed" >/dev/null; then
     pass; else fail "an absent jq exits 2 naming jq for the baseline, got RC=$RC ERR=$ERRTEXT"; fi
 
   echo "─────────────────────────────────────────────" >&2

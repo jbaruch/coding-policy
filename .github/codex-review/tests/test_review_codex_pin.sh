@@ -93,7 +93,7 @@ EOF
     # not ${script//...}: a glob `*` is greedy and would swallow the text
     # between two expressions on one line.
     # shellcheck disable=SC2001
-    sed 's/\${{[^}]*}}/main/g' <<< "$script" > "$work/step.sh"
+    sed 's/[$]{{[^}]*}}/main/g' <<< "$script" > "$work/step.sh"
   ); then
     echo "fatal: fixture setup failed" >&2; rmwarn "$bin" "$work"; exit 2
   fi

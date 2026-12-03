@@ -250,7 +250,7 @@ _advance_remote_main() {
 _remote_count()   { git -C "$1/remote.git" rev-list --count main; }
 _remote_msg()     { git -C "$1/remote.git" log -1 --format=%B main; }
 _remote_version() { git -C "$1/remote.git" show main:.tessl-plugin/plugin.json | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])'; }
-_remote_has_bump_branch() { git -C "$1/remote.git" for-each-ref --format='%(refname)' 'refs/heads/tessl-bump-*' | grep -q .; }
+_remote_has_bump_branch() { git -C "$1/remote.git" for-each-ref --format='%(refname)' 'refs/heads/tessl-bump-*' | grep . >/dev/null; }
 _publish_invocation() { cat "$1/publish-invocation"; }
 
 # Run smart-publish.sh in $work with the given MOCK_* + args; capture JSON stdout.
@@ -293,7 +293,7 @@ t_combined_stamp_pushes_only_bookkeeping_once() {
   [[ "$(cat "$root/pushes")" == push ]] || return 1
   [[ "$(git -C "$root/work" diff --cached --name-only)" == unrelated.txt ]] || return 1
   [[ "$(git -C "$root/remote.git" diff-tree --no-commit-id --name-only -r main)" == $'.tessl-plugin/plugin.json\nCHANGELOG.md\nagent-plugin.yaml' ]] || return 1
-  git -C "$root/remote.git" show main:CHANGELOG.md | grep -q '^## 0.1.1 — ' || return 1
+  git -C "$root/remote.git" show main:CHANGELOG.md | grep '^## 0.1.1 — ' >/dev/null || return 1
   [[ "$(_remote_msg "$root")" == "Bump testws/testplugin to 0.1.1" ]] || return 1
 }
 
