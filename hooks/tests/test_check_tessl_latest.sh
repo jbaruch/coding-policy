@@ -17,7 +17,7 @@
 #   6. pinned dep      -> "NOTE:" pin warning present, marker present, exit 0.
 #   7. no manifest     -> silent no-op, exit 0.
 #   8. third-party only -> silent (no jbaruch/* deps), exit 0.
-#   9. malformed JSON   -> silent no-op, exit 0 (never aborts SessionStart).
+#   9. malformed JSON   -> actionable managed-pin check status, exit 0.
 #  10. unreadable state -> warns to stderr AND labels the dep "version unknown"
 #                          rather than "(install pending)" (existing-but-broken
 #                          is a tool failure, not an absent-file non-result),
@@ -153,11 +153,13 @@ STUB
   run "$m8" "$s8"
   if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "third-party only: expected silence, got RC=$RC OUT=$OUT"; fi
 
-  # 9. malformed JSON -> silent no-op, exit 0.
+  # 9. malformed JSON -> status reports that managed pins could not be checked.
   local m9="$TMP/m9.json" s9="$TMP/s9"
   printf 'not json\n' > "$m9" || die "write m9 failed"
   run "$m9" "$s9"
-  if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "malformed: expected silent exit 0, got RC=$RC OUT=$OUT"; fi
+  if [[ $RC -eq 0 ]] && has "Session-start status.*versions: unavailable" \
+     && has "Managed pins could not be checked" && has "Check that the manifest is valid Tessl JSON"; then
+    pass; else fail "malformed: expected actionable managed-pin check status, got RC=$RC OUT=$OUT"; fi
 
   # 10. unreadable resolved-state file: an existing but unreadable tessl-package
   #     .json is a tool failure, not an absent-file non-result — the hook warns

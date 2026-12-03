@@ -88,6 +88,8 @@ main() {
       | select(.key | startswith("jbaruch/"))
       | "\(.key)\t\(.value.version // "")"' "$manifest" 2>/dev/null)"; then
     warn "could not parse ${manifest} — check it is valid JSON; skipping the versions status"
+    jq -n --arg c "Session-start status — versions: unavailable — could not parse ${manifest}. Managed pins could not be checked. Check that the manifest is valid Tessl JSON." '{additionalContext: $c}' \
+      || warn "could not emit the versions status as JSON — skipping"
     return 0
   fi
 
