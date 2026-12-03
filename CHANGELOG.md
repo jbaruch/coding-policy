@@ -1,3 +1,7 @@
+## 0.10.69 — 2026-12-03
+
+- refactor(policy): Retain useful checks without extra stages (#926)
+
 ## 0.10.68 — 2026-12-02
 
 - refactor(policy): Simplify coding guidance and release handoffs (#924)
