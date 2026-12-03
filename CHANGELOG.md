@@ -1,3 +1,7 @@
+## 0.10.72 — 2026-12-03
+
+- docs(review): Clarify reuse of full test run evidence (#928)
+
 ## 0.10.71 — 2026-12-03
 
 - chore(deps): update dependency koalaman/shellcheck to v0.12.0 (#927)
