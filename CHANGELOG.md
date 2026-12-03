@@ -1,3 +1,7 @@
+## 0.10.71 — 2026-12-03
+
+- chore(deps): update dependency koalaman/shellcheck to v0.12.0 (#927)
+
 ## 0.10.70 — 2026-12-03
 
 - chore(deps): update dependency @anthropic-ai/claude-code to v2.1.335 (#925)
