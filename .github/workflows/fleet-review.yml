@@ -173,7 +173,7 @@ jobs:
       # renovate: datasource=npm depName=@openai/codex
       - name: Install Codex CLI
         if: matrix.lane == 'policy'
-        run: npm install -g @openai/codex@0.173.0
+        run: npm install -g @openai/codex@0.174.0
 
       # renovate: datasource=npm depName=@anthropic-ai/claude-code
       - name: Install Claude CLI
