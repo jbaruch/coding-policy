@@ -1,3 +1,7 @@
+## 0.10.73 — 2026-12-04
+
+- fix(review): Refresh NanoClaw Core authority to 0.1.175 (#930)
+
 ## 0.10.72 — 2026-12-03
 
 - docs(review): Clarify reuse of full test run evidence (#928)
