@@ -2,10 +2,10 @@
 
 ## Scope
 
-- Governs plugin context artifacts in every distribution — rule files, `SKILL.md` files, the README rules and skills tables, `CHANGELOG.md`
+- Governs plugin context artifacts in every distribution — rule files, `SKILL.md` files, `README.md`, `CHANGELOG.md`
 - Distributed through Tessl: the artifact reaches consumers via `tessl install`, evidenced by a Tessl plugin manifest (`.tessl-plugin/plugin.json` or legacy `tile.json`) or a publish path calling `tessl plugin publish` or `tesslio/patch-version-publish`
 - Tessl-bound sections — Plugin Structure, Mandatory Review, Credit-Outage Review Carve-Out, Disagreeing With the Reviewer — bind an artifact distributed through Tessl
-- Distribution-independent sections — Artifact Layout, Rules Are Prose, Rule Format, Surface Sync, Consistency Check, Post-Edit Rule Audit — bind every plugin artifact, whatever publishes it
+- Distribution-independent sections — Artifact Layout, How to Use, Rules Are Prose, Rule Format, Surface Sync, Consistency Check, Post-Edit Rule Audit — bind every plugin artifact, whatever publishes it
 - CHANGELOG Hygiene's publish-on-merge, stamp-step and `tesslio/patch-version-publish` bullets are Tessl-bound
 - Every other CHANGELOG Hygiene bullet is distribution-independent
 - An artifact published through another channel — a GitHub-tag-published ACR package — owes the distribution-independent sections plus `rules/skill-authoring.md`, `rules/testing-standards.md` and `rules/language-diagnostics.md` in full
@@ -17,10 +17,17 @@
 - Standard directories: `rules/`, `skills/<name>/`
 - The plugin's `README.md` is the project's `README.md` — same file. Extend the existing README with rules table, skills table, and installation instructions
 
+## How to Use
+
+- In the README's **How to use** section for plugins distributed through both ACR and Tessl:
+  - Lead with ACR installation instructions.
+  - Document Tessl only as a legacy fallback when ACR is unavailable to the consumer.
+  - If ACR is unavailable to the consumer, suggest migration to ACR to the operator. Do not migrate automatically.
+- Remove Tessl registry badges from plugin READMEs in every distribution. No replacement badge is required.
+
 ## Plugin Structure
 
 - Every Tessl plugin has a `.tessl-plugin/plugin.json` manifest with `name`, `version`, and `description` — full schema in `rules/skill-authoring.md`
-- Include a Tessl registry badge at the top of README: `[![tessl](https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.tessl.io%2Fv1%2Fbadges%2F<workspace>%2F<plugin>)](https://tessl.io/registry/<workspace>/<plugin>)`
 - Use `.tesslignore` to exclude build artifacts and CI files from the published plugin
 - Validate structure with `tessl plugin lint` before every publish
 - `CHANGELOG.md` and similar repo files show as orphaned in `tessl plugin lint` — lint only tracks manifest-declared paths

@@ -1,7 +1,5 @@
 # jbaruch/coding-policy
 
-[![tessl](https://img.shields.io/endpoint?url=https%3A%2F%2Fapi.tessl.io%2Fv1%2Fbadges%2Fjbaruch%2Fcoding-policy)](https://tessl.io/registry/jbaruch/coding-policy)
-
 Coding Policy is a context plugin for Baruch’s AI agents. It gives them a small, language-agnostic set of
 engineering rules and a repeatable way to release changes. The rules cover
 commits, tests, errors, dependencies, file hygiene, CI, secrets, and formatting.
@@ -14,21 +12,21 @@ already handle.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history.
 
-## Installation
+## How to use
 
-Choose the distribution channel your project uses. Both ship the same policy source.
-
-**Tessl**
-
-```sh
-tessl install jbaruch/coding-policy
-```
-
-**ACR**
+Install with ACR.
 
 ```sh
 acr install github:jbaruch/coding-policy@latest
 acr realize
+```
+
+If ACR is unavailable in your project, use Tessl as a legacy fallback. Ask your
+project operator to plan a migration to ACR. These instructions do not migrate
+existing installations automatically.
+
+```sh
+tessl install jbaruch/coding-policy
 ```
 
 ## Contributor setup
