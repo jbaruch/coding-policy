@@ -45,12 +45,9 @@
 
 ## The Regex Trap
 
-- Resist the over-eager urge to declare things deterministic on a regex hunch
-- If the input has too many edge cases for a reasonable regex, it is not scripting
-- Parsing natural language dates, extracting meaning from unstructured text, classifying ambiguous input — these are **not** scripting tasks
-- Classifying into a fixed answer set is a bounded classification
-- Every other case in this section is reasoning
-- A script should only handle patterns that are fully enumerable
+- Parse known producer fields with bounded, documented assumptions. Reject input outside the known field shape.
+- A weekly reset field that omits the year may use the current host year and roll into January only within the weekly horizon.
+- Leave unstructured dates and ambiguous meaning to the model. Use bounded classification when the answer set is fixed.
 
 ## Scripts Are Real Files
 
