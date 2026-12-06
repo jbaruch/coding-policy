@@ -1,3 +1,7 @@
+## 0.10.75 — 2026-12-06
+
+- docs(policy): Allow bounded assumptions in deterministic parsing (#933)
+
 ## 0.10.74 — 2026-12-04
 
 - docs(policy): Prefer ACR in plugin usage instructions (#932)
