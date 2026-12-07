@@ -1,3 +1,7 @@
+## 0.10.77 — 2026-12-07
+
+- fix: let Tessl leave independent ACR versions unchanged (#935)
+
 ## 0.10.76 — 2026-12-07
 
 - ci(publish): Allow callers to choose their publish runner (#934)
