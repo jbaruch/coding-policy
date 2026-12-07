@@ -18,6 +18,7 @@ name: Publish plugin (reusable)
 #         pre-publish-script: .github/pre-publish.sh   # optional repo-specific gate
 #         publish-mode: as-is            # optional — default auto-bump
 #         skip-evals: true               # optional — default false
+#         runner-labels: '["self-hosted","Linux","ARM64","publish"]' # optional
 #
 # Sibling composite actions are referenced by full path at `@main`, not a
 # local `./` path: in a called reusable workflow a `./` path resolves
@@ -32,6 +33,10 @@ name: Publish plugin (reusable)
 on:
   workflow_call:
     inputs:
+      runner-labels:
+        description: 'JSON array of labels for a runner available to the caller. By default, publishing stays on GitHub-hosted Ubuntu.'
+        type: string
+        default: '["ubuntu-latest"]'
       python-version:
         description: 'If set, sets up this Python before the pre-publish gate (for gates needing a pinned interpreter). Empty = no Python setup.'
         type: string
@@ -79,7 +84,7 @@ concurrency:
 
 jobs:
   publish:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(inputs.runner-labels) }}
     steps:
       - uses: actions/checkout@v7
         with:
