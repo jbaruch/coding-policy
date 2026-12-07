@@ -38,7 +38,9 @@
 - It deletes a local branch whose tip origin holds or whose tip origin's default branch contains
 - GitHub's delete-branch-on-merge setting handles merged PR branches on origin
 - The removal and deletion predicates live in `skills/release/lib/prune-worktrees.sh` (top-of-file docstring)
-- For worktrees already outside the root, run the prune helper against their base checkout with a one-time `WORKTREE_ROOT` set to their parent. Preview with `--dry-run` before applying. Keep the session-start cleanup root unchanged.
+- For worktrees already outside the root, read the top-of-file Contract in `skills/release/lib/prune-worktrees.sh`. Pass their base checkout and `--dry-run`, with `WORKTREE_ROOT` set to their parent for this run only.
+- Preview fetches origin refs and prints JSON worktree and branch decisions without removing anything. Exit 0 means the preview completed. Exit 1 means a precondition failed and nothing was decided. Exit 2 lists per-item failures in the JSON.
+- Run without `--dry-run` only after exit 0 and review of the JSON for unintended removals. The live run can remove worktrees, stale registrations and local branches. Keep the session-start cleanup root unchanged.
 - A dirty or unpushed idle worktree is reported, never removed automatically
 - A local branch holding commits origin lacks is never deleted automatically
 - It is reported once idle
