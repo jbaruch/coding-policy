@@ -10,7 +10,8 @@
 ## How to Isolate
 
 - "Worktree" here means an additional working tree created via `git worktree add` — distinct from the base checkout, on its own branch, sharing the same `.git` object store
-- For an independent session, use `git worktree add -b <task-branch> ../<repo>-<task>` to create an isolated checkout on a new branch (or `git worktree add ../<repo>-<task> <existing-branch>` to attach to one that already exists), then `cd` in before any mutating operation
+- Create linked task worktrees under `$HOME/.worktrees`, the session-start cleanup root. If the cleanup hook uses an explicit `WORKTREE_ROOT`, use that same root.
+- Create the root with `mkdir -p` if needed. For the default root, run `git worktree add -b <task-branch> "$HOME/.worktrees/<repo>-<task>"` from the base checkout. To attach an existing branch, run `git worktree add "$HOME/.worktrees/<repo>-<task>" <existing-branch>`. Enter the task worktree before changing files.
 
 ## Cleanup
 
@@ -37,6 +38,7 @@
 - It deletes a local branch whose tip origin holds or whose tip origin's default branch contains
 - GitHub's delete-branch-on-merge setting handles merged PR branches on origin
 - The removal and deletion predicates live in `skills/release/lib/prune-worktrees.sh` (top-of-file docstring)
+- For worktrees already outside the root, run the prune helper against their base checkout with a one-time `WORKTREE_ROOT` set to their parent. Preview with `--dry-run` before applying. Keep the session-start cleanup root unchanged.
 - A dirty or unpushed idle worktree is reported, never removed automatically
 - A local branch holding commits origin lacks is never deleted automatically
 - It is reported once idle
