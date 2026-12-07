@@ -53,7 +53,7 @@
 # stops matching and degrades to red, never to a wrongly-green release. The
 # credit text is the top-of-file constant below.
 #
-# Usage: smart-publish.sh <mode> <plugin-path> <ref-name> <ref-type> [<skip-evals>] [<stamp-changelog>]
+# Usage: smart-publish.sh <mode> <plugin-path> <ref-name> <ref-type> [<skip-evals>] [<stamp-changelog>] [<sync-acr-manifest>]
 #   <mode>        auto-bump = compute the next version REGISTRY-aware (registry
 #                 empty -> the manifest; manifest strictly ahead -> the manifest;
 #                 otherwise -> registry latest + one patch), write it into the
@@ -72,9 +72,10 @@
 #                 (default) = publish scenarios from <plugin-path>/evals when
 #                 present.
 #   <stamp-changelog> true = stamp CHANGELOG.md before auto-bump publication,
-#                 then push it with both manifests in one bookkeeping commit.
+#                 then push it with the manifest update(s) in one bookkeeping commit.
 #                 Default false; as-is consumers retain their own stamp step.
-#       When present, agent-plugin.yaml is updated alongside the Tessl manifest.
+#   <sync-acr-manifest> true (default) = mirror the auto-bump to agent-plugin.yaml
+#       when present; false = do not rewrite or commit that file.
 # Out:  ONE JSON object on stdout —
 #         {"outcome":"success"|"failure","exit_code":N,
 #          "version":"x.y.z"|null,"credit_signature":true|false,
@@ -362,12 +363,12 @@ version_exists() { # <workspace> <plugin> <version> <context-for-diagnostics>
 }
 
 main() {
-  if [[ $# -lt 4 || $# -gt 6 ]]; then
-    echo "usage: $0 <mode> <plugin-path> <ref-name> <ref-type> [<skip-evals>] [<stamp-changelog>]" >&2
+  if [[ $# -lt 4 || $# -gt 7 ]]; then
+    echo "usage: $0 <mode> <plugin-path> <ref-name> <ref-type> [<skip-evals>] [<stamp-changelog>] [<sync-acr-manifest>]" >&2
     exit 2
   fi
   local mode="$1" path="$2" ref_name="$3" ref_type="$4" skip_evals="${5:-false}"
-  local stamp_changelog="${6:-false}"
+  local stamp_changelog="${6:-false}" sync_acr_manifest="${7-true}"
 
   case "$mode" in
     auto-bump|as-is) ;;
@@ -380,6 +381,10 @@ main() {
   case "$stamp_changelog" in
     true|false) ;;
     *) echo "error: stamp-changelog must be 'true' or 'false', got '${stamp_changelog}'" >&2; exit 2 ;;
+  esac
+  case "$sync_acr_manifest" in
+    true|false) ;;
+    *) echo "error: sync-acr-manifest must be 'true' or 'false', got '${sync_acr_manifest}'" >&2; exit 2 ;;
   esac
   if [[ "$stamp_changelog" == "true" && ( "$mode" != "auto-bump" || "$ref_type" != "branch" ) ]]; then
     echo 'error: combined CHANGELOG stamp requires auto-bump on a branch ref; use the standalone stamp action otherwise.' >&2
@@ -439,6 +444,7 @@ main() {
   #                publish, target = manifest); exit 2/3 (including logged-out
   #                404) = pre-publish failure, mapped to failure JSON / exit 1.
   local -a pub_args
+  # Bash 3.2 with nounset needs a guarded expansion when there are no extra paths.
   local -a bookkeeping=()
   local first_publish=false
   if [[ "$mode" == "auto-bump" ]]; then
@@ -474,7 +480,7 @@ main() {
       emit_json failure 1 "" false false false "" 0
       exit 1
     fi
-    if [[ -f "${path}/agent-plugin.yaml" ]]; then
+    if [[ "$sync_acr_manifest" == "true" && -f "${path}/agent-plugin.yaml" ]]; then
       if ! write_manifest_version "${path}/agent-plugin.yaml" "$target"; then
         echo "error: cannot update '${path}/agent-plugin.yaml' to ${target}; repair its top-level numeric version before publishing. Nothing was published." >&2
         emit_json failure 1 "" false false false "" 0
@@ -634,7 +640,7 @@ sys.stdout.write(lines[-1] if lines else "")
       # the manifest behind the registry after every tolerated failure, drift
       # that only a later successful publish cleaned up.
       if [[ "$mode" == "auto-bump" ]]; then
-        if ! commit_back "$manifest" "$name" "$intended_version" "$ref_name" "$ref_type" "${bookkeeping[@]}"; then
+        if ! commit_back "$manifest" "$name" "$intended_version" "$ref_name" "$ref_type" ${bookkeeping[@]+"${bookkeeping[@]}"}; then
           # Landed, but the bump-push was rejected — a post-publish failure that
           # stays RED, deliberately outside this tolerance. Clear the credit
           # signature so the downstream confirm gate cannot tolerate this
@@ -661,7 +667,7 @@ sys.stdout.write(lines[-1] if lines else "")
   echo "smart-publish: published ${name}@${published_version}." >&2
 
   if [[ "$mode" == "auto-bump" ]]; then
-    if ! commit_back "$manifest" "$name" "$published_version" "$ref_name" "$ref_type" "${bookkeeping[@]}"; then
+    if ! commit_back "$manifest" "$name" "$published_version" "$ref_name" "$ref_type" ${bookkeeping[@]+"${bookkeeping[@]}"}; then
       # The artifact published, but the manifest bump-push was rejected — a
       # post-publish failure that stays red (the confirm gate sees advanced +
       # failure + no credit signature -> non-credit post-publish failure).

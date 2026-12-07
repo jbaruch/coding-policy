@@ -217,7 +217,7 @@ export PATH="$STUBDIR:$PATH"
 # Isolated bare remote + work clone on `main`, seeded with a plugin manifest at
 # the given version. Echoes the sandbox root ($root/work, $root/remote.git).
 _sandbox() {
-  local version="$1" root
+  local version="$1" acr_version="${2:-$1}" root
   root="$(mktemp -d "$TESTTMP/sbx.XXXXXX")" || { echo "fatal: sandbox mktemp -d failed" >&2; return 1; }
   git init --bare -q -b main "$root/remote.git"
   git init -q -b main "$root/work"
@@ -227,7 +227,7 @@ _sandbox() {
   mkdir -p "$root/work/.tessl-plugin"
   printf '{\n  "name": "testws/testplugin",\n  "version": "%s",\n  "description": "x"\n}\n' "$version" \
     > "$root/work/.tessl-plugin/plugin.json"
-  printf 'name: testws/testplugin\nversion: "%s" # preserve formatting\n' "$version" > "$root/work/agent-plugin.yaml"
+  printf 'name: testws/testplugin\nversion: "%s" # preserve formatting\n' "$acr_version" > "$root/work/agent-plugin.yaml"
   git -C "$root/work" add .tessl-plugin/plugin.json agent-plugin.yaml
   git -C "$root/work" commit -q -m "seed"
   git -C "$root/work" push -q -u origin main
@@ -279,8 +279,8 @@ t_autobump_success_commits_and_pushes_bump() {
 }
 
 t_combined_stamp_pushes_only_bookkeeping_once() {
-  local publication="${1:-ok}"
-  local root; root="$(_sandbox 0.1.0)"
+  local publication="$1"; shift
+  local root; root="$(_sandbox 0.1.0 7.8.9)"
   printf '# Changelog\n\n### A merged change\n' > "$root/work/CHANGELOG.md"
   git -C "$root/work" add CHANGELOG.md
   git -C "$root/work" commit -q -m 'fixture changelog'
@@ -289,12 +289,37 @@ t_combined_stamp_pushes_only_bookkeeping_once() {
   chmod +x "$root/remote.git/hooks/post-receive"
   printf 'unrelated\n' > "$root/work/unrelated.txt"
   git -C "$root/work" add unrelated.txt
-  local out; out="$(MOCK_VERSION_EXISTS=after _run "$root" 0.1.0 "$publication" auto-bump . main branch false true)" || return 1
+  local out; out="$(MOCK_VERSION_EXISTS=after _run "$root" 0.1.0 "$publication" auto-bump . main branch false true "$@")" || return 1
   [[ "$(cat "$root/pushes")" == push ]] || return 1
   [[ "$(git -C "$root/work" diff --cached --name-only)" == unrelated.txt ]] || return 1
-  [[ "$(git -C "$root/remote.git" diff-tree --no-commit-id --name-only -r main)" == $'.tessl-plugin/plugin.json\nCHANGELOG.md\nagent-plugin.yaml' ]] || return 1
+  local expected_paths=$'.tessl-plugin/plugin.json\nCHANGELOG.md'
+  if [[ "${1:-true}" == false ]]; then
+    git -C "$root/remote.git" diff --exit-code main^ main -- agent-plugin.yaml || return 1
+    git -C "$root/work" diff --exit-code HEAD -- agent-plugin.yaml || return 1
+  else
+    expected_paths+=$'\nagent-plugin.yaml'
+    [[ "$(git -C "$root/remote.git" show main:agent-plugin.yaml)" == $'name: testws/testplugin\nversion: "0.1.1" # preserve formatting' ]] || return 1
+  fi
+  [[ "$(git -C "$root/remote.git" diff-tree --no-commit-id --name-only -r main)" == "$expected_paths" ]] || return 1
+  [[ "$(_remote_version "$root")" == 0.1.1 ]] || return 1
   git -C "$root/remote.git" show main:CHANGELOG.md | grep '^## 0.1.1 — ' >/dev/null || return 1
   [[ "$(_remote_msg "$root")" == "Bump testws/testplugin to 0.1.1" ]] || return 1
+}
+
+t_unstamped_opt_out_commits_only_tessl() {
+  local publication="$1" landed_after_error="$2" root out stamp
+  root="$(_sandbox 0.1.0 7.8.9)" || return 1
+  out="$(MOCK_VERSION_EXISTS=after _run "$root" 0.1.0 "$publication" auto-bump . main branch false false false)" || return 1
+  [[ "$(_remote_count "$root")" == 2 && "$(_remote_version "$root")" == 0.1.1 ]] || return 1
+  [[ "$(git -C "$root/remote.git" diff-tree --no-commit-id --name-only -r main)" == .tessl-plugin/plugin.json ]] || return 1
+  git -C "$root/work" diff --exit-code HEAD -- agent-plugin.yaml || return 1
+  stamp="$(git -C "$root/remote.git" rev-parse main)" || return 1
+  python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["outcome"] == "success" and d["version"] == "0.1.1", d
+assert d["landed_after_error"] is (sys.argv[1] == "true") and d["source_commit"] == sys.argv[2], d
+' "$landed_after_error" "$stamp" <<< "$out"
 }
 
 t_autobump_without_acr_manifest_still_publishes() {
@@ -305,6 +330,15 @@ t_autobump_without_acr_manifest_still_publishes() {
   local out; out="$(_run "$root" 0.1.0 ok auto-bump . main branch)" || return 1
   [[ "$(_remote_version "$root")" == 0.1.1 ]] || return 1
   [[ ! -e "$root/work/agent-plugin.yaml" ]] || return 1
+}
+
+t_invalid_acr_sync_input_stops_before_publish() {
+  local root; root="$(_sandbox 0.1.0 7.8.9)"
+  local err rc=0
+  err="$(_run "$root" 0.1.0 ok auto-bump . main branch false false typo 2>&1)" || rc=$?
+  [[ $rc -eq 2 && "$err" == *"sync-acr-manifest must be 'true' or 'false'"* ]] || return 1
+  [[ ! -f "$root/publish-invocation" && "$(_remote_count "$root")" == 1 ]] || return 1
+  git -C "$root/work" diff --exit-code HEAD
 }
 
 t_invalid_acr_version_stops_before_publish() {
@@ -638,7 +672,7 @@ echo '{"version":"0.1.1"}'
 STUB
   local out
   out="$(
-    # shellcheck disable=SC1090  # SCRIPT is resolved at runtime from this file's own dir; the sourced target is the script under test
+    # shellcheck disable=SC1090  # SCRIPT resolves at runtime to the script under test
     source "$SCRIPT" || true
     set +e
     _sp_dir="$stub_dir"
@@ -751,7 +785,13 @@ assert d["outcome"]=="success" and d["landed_after_error"] is True and d["versio
 
 main() {
   echo "== smart-publish.sh tests =="
-  run "stamp and both manifests share one guarded push" t_combined_stamp_pushes_only_bookkeeping_once
+  run "stamp and both manifests share one guarded push" t_combined_stamp_pushes_only_bookkeeping_once ok
+  run "opt-out stamps and bumps Tessl without changing divergent ACR manifest" t_combined_stamp_pushes_only_bookkeeping_once ok false
+  run "opt-out preserves divergent ACR manifest after credit landing" t_combined_stamp_pushes_only_bookkeeping_once credit_fail false
+  run "unstamped opt-out commits only Tessl on success" t_unstamped_opt_out_commits_only_tessl ok false
+  run "unstamped opt-out commits only Tessl after credit landing" t_unstamped_opt_out_commits_only_tessl credit_fail true
+  run "unstamped opt-out commits only Tessl after timeout landing" t_unstamped_opt_out_commits_only_tessl timeout_fail true
+  run "invalid ACR sync input stops before publish" t_invalid_acr_sync_input_stops_before_publish
   run "credit landing pushes stamp and both manifests once" t_combined_stamp_pushes_only_bookkeeping_once credit_fail
   run "timeout landing pushes stamp and both manifests once" t_combined_stamp_pushes_only_bookkeeping_once timeout_fail
   run "Tessl-only auto-bump needs no ACR manifest" t_autobump_without_acr_manifest_still_publishes
