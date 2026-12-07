@@ -16,6 +16,7 @@ name: Publish plugin (reusable)
 #         python-version: '3.11'         # optional — only if the gate needs it
 #         node-version: '22'             # optional — only if a node gate needs it
 #         pre-publish-script: .github/pre-publish.sh   # optional repo-specific gate
+#         sync-acr-manifest: false       # optional — keep ACR version independent
 #         publish-mode: as-is            # optional — default auto-bump
 #         skip-evals: true               # optional — default false
 #         runner-labels: '["self-hosted","Linux","ARM64","publish"]' # optional
@@ -65,6 +66,10 @@ on:
         description: "Passed to the smart-publish action. 'auto-bump' = compute the registry-aware next version, publish it, commit the manifest bump back; 'as-is' = publish the manifest version verbatim, no bump, no commit-back (a human-bump model)."
         type: string
         default: 'auto-bump'
+      sync-acr-manifest:
+        description: 'Mirror the Tessl auto-bump version to agent-plugin.yaml when present. Set false to keep its ACR version independent.'
+        type: boolean
+        default: true
       skip-evals:
         description: "Skip publishing scenarios from the consumer's evals/ directory. Skill review remains enabled."
         type: boolean
@@ -187,6 +192,7 @@ jobs:
         uses: jbaruch/coding-policy/.github/actions/smart-publish@main
         with:
           mode: ${{ inputs.publish-mode }}
+          sync-acr-manifest: ${{ inputs.sync-acr-manifest }}
           skip-evals: ${{ inputs.skip-evals }}
 
       # Fail-SAFE gate. Reads the publish step's real `outcome` (before

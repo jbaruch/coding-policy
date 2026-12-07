@@ -153,6 +153,7 @@ class PublishAcrTest(unittest.TestCase):
         run = run.replace("${{ inputs.skip-evals }}", "false")
         output = self.root / "outputs"
         environment = dict(self.env, MODE="auto-bump", PLUGIN_PATH=".", STAMP_CHANGELOG="true",
+                           SYNC_ACR_MANIFEST="true",
                            GITHUB_ACTION_PATH=str(action.parent), GITHUB_REF_NAME="main",
                            GITHUB_REF_TYPE="branch", GITHUB_OUTPUT=str(output))
         result = subprocess.run(["bash", "-c", run], cwd=self.repo, env=environment, capture_output=True, text=True)

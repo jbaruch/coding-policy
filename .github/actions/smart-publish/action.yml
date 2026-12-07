@@ -50,6 +50,10 @@ inputs:
     description: 'Stamp CHANGELOG.md before auto-bump publication and include it in the manifest commit-back (one push). Requires full Git history.'
     required: false
     default: 'false'
+  sync-acr-manifest:
+    description: 'Mirror the Tessl auto-bump version to agent-plugin.yaml when present. Set false to leave it unchanged.'
+    required: false
+    default: 'true'
 
 outputs:
   source-commit:
@@ -86,6 +90,7 @@ runs:
         MODE: ${{ inputs.mode }}
         PLUGIN_PATH: ${{ inputs.path }}
         STAMP_CHANGELOG: ${{ inputs.stamp-changelog }}
+        SYNC_ACR_MANIFEST: ${{ inputs.sync-acr-manifest }}
       run: |
         set -uo pipefail
 
@@ -105,7 +110,7 @@ runs:
         # the publish's real exit code; even on failure the JSON is emitted, so
         # the credit-signature output is always set.
         rc=0
-        result_json="$(bash "$script" "$MODE" "$PLUGIN_PATH" "$GITHUB_REF_NAME" "$GITHUB_REF_TYPE" "${{ inputs.skip-evals }}" "$STAMP_CHANGELOG")" || rc=$?
+        result_json="$(bash "$script" "$MODE" "$PLUGIN_PATH" "$GITHUB_REF_NAME" "$GITHUB_REF_TYPE" "${{ inputs.skip-evals }}" "$STAMP_CHANGELOG" "$SYNC_ACR_MANIFEST")" || rc=$?
 
         credit_signature=false
         version=""
