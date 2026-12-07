@@ -1,3 +1,7 @@
+## 0.10.76 — 2026-12-07
+
+- ci(publish): Allow callers to choose their publish runner (#934)
+
 ## 0.10.75 — 2026-12-06
 
 - docs(policy): Allow bounded assumptions in deterministic parsing (#933)
