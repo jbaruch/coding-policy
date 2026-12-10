@@ -19,7 +19,7 @@
 - The agent removes its own worktree after the merge
 - When the worktree's branch lands via `skills/release/SKILL.md` Step 7, the post-merge order is mandatory: `cd` back to the base checkout → fast-forward base `main` → check the worktree for a lock → `git worktree remove <worktree-path>` → `git branch -d <branch>`. Teardown precedes branch delete
 - The lock check runs `skills/release/worktree-lock.py <worktree-path>` from the base checkout
-- It prints `{"path", "locked", "reason"}`, with `reason` `null` for a lock that supplies none
+- It prints `{"path", "locked", "reason", "holder"}`, with `reason` `null` for a lock that supplies none
 - On exit 1, fix the cause its stderr names and re-run it before teardown
 - Narrow exception for a locked worktree in that post-merge order. Preconditions:
   1. The worktree's branch landed via `skills/release/SKILL.md` Step 7.
@@ -32,8 +32,12 @@
 - The merge counts as delivered
 - Every unlocked worktree follows the post-merge order
 - Use `git worktree remove <path>`; never `rm -rf` the directory
+- A process that locks a worktree for its own lifetime locks it with `skills/release/worktree-lock.py --lock <path> --pid <its pid> --run-id <run-id>`
+- That script's docstring owns the holder lock format and its liveness test
+- Only its holder releases any other lock
 - The session-start hook `skills/release/hooks/check-leftover-worktrees.sh` cleans the session's own repository, natively and under tessl
 - It removes an idle clean worktree whose HEAD an origin branch or pull-request head holds
+- It releases a holder lock whose holder is dead once the worktree is idle, then judges the worktree as unlocked
 - It deletes a local branch whose tip origin holds or whose tip origin's default branch contains
 - GitHub's delete-branch-on-merge setting handles merged PR branches on origin
 - The removal and deletion predicates live in `skills/release/lib/prune-worktrees.sh` (top-of-file docstring)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""worktree-lock.py reports a worktree's lock and its reason (#831).
+"""worktree-lock.py reports a worktree's lock, its reason and its holder's
+liveness (#831), and locks a worktree with a holder reason.
 
 Each case runs the script against a throwaway `git init` with real
 `git worktree add` and `git worktree lock` fixtures; nothing reaches the
@@ -47,7 +48,17 @@ class WorktreeLock(unittest.TestCase):
         done = self.run_script(target)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout),
-                         {"path": os.path.realpath(target), "locked": locked, "reason": reason})
+                         {"path": os.path.realpath(target), "locked": locked, "reason": reason, "holder": None})
+
+    def dead_pid(self):
+        child = subprocess.Popen([sys.executable, "-c", "pass"])
+        child.wait()
+        return child.pid
+
+    def report(self, target):
+        done = self.run_script(target)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
 
     def test_lock_with_reason(self):
         path = os.path.join(self.tmp, "held")
@@ -91,6 +102,63 @@ class WorktreeLock(unittest.TestCase):
         self.assertEqual(done.returncode, 1)
         self.assertEqual(done.stdout, "")
         self.assertIn("resolves to", done.stderr)
+
+    def test_lock_records_a_live_holder(self):
+        path = os.path.join(self.tmp, "held")
+        self.add_worktree(path)
+        done = self.run_script("--lock", path, "--pid", str(os.getpid()), "--run-id", "factory-831.w1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        state = json.loads(done.stdout)
+        self.assertTrue(state["locked"])
+        self.assertRegex(state["reason"], r"^coding-policy-holder/v1 pid=%d start=[0-9]+ run=factory-831\.w1$" % os.getpid())
+        self.assertEqual(state["holder"]["pid"], os.getpid())
+        self.assertEqual(state["holder"]["run_id"], "factory-831.w1")
+        self.assertIs(state["holder"]["alive"], True)
+        self.assertEqual(self.report(path), state)
+
+    def test_dead_holder(self):
+        path = os.path.join(self.tmp, "held")
+        pid = self.dead_pid()
+        self.add_worktree(path, ["coding-policy-holder/v1 pid=%d start=1600000000 run=gone" % pid])
+        self.assertEqual(self.report(path)["holder"], {"pid": pid, "start": 1600000000, "run_id": "gone", "alive": False})
+
+    def test_reused_pid_is_dead(self):
+        # A live pid whose process started at another time holds nothing.
+        path = os.path.join(self.tmp, "held")
+        self.add_worktree(path, ["coding-policy-holder/v1 pid=%d start=1 run=old" % os.getpid()])
+        self.assertIs(self.report(path)["holder"]["alive"], False)
+
+    def test_other_reasons_have_no_holder(self):
+        for name, reason in (("free", "factory-831-writer-ab12"), ("v2", "coding-policy-holder/v2 pid=1 start=1 run=x"),
+                             ("tail", "coding-policy-holder/v1 pid=1 start=1 run=x extra")):
+            path = os.path.join(self.tmp, name)
+            self.add_worktree(path, [reason])
+            self.assert_reports(path, True, reason)
+
+    def test_lock_refuses_a_dead_pid(self):
+        path = os.path.join(self.tmp, "loose")
+        self.add_worktree(path)
+        done = self.run_script("--lock", path, "--pid", str(self.dead_pid()), "--run-id", "r1")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout, "")
+        self.assertIn("no process has pid", done.stderr)
+        self.assert_reports(path, False, None)
+
+    def test_lock_refuses_a_bad_run_id(self):
+        path = os.path.join(self.tmp, "loose")
+        self.add_worktree(path)
+        done = self.run_script("--lock", path, "--pid", str(os.getpid()), "--run-id", "has space")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("--run-id", done.stderr)
+        self.assert_reports(path, False, None)
+
+    def test_lock_refuses_a_locked_worktree(self):
+        path = os.path.join(self.tmp, "held")
+        self.add_worktree(path, ["someone else"])
+        done = self.run_script("--lock", path, "--pid", str(os.getpid()), "--run-id", "r1")
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stdout, "")
+        self.assert_reports(path, True, "someone else")
 
     def test_usage(self):
         done = self.run_script()

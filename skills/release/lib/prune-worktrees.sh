@@ -25,6 +25,16 @@
 #     work that exists nowhere else, with the one-line command for the
 #     operator. Nothing here pushes, commits, stashes or deletes that work.
 #   * KEPT for every other reason below.
+# A lock is STALE when its reason is a holder reason (format and liveness
+# owned by `../worktree-lock.py`, docstring), the holder is dead by that
+# script's verdict, and the worktree is under the root, present, not the
+# shared checkout, not on origin's default branch and IDLE for IDLE_HOURS by
+# its activity age. A live run unlocks it (`git worktree unlock`, only while
+# the reason read immediately before is unchanged) and reports it in
+# `locks_released`; the worktree then takes the predicate above as unlocked.
+# A dry run reports it and judges the worktree as unlocked, unlocking
+# nothing. Any other lock, an unknown liveness or a missing helper keeps the
+# worktree locked.
 # A registration whose directory is gone and that is not locked is reported
 # `prunable` wherever it lives, inside the root or outside it, the shared
 # checkout's default branch included; a live run's `git worktree prune`
@@ -111,6 +121,7 @@
 #                               [,"head","age_hours","dirty_files"|"unpushed_commits","command"]}],
 #            "branches_deleted":["<name>"],
 #            "branches_kept":[{"branch","reason"[,"unpushed_commits","age_hours","command"]}],
+#            "locks_released":[{"path","branch","lock_reason"}],
 #            "failed":[{"target","error"}]}
 #           reason is one of: changed (it changed between judgment and
 #           removal, or origin's proof went away), checked-out (a worktree
@@ -119,7 +130,8 @@
 #           dirty_files and command),
 #           idle-unknown (the process probe could not run, returned an
 #           incomplete listing, or cannot print this path faithfully), in-use
-#           (a process works inside it), locked (with its lock_reason),
+#           (a process works inside it), locked (with its lock_reason; a
+#           stale lock is released instead, see above),
 #           nested-repo, not-idle (activity within IDLE_HOURS), outside-root,
 #           prunable (its directory is gone; a live run drops its
 #           registration, inside the root or outside it), submodule, submodule-dirty, unpushed (idle, commits
@@ -1027,6 +1039,43 @@ for current, dirs, files in os.walk(path, followlinks=False, onerror=unreadable)
 PY
 }
 
+#: `../worktree-lock.py`, the owner of the holder lock format; empty when it
+#: cannot be found, and then no lock is judged stale.
+LOCK_HELPER=""
+
+# 0 when the lock on the worktree registered at <path> (resolved <real>) is
+# stale (see the top-of-file docstring): a live run has just unlocked it, a
+# dry run reports it as it would. 1 keeps it locked; a failed unlock is a
+# failed row.
+release_stale_lock() { # <shared> <abs_root> <default> <dry> <path> <real> <branch> <lock-reason>
+  local shared="$1" abs_root="$2" db="$3" dry="$4" path="$5" real="$6" branch="$7" reason="$8" age state verdict
+  [[ -n "$LOCK_HELPER" && "$real" == "$abs_root"/* ]] || return 1
+  [[ -z "$branch" || "$branch" != "$db" ]] || return 1
+  age="$(idle_hours "$real")" || return 1
+  (( age >= IDLE_HOURS )) || return 1
+  # The owner reads the lock as it is now and judges its holder.
+  if ! state="$(cd "$shared" && python3 "$LOCK_HELPER" "$path" 2>"$ERRFILE")"; then
+    warn "cannot judge the lock on ${real}: $(tr '\n' ' ' < "$ERRFILE") — kept locked"
+    return 1
+  fi
+  if [[ -s "$ERRFILE" ]]; then warn "$(tr '\n' ' ' < "$ERRFILE")"; fi
+  verdict="$(python3 -c '
+import json, sys
+state = json.loads(sys.argv[1])
+holder = state.get("holder") or {}
+print("dead" if state.get("locked") and state.get("reason") == sys.argv[2] and holder.get("alive") is False else "keep")' "$state" "$reason" 2>"$ERRFILE")" || {
+    warn "cannot read the lock verdict for ${real}: $(tr '\n' ' ' < "$ERRFILE") — kept locked"
+    return 1
+  }
+  [[ "$verdict" == dead ]] || return 1
+  if (( ! dry )) && ! git -C "$shared" worktree unlock "$path" 2>"$ERRFILE"; then
+    row failed "$real" "$branch" "cannot release the stale lock of a dead holder: $(tr '\n' ' ' < "$ERRFILE") — run \`git -C ${shared} worktree unlock ${path}\`"
+    return 1
+  fi
+  row released "$real" "$branch" "$reason"
+  return 0
+}
+
 # Decide one worktree; emits a row and performs the removal unless dry-run.
 #: Set by `decide_worktree` when, and only when, it decided `prunable`. A
 #: locked entry whose directory is gone is kept, its metadata stays, and it
@@ -1272,6 +1321,17 @@ main() {
       return 1
     fi
   done
+  # The holder lock format's owner, a sibling of this directory. A sentinel
+  # past `pwd`'s own newline: the directory's name may end in one.
+  local src="${BASH_SOURCE[0]}" dir here
+  case "$src" in */*) dir="${src%/*}" ;; *) dir=. ;; esac
+  if here="$(CDPATH='' cd -- "${dir:-/}" && pwd -P && printf x)"; then
+    here="${here%x}"; here="${here%$'\n'}"
+    if [[ -f "${here}/../worktree-lock.py" ]]; then LOCK_HELPER="${here}/../worktree-lock.py"; fi
+  fi
+  if [[ -z "$LOCK_HELPER" ]]; then
+    warn "worktree-lock.py not found beside ${dir:-/} — no lock is judged stale; reinstall the plugin"
+  fi
   if ! WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/prune-worktrees.XXXXXX")"; then
     WORKDIR=""
     warn "cannot create a temporary directory under ${TMPDIR:-/tmp} — make it writable, then re-run"
@@ -1432,6 +1492,10 @@ main() {
         fi
       fi
       if [[ -n "$branch" ]]; then seen_branches+=("$branch"); fi
+      if (( locked )) && [[ "$real" != "$abs_shared" ]] \
+        && release_stale_lock "$shared" "$abs_root" "$db" "$dry" "$path" "$real" "$branch" "$lock_reason"; then
+        locked=0; lock_reason=""
+      fi
       if (( ! locked )); then live_paths+=("$path"); fi
       if [[ "$real" != "$abs_shared" ]]; then
         decide_worktree "$shared" "$abs_root" "$db" "$dry" "$real" "$branch" "$detached" "$locked" "$lock_reason"
@@ -1523,7 +1587,7 @@ main() {
 import json, shlex, sys
 shared, db, dry, rows_path = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
 result = {"shared": shared, "default_branch": db, "dry_run": dry, "worktrees_removed": [], "worktrees_kept": [],
-          "branches_deleted": [], "branches_kept": [], "failed": []}
+          "branches_deleted": [], "branches_kept": [], "locks_released": [], "failed": []}
 with open(rows_path, "rb") as handle:
     fields = handle.read().decode("utf-8", "surrogateescape").split("\0")
 if fields and fields[-1] == "":
@@ -1553,6 +1617,8 @@ for index in range(0, len(fields), 6):
                 kept["command"] = ("git -C {} push -u origin HEAD".format(where) if branch else
                                    "git -C {0} switch -c <branch> && git -C {0} push -u origin HEAD".format(where))
         result["worktrees_kept"].append(kept)
+    elif kind == "released":
+        result["locks_released"].append({"path": target, "branch": branch or None, "lock_reason": reason})
     elif kind == "branch-deleted":
         result["branches_deleted"].append(branch)
     elif kind == "branch-kept":
