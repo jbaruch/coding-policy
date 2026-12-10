@@ -243,9 +243,9 @@ age_wt() { # <worktree>
   local gitdir f
   gitdir="$(git -C "$1" rev-parse --absolute-git-dir)" || die "rev-parse --absolute-git-dir failed in $1"
   for f in "$gitdir/HEAD" "$gitdir/index" "$gitdir/logs/HEAD"; do
-    if [[ -e "$f" ]]; then touch -t 202001010000 "$f" || die "touch $f failed"; fi
+    if [[ -e "$f" ]]; then TZ=UTC touch -t 202001010000 "$f" || die "touch $f failed"; fi
   done
-  find "$1" -path "$1/.git" -prune -o -exec touch -h -t 202001010000 {} + || die "touch the files of $1 failed"
+  TZ=UTC find "$1" -path "$1/.git" -prune -o -exec touch -h -t 202001010000 {} + || die "touch the files of $1 failed"
 }
 idle_run() { # <extra env...> -- runs the script on $SHARED with the fixed clock
   RUN_SEQ=$((RUN_SEQ+1))
@@ -868,7 +868,7 @@ SHIM
   add_wt "$SHARED" feat/freshedit "$fe"; commit_in "$fe" e.txt
   age_wt "$fe"
   printf 'edited now\n' >> "$fe/e.txt" || die "edit failed"
-  touch -t 202001091200 "$fe/e.txt" || die "touch edit failed"
+  TZ=UTC touch -t 202001091200 "$fe/e.txt" || die "touch edit failed"
   idle_run
   echo "46. a fresh edit to a tracked file keeps an otherwise old worktree as not yet idle"
   if [[ "$(kept_reason "$fe")" == not-idle ]] && listed "$SHARED" "$fe"; then
@@ -1480,11 +1480,12 @@ SHIM
     git -C "$SHARED" worktree lock --reason "coding-policy-holder/v1 pid=${dead99} start=1600000000 run=${n98}" "$ROOT/$n98" || die "lock $n98 failed"
   done
   age_wt "$ROOT/old99"
-  # The fixed clock reads the fresh worktree as written at it, not before.
-  touch -t 202001091200 "$ROOT/fresh99" || die "touch fresh99 failed"
+  # Twelve hours before the fixed clock, in UTC like IDLE_NOW whatever the
+  # host's zone.
+  TZ=UTC touch -t 202001091200 "$ROOT/fresh99" || die "touch fresh99 failed"
   local fresh_gitdir; fresh_gitdir="$(git -C "$ROOT/fresh99" rev-parse --absolute-git-dir)" || die "rev-parse fresh99 failed"
-  touch -t 202001091200 "$fresh_gitdir/HEAD" "$fresh_gitdir/index" "$fresh_gitdir/logs/HEAD" || die "touch fresh99 gitdir failed"
-  find "$ROOT/fresh99" -path "$ROOT/fresh99/.git" -prune -o -exec touch -h -t 202001091200 {} + || die "touch fresh99 files failed"
+  TZ=UTC touch -t 202001091200 "$fresh_gitdir/HEAD" "$fresh_gitdir/index" "$fresh_gitdir/logs/HEAD" || die "touch fresh99 gitdir failed"
+  TZ=UTC find "$ROOT/fresh99" -path "$ROOT/fresh99/.git" -prune -o -exec touch -h -t 202001091200 {} + || die "touch fresh99 files failed"
   IDLE_ARGS=(--dry-run)
   idle_run
   IDLE_ARGS=()
