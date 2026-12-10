@@ -14,5 +14,6 @@ alwaysApply: true
 - Main-checkout concurrent inspection stays read-only.
 - Preserve unrelated work.
 - Remove only this task's owned worktree through the binding cleanup order.
+- A review or scratch session's launcher removes its worktree when the session ends.
 - During cleanup, never touch or report a protected origin branch.
 - A single-machine single-agent workflow may proceed without a worktree.

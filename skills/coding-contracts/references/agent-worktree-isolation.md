@@ -15,6 +15,10 @@
 ## Cleanup
 
 - A worktree's lifecycle ends when its branch merges or the worktree is abandoned
+- A review or scratch worktree — detached, or on a branch that never merges — ends with the session it serves
+- Whoever launches that session removes its worktree with `git worktree remove <path>` when the session ends
+- Session inputs, a review's `REVIEW_INPUT.txt` included, live outside the worktree
+- An input that must live inside it is listed in `info/exclude` before it is written; `git rev-parse --git-path info/exclude` names that file
 - An idle clean worktree whose HEAD origin holds counts as abandoned
 - The agent removes its own worktree after the merge
 - When the worktree's branch lands via `skills/release/SKILL.md` Step 7, the post-merge order is mandatory: `cd` back to the base checkout → fast-forward base `main` → check the worktree for a lock → `git worktree remove <worktree-path>` → `git branch -d <branch>`. Teardown precedes branch delete
