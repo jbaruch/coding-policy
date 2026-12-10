@@ -1051,9 +1051,14 @@ release_stale_lock() { # <shared> <abs_root> <default> <dry> <path> <real> <bran
   local shared="$1" abs_root="$2" db="$3" dry="$4" path="$5" real="$6" branch="$7" reason="$8" age state verdict
   [[ -n "$LOCK_HELPER" && "$real" == "$abs_root"/* ]] || return 1
   [[ -z "$branch" || "$branch" != "$db" ]] || return 1
-  age="$(idle_hours "$real")" || return 1
+  if ! age="$(idle_hours "$real")"; then
+    warn "cannot read the activity age of ${real}: $(tr '\n' ' ' < "$ERRFILE") — its lock is not judged stale"
+    return 1
+  fi
   (( age >= IDLE_HOURS )) || return 1
-  # The owner reads the lock as it is now and judges its holder.
+  if (( ! dry )); then root_holds "$real" "$branch" || return 1; fi
+  # The owner reads the lock as it is now, immediately before the unlock, and
+  # judges its holder.
   if ! state="$(cd "$shared" && python3 "$LOCK_HELPER" "$path" 2>"$ERRFILE")"; then
     warn "cannot judge the lock on ${real}: $(tr '\n' ' ' < "$ERRFILE") — kept locked"
     return 1
@@ -1068,7 +1073,6 @@ print("dead" if state.get("locked") and state.get("reason") == sys.argv[2] and h
     return 1
   }
   [[ "$verdict" == dead ]] || return 1
-  if (( ! dry )); then root_holds "$real" "$branch" || return 1; fi
   if (( ! dry )) && ! git -C "$shared" worktree unlock "$path" 2>"$ERRFILE"; then
     row failed "$real" "$branch" "cannot release the stale lock of a dead holder: $(tr '\n' ' ' < "$ERRFILE") — run \`git -C ${shared} worktree unlock ${path}\`"
     return 1
