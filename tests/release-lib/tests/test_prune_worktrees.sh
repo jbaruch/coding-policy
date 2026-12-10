@@ -83,6 +83,9 @@
 #                             its reason; this run's own locks are all gone.
 #  96. Killed run's lock   -> a prune lock whose pid is dead is released at
 #                             the next run; one held by a live pid is not.
+#  97. Pull-request head  -> a worktree or branch whose commit only an origin
+#                             refs/pull/*/head holds is removed or deleted;
+#                             an unpushed one is still kept.
 #  34. Recreated config   -> a branch.<name> section recreated after the
 #                             deletion is left untouched.
 #  35. Reachable, idle      -> a clean worktree whose HEAD an origin branch
@@ -932,10 +935,10 @@ SHIM
   quiet "proofgone worktree add failed" git -C "$SHARED" worktree add -q --detach "$pg" origin/main
   age_wt "$pg"
   mkdir -p "$TMP/shim61" || die "mkdir shim61 failed"
-  # The second read of origin's branch tips (`ls-remote --heads`, the one just
-  # before the removal) answers that origin holds no branch at all.
+  # The second read of origin's tips (the `ls-remote` naming refs/pull/*/head,
+  # the one just before the removal) answers that origin holds no ref at all.
   # shellcheck disable=SC2016  # The shim's "$@" and $a must expand in the shim, not here.
-  printf '#!/usr/bin/env bash\nset -euo pipefail\nfor a in "$@"; do if [[ "$a" == --heads ]]; then printf x >> %q; if [[ "$(cat %q)" == xx ]]; then exit 0; fi; fi; done\nexec %q "$@"\n' \
+  printf '#!/usr/bin/env bash\nset -euo pipefail\nfor a in "$@"; do if [[ "$a" == "refs/pull/*/head" ]]; then printf x >> %q; if [[ "$(cat %q)" == xx ]]; then exit 0; fi; fi; done\nexec %q "$@"\n' \
     "$TMP/shim61/n" "$TMP/shim61/n" "$real_git" > "$TMP/shim61/git" || die "shim61 write failed"
   chmod +x "$TMP/shim61/git" || die "chmod shim61 failed"
   idle_run PATH="$TMP/shim61:$PATH"
@@ -1401,6 +1404,23 @@ SHIM
     && [[ "$(kept_reason "$ROOT/left96")" == unpushed ]] \
     && [[ "$(lock_of "$SHARED" "$ROOT/busy96")" == "locked:prune-worktrees:$$:running" ]]; then
     pass; else fail "stale lock: rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 97. a pull-request head holds a squash-merged worktree's commit.
+  mk_repo ninetyseven
+  add_wt "$SHARED" feat/squashed97 "$ROOT/sq97"; commit_in "$ROOT/sq97" sq97
+  quiet "push the pull-request head failed" git -C "$ROOT/sq97" push -q origin HEAD:refs/pull/7/head
+  add_wt "$SHARED" feat/lonely97 "$ROOT/lonely97"; commit_in "$ROOT/lonely97" lonely97
+  local tree97 pr97
+  tree97="$(git -C "$SHARED" rev-parse 'origin/main^{tree}')" || die "rev-parse tree failed"
+  pr97="$(git -C "$SHARED" -c user.name=t -c user.email=t@t commit-tree -p origin/main -m pr8 "$tree97")" || die "commit-tree failed"
+  git -C "$SHARED" branch --no-track pr-only97 "$pr97" || die "branch pr-only97 failed"
+  quiet "push the second pull-request head failed" git -C "$SHARED" push -q origin "$pr97:refs/pull/8/head"
+  run "$SHARED"
+  echo "97. a commit only a pull-request head holds is removed or deleted; an unpushed one is kept"
+  if (( RC == 0 )) && ! listed "$SHARED" "$ROOT/sq97" && ! has_branch "$SHARED" feat/squashed97 \
+    && ! has_branch "$SHARED" pr-only97 && grep -qxF pr-only97 <<<"$(branches_deleted)" \
+    && [[ "$(kept_reason "$ROOT/lonely97")" == unpushed ]] && [[ "$(kept_field "$ROOT/lonely97" unpushed_commits)" == 1 ]]; then
+    pass; else fail "pull-request head: rc=$RC out=$OUT err=$ERRTEXT"; fi
 
   # --- 14. usage / not a repo.
   run

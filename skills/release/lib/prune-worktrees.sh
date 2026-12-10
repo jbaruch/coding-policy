@@ -13,9 +13,12 @@
 #   * REMOVED (its branch deleted) when IDLE for IDLE_HOURS, clean, holding no
 #     other repository's checkout, and either its branch is an ancestor of the
 #     commit origin's default branch points at right now (`git ls-remote`,
-#     ORIGIN_DEFAULT) or its HEAD is an ancestor of a branch tip origin holds
-#     right now (`git ls-remote --heads origin`, ORIGIN_TIPS), detached
-#     included. Removal is plain `git worktree remove`, never forced: git
+#     ORIGIN_DEFAULT) or its HEAD is an ancestor of a tip origin holds right
+#     now (ORIGIN_TIPS), detached included. Origin's tips are its branches and
+#     its pull-request heads (`git ls-remote origin 'refs/heads/*'
+#     'refs/pull/*/head'`), restricted to commits present locally: GitHub
+#     keeps a pull request's head after a squash or rebase merge deletes its
+#     branch. Removal is plain `git worktree remove`, never forced: git
 #     refuses a tree that turned dirty.
 #   * KEPT and reported as `dirty` (with its changed-file count) or `unpushed`
 #     (with the count of commits no origin branch holds) when idle but holding
@@ -55,7 +58,8 @@
 # which can carry the remote URL with credentials (`network_failure`).
 # A fetch or default-branch lookup that fails is a precondition failure, never
 # a judgment from stale refs. Every removal is restorable from origin:
-# `git worktree add <path> <head>`.
+# `git worktree add <path> <head>`, after `git fetch origin pull/<n>/head`
+# when only a pull-request head holds it.
 # A local branch with no worktree is DELETED iff it is not the default branch
 # and either is an ancestor of origin's default branch or has its tip held by
 # a branch origin holds, the proof re-read with `ls-remote` immediately before
@@ -870,10 +874,10 @@ recheck() { # <shared> <real> <branch|""> <state-when-judged> <window-hours>
   return 1
 }
 
-#: File of the branch tips origin holds right now (`git ls-remote --heads`),
-#: restricted to commits present locally. Live and dry runs both judge
-#: reachability against it, so a branch deleted on origin since the last
-#: fetch counts for neither.
+#: File of the tips origin holds right now — its branches and its
+#: pull-request heads — restricted to commits present locally. Live and dry
+#: runs both judge reachability against it, so a branch deleted on origin
+#: since the last fetch counts for neither.
 ORIGIN_TIPS=""
 
 # Record origin's current branch tips in ORIGIN_TIPS. Returns 1 on failure.
@@ -882,9 +886,9 @@ read_origin_tips() { # <shared>
   if [[ -z "$ORIGIN_TIPS" ]] && ! ORIGIN_TIPS="$(mktemp "${TMPDIR:-/tmp}/prune-worktrees.XXXXXX" 2>"$ERRFILE")"; then ORIGIN_TIPS=""; return 1; fi
   if ! listing="$(mktemp "${TMPDIR:-/tmp}/prune-worktrees.XXXXXX" 2>"$ERRFILE")"; then return 1; fi
   local rc=0
-  git -C "$1" ls-remote --heads origin >"$listing" 2>"$ERRFILE" || rc=$?
+  git -C "$1" ls-remote origin 'refs/heads/*' 'refs/pull/*/head' >"$listing" 2>"$ERRFILE" || rc=$?
   if (( rc != 0 )); then
-    network_failure "$rc" "$1" ls-remote --heads origin
+    network_failure "$rc" "$1" ls-remote origin "'refs/heads/*'" "'refs/pull/*/head'"
     if ! rm -f "$listing"; then warn "could not remove temp file ${listing} — remove it by hand"; fi
     return 1
   fi
@@ -911,8 +915,8 @@ PY
   (( ok ))
 }
 
-# 0 when <commit> is an ancestor of a branch tip origin holds now, 1 when
-# none, 2 on a tool failure.
+# 0 when <commit> is an ancestor of a tip origin holds now (a branch or a
+# pull-request head), 1 when none, 2 on a tool failure.
 reachable_remotely() { # <shared> <commit>
   local -a tips=()
   local tip
