@@ -1068,6 +1068,7 @@ print("dead" if state.get("locked") and state.get("reason") == sys.argv[2] and h
     return 1
   }
   [[ "$verdict" == dead ]] || return 1
+  if (( ! dry )); then root_holds "$real" "$branch" || return 1; fi
   if (( ! dry )) && ! git -C "$shared" worktree unlock "$path" 2>"$ERRFILE"; then
     row failed "$real" "$branch" "cannot release the stale lock of a dead holder: $(tr '\n' ' ' < "$ERRFILE") — run \`git -C ${shared} worktree unlock ${path}\`"
     return 1

@@ -94,7 +94,7 @@ def process_start(pid):
     except FileNotFoundError:
         raise Unknown("ps not found on PATH")
     text = done.stdout.strip()
-    if done.returncode != 0 and not text:
+    if done.returncode != 0:
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
