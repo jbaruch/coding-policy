@@ -83,6 +83,17 @@
 #                             its reason; this run's own locks are all gone.
 #  96. Killed run's lock   -> a prune lock whose pid is dead is released at
 #                             the next run; one held by a live pid is not.
+#  97. Pull-request head  -> a worktree or branch whose commit only an origin
+#                             refs/pull/*/head holds is removed or deleted;
+#                             an unpushed one is still kept.
+#  98. Dead holder         -> a holder lock whose process is gone is released
+#                             and the worktree judged unlocked; a live
+#                             holder's lock and a free-text lock stay.
+#  99. Dry run, not idle   -> a dry run previews the release and unlocks
+#                             nothing; a dead holder's lock on a worktree
+#                             written to within IDLE_HOURS stays.
+# 100. No lock helper      -> without worktree-lock.py beside it no lock is
+#                             judged stale.
 #  34. Recreated config   -> a branch.<name> section recreated after the
 #                             deletion is left untouched.
 #  35. Reachable, idle      -> a clean worktree whose HEAD an origin branch
@@ -232,9 +243,9 @@ age_wt() { # <worktree>
   local gitdir f
   gitdir="$(git -C "$1" rev-parse --absolute-git-dir)" || die "rev-parse --absolute-git-dir failed in $1"
   for f in "$gitdir/HEAD" "$gitdir/index" "$gitdir/logs/HEAD"; do
-    if [[ -e "$f" ]]; then touch -t 202001010000 "$f" || die "touch $f failed"; fi
+    if [[ -e "$f" ]]; then TZ=UTC touch -t 202001010000 "$f" || die "touch $f failed"; fi
   done
-  find "$1" -path "$1/.git" -prune -o -exec touch -h -t 202001010000 {} + || die "touch the files of $1 failed"
+  TZ=UTC find "$1" -path "$1/.git" -prune -o -exec touch -h -t 202001010000 {} + || die "touch the files of $1 failed"
 }
 idle_run() { # <extra env...> -- runs the script on $SHARED with the fixed clock
   RUN_SEQ=$((RUN_SEQ+1))
@@ -276,6 +287,15 @@ start_sleeper() { # <dir>
 
 kept_field() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((r.get(sys.argv[2], "") for r in d["worktrees_kept"] if r["path"]==sys.argv[1]), ""))' "$1" "$2" <<<"$OUT"; }
 removed_head() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((r["head"] for r in d["worktrees_removed"] if r["path"]==sys.argv[1]), ""))' "$1" <<<"$OUT"; }
+released_paths() { python3 -c 'import json,sys; print("\n".join(r["path"] for r in json.load(sys.stdin)["locks_released"]))' <<<"$OUT"; }
+# Echo the pid of a process that has already exited.
+dead_pid() {
+  local pid
+  bash -c 'exit 0' &
+  pid=$!
+  wait "$pid" || die "the short-lived process $pid failed"
+  printf '%s' "$pid"
+}
 lock_reason_of() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((r.get("lock_reason") or "" for r in d["worktrees_kept"] if r["path"]==sys.argv[1]), ""))' "$1" <<<"$OUT"; }
 # An lsof stand-in: silent until its <n>th call, then reporting a process
 # working inside <path>.
@@ -848,7 +868,7 @@ SHIM
   add_wt "$SHARED" feat/freshedit "$fe"; commit_in "$fe" e.txt
   age_wt "$fe"
   printf 'edited now\n' >> "$fe/e.txt" || die "edit failed"
-  touch -t 202001091200 "$fe/e.txt" || die "touch edit failed"
+  TZ=UTC touch -t 202001091200 "$fe/e.txt" || die "touch edit failed"
   idle_run
   echo "46. a fresh edit to a tracked file keeps an otherwise old worktree as not yet idle"
   if [[ "$(kept_reason "$fe")" == not-idle ]] && listed "$SHARED" "$fe"; then
@@ -932,10 +952,10 @@ SHIM
   quiet "proofgone worktree add failed" git -C "$SHARED" worktree add -q --detach "$pg" origin/main
   age_wt "$pg"
   mkdir -p "$TMP/shim61" || die "mkdir shim61 failed"
-  # The second read of origin's branch tips (`ls-remote --heads`, the one just
-  # before the removal) answers that origin holds no branch at all.
+  # The second read of origin's tips (the `ls-remote` naming refs/pull/*/head,
+  # the one just before the removal) answers that origin holds no ref at all.
   # shellcheck disable=SC2016  # The shim's "$@" and $a must expand in the shim, not here.
-  printf '#!/usr/bin/env bash\nset -euo pipefail\nfor a in "$@"; do if [[ "$a" == --heads ]]; then printf x >> %q; if [[ "$(cat %q)" == xx ]]; then exit 0; fi; fi; done\nexec %q "$@"\n' \
+  printf '#!/usr/bin/env bash\nset -euo pipefail\nfor a in "$@"; do if [[ "$a" == "refs/pull/*/head" ]]; then printf x >> %q; if [[ "$(cat %q)" == xx ]]; then exit 0; fi; fi; done\nexec %q "$@"\n' \
     "$TMP/shim61/n" "$TMP/shim61/n" "$real_git" > "$TMP/shim61/git" || die "shim61 write failed"
   chmod +x "$TMP/shim61/git" || die "chmod shim61 failed"
   idle_run PATH="$TMP/shim61:$PATH"
@@ -1401,6 +1421,98 @@ SHIM
     && [[ "$(kept_reason "$ROOT/left96")" == unpushed ]] \
     && [[ "$(lock_of "$SHARED" "$ROOT/busy96")" == "locked:prune-worktrees:$$:running" ]]; then
     pass; else fail "stale lock: rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 97. a pull-request head holds a squash-merged worktree's commit.
+  mk_repo ninetyseven
+  add_wt "$SHARED" feat/squashed97 "$ROOT/sq97"; commit_in "$ROOT/sq97" sq97
+  quiet "push the pull-request head failed" git -C "$ROOT/sq97" push -q origin HEAD:refs/pull/7/head
+  add_wt "$SHARED" feat/lonely97 "$ROOT/lonely97"; commit_in "$ROOT/lonely97" lonely97
+  local tree97 pr97
+  tree97="$(git -C "$SHARED" rev-parse 'origin/main^{tree}')" || die "rev-parse tree failed"
+  pr97="$(git -C "$SHARED" -c user.name=t -c user.email=t@t commit-tree -p origin/main -m pr8 "$tree97")" || die "commit-tree failed"
+  git -C "$SHARED" branch --no-track pr-only97 "$pr97" || die "branch pr-only97 failed"
+  quiet "push the second pull-request head failed" git -C "$SHARED" push -q origin "$pr97:refs/pull/8/head"
+  run "$SHARED"
+  echo "97. a commit only a pull-request head holds is removed or deleted; an unpushed one is kept"
+  if (( RC == 0 )) && ! listed "$SHARED" "$ROOT/sq97" && ! has_branch "$SHARED" feat/squashed97 \
+    && ! has_branch "$SHARED" pr-only97 && grep -qxF pr-only97 <<<"$(branches_deleted)" \
+    && [[ "$(kept_reason "$ROOT/lonely97")" == unpushed ]] && [[ "$(kept_field "$ROOT/lonely97" unpushed_commits)" == 1 ]]; then
+    pass; else fail "pull-request head: rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 98. a dead holder's lock is released; a live or free-text lock stays.
+  mk_repo ninetyeight
+  local helper dead98 n98
+  helper="$(dirname "$SCRIPT")/../worktree-lock.py"
+  dead98="$(dead_pid)"
+  for n98 in dead98 live98 free98 dirty98; do
+    add_wt "$SHARED" "feat/$n98" "$ROOT/$n98"; commit_in "$ROOT/$n98" "$n98"
+    quiet "push feat/$n98 failed" git -C "$ROOT/$n98" push -q origin "feat/$n98"
+  done
+  printf 'scratch\n' > "$ROOT/dirty98/scratch" || die "write dirty98 scratch failed"
+  git -C "$SHARED" fetch -q origin || die "fetch for 98 failed"
+  git -C "$SHARED" worktree lock --reason "coding-policy-holder/v1 pid=${dead98} start=1600000000 run=factory-98" "$ROOT/dead98" || die "lock dead98 failed"
+  git -C "$SHARED" worktree lock --reason "coding-policy-holder/v1 pid=${dead98} start=1600000000 run=dirty-98" "$ROOT/dirty98" || die "lock dirty98 failed"
+  git -C "$SHARED" worktree lock --reason "factory-98-writer-ab12" "$ROOT/free98" || die "lock free98 failed"
+  (cd "$SHARED" && python3 "$helper" --lock "$ROOT/live98" --pid "$$" --run-id live-98 >/dev/null) || die "helper lock live98 failed"
+  local live98_lock
+  live98_lock="$(lock_of "$SHARED" "$ROOT/live98")"
+  run "$SHARED"
+  echo "98. a dead holder's lock is released and the worktree judged; a live holder's and a free-text lock stay"
+  if (( RC == 0 )) && ! listed "$SHARED" "$ROOT/dead98" && ! has_branch "$SHARED" feat/dead98 \
+    && [[ "$(released_paths | sort | tr '\n' ' ')" == "$ROOT/dead98 $ROOT/dirty98 " ]] \
+    && [[ "$(lock_of "$SHARED" "$ROOT/dirty98")" == unlocked ]] && [[ "$(kept_reason "$ROOT/dirty98")" == dirty ]] \
+    && [[ -e "$ROOT/dirty98/scratch" ]] \
+    && [[ "$live98_lock" == "locked:coding-policy-holder/v1 pid=$$ start="* ]] \
+    && [[ "$(lock_of "$SHARED" "$ROOT/live98")" == "$live98_lock" ]] && [[ "$(kept_reason "$ROOT/live98")" == locked ]] \
+    && [[ "$(lock_of "$SHARED" "$ROOT/free98")" == "locked:factory-98-writer-ab12" ]] && [[ "$(kept_reason "$ROOT/free98")" == locked ]]; then
+    pass; else fail "dead holder: rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 99. a dry run previews the release; activity within IDLE_HOURS keeps the lock.
+  mk_repo ninetynine
+  local dead99
+  dead99="$(dead_pid)"
+  add_wt "$SHARED" feat/old99 "$ROOT/old99"; commit_in "$ROOT/old99" old99
+  quiet "push feat/old99 failed" git -C "$ROOT/old99" push -q origin feat/old99
+  add_wt "$SHARED" feat/fresh99 "$ROOT/fresh99"; commit_in "$ROOT/fresh99" fresh99
+  quiet "push feat/fresh99 failed" git -C "$ROOT/fresh99" push -q origin feat/fresh99
+  git -C "$SHARED" fetch -q origin || die "fetch for 99 failed"
+  for n98 in old99 fresh99; do
+    git -C "$SHARED" worktree lock --reason "coding-policy-holder/v1 pid=${dead99} start=1600000000 run=${n98}" "$ROOT/$n98" || die "lock $n98 failed"
+  done
+  age_wt "$ROOT/old99"
+  # Twelve hours before the fixed clock, in UTC like IDLE_NOW whatever the
+  # host's zone.
+  TZ=UTC touch -t 202001091200 "$ROOT/fresh99" || die "touch fresh99 failed"
+  local fresh_gitdir; fresh_gitdir="$(git -C "$ROOT/fresh99" rev-parse --absolute-git-dir)" || die "rev-parse fresh99 failed"
+  TZ=UTC touch -t 202001091200 "$fresh_gitdir/HEAD" "$fresh_gitdir/index" "$fresh_gitdir/logs/HEAD" || die "touch fresh99 gitdir failed"
+  TZ=UTC find "$ROOT/fresh99" -path "$ROOT/fresh99/.git" -prune -o -exec touch -h -t 202001091200 {} + || die "touch fresh99 files failed"
+  IDLE_ARGS=(--dry-run)
+  idle_run
+  IDLE_ARGS=()
+  echo "99. a dry run previews a dead holder's release and unlocks nothing; recent activity keeps the lock"
+  if (( RC == 0 )) && [[ "$(field dry_run)" == True ]] && [[ "$(released_paths)" == "$ROOT/old99" ]] \
+    && grep -qxF "$ROOT/old99" <<<"$(removed_paths)" && listed "$SHARED" "$ROOT/old99" \
+    && [[ "$(lock_of "$SHARED" "$ROOT/old99")" == "locked:coding-policy-holder/v1 pid=${dead99} start=1600000000 run=old99" ]] \
+    && [[ "$(kept_reason "$ROOT/fresh99")" == locked ]] \
+    && [[ "$(lock_of "$SHARED" "$ROOT/fresh99")" == "locked:coding-policy-holder/v1 pid=${dead99} start=1600000000 run=fresh99" ]]; then
+    pass; else fail "dry-run release: rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 100. without the lock helper beside it, no lock is judged stale.
+  mk_repo hundred
+  local lone="$TMP/lone/lib" dead100 saved_script="$SCRIPT"
+  mkdir -p "$lone" || die "mkdir $lone failed"
+  cp "$SCRIPT" "$lone/prune-worktrees.sh" || die "copy the script failed"
+  dead100="$(dead_pid)"
+  add_wt "$SHARED" feat/h100 "$ROOT/h100"; commit_in "$ROOT/h100" h100
+  quiet "push feat/h100 failed" git -C "$ROOT/h100" push -q origin feat/h100
+  git -C "$SHARED" worktree lock --reason "coding-policy-holder/v1 pid=${dead100} start=1600000000 run=h100" "$ROOT/h100" || die "lock h100 failed"
+  SCRIPT="$lone/prune-worktrees.sh"
+  run "$SHARED"
+  SCRIPT="$saved_script"
+  echo "100. without worktree-lock.py beside it, a dead holder's lock stays"
+  if (( RC == 0 )) && [[ "$(kept_reason "$ROOT/h100")" == locked ]] && [[ -z "$(released_paths)" ]] \
+    && [[ "$ERRTEXT" == *"worktree-lock.py not found"* ]]; then
+    pass; else fail "no helper: rc=$RC out=$OUT err=$ERRTEXT"; fi
 
   # --- 14. usage / not a repo.
   run

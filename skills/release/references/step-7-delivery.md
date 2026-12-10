@@ -63,7 +63,7 @@ KS=.tessl/plugins/jbaruch/coding-policy/skills/release/; [ -d "$KS" ] || KS="$HO
 python3 "$KS/worktree-lock.py" <path-to-worktree>
 ```
 
-It prints one JSON object `{"path", "locked", "reason"}`: `locked` is `true` for a locked worktree, and `reason` is its lock reason or `null` when the lock supplies none. It exits 1 with a stderr diagnostic on usage error, git failure or a path no listed worktree resolves to; fix the cause and re-run it before teardown. How it matches the worktree and reads its lock is the script's contract — see `skills/release/worktree-lock.py` docstring.
+It prints one JSON object `{"path", "locked", "reason", "holder"}`: `locked` is `true` for a locked worktree, and `reason` is its lock reason or `null` when the lock supplies none. `holder` is not read here. It exits 1 with a stderr diagnostic on usage error, git failure or a path no listed worktree resolves to; fix the cause and re-run it before teardown. How it matches the worktree and reads its lock is the script's contract — see `skills/release/worktree-lock.py` docstring.
 
 For an unlocked worktree:
 
