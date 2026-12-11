@@ -10,7 +10,8 @@
 ## How to Isolate
 
 - "Worktree" here means an additional working tree created via `git worktree add` — distinct from the base checkout, on its own branch, sharing the same `.git` object store
-- For an independent session, use `git worktree add -b <task-branch> ../<repo>-<task>` to create an isolated checkout on a new branch (or `git worktree add ../<repo>-<task> <existing-branch>` to attach to one that already exists), then `cd` in before any mutating operation
+- Create worktrees under the worktree root, `~/.worktrees` unless `WORKTREE_ROOT` names another
+- For an independent session, use `git worktree add -b <task-branch> ~/.worktrees/<repo>-<task>` to create an isolated checkout on a new branch (or `git worktree add ~/.worktrees/<repo>-<task> <existing-branch>` to attach to one that already exists), then `cd` in before any mutating operation
 
 ## Cleanup
 
@@ -40,7 +41,8 @@
 - That script's docstring owns the holder lock format and its liveness test
 - Only its holder releases any other lock
 - The session-start hook `skills/release/hooks/check-leftover-worktrees.sh` cleans the session's own repository, natively and under tessl
-- It removes an idle clean worktree whose HEAD an origin branch or pull-request head holds
+- It removes an idle clean worktree whose HEAD an origin branch or pull-request head holds, inside the worktree root or outside it
+- It never judges the main worktree or the session's own checkout
 - It releases a holder lock whose holder is dead once the worktree is idle, then judges the worktree as unlocked
 - It deletes a local branch whose tip origin holds or whose tip origin's default branch contains
 - GitHub's delete-branch-on-merge setting handles merged PR branches on origin
