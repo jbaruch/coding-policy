@@ -151,7 +151,8 @@ main() {
   local quoted
   quoted="$(printf '%q' "$PROJECT")"
   if [[ $RC -eq 0 ]] && context | grep "failed (exit 1)" >/dev/null && context | grep "network unreachable" >/dev/null \
-    && context | grep -F -- "update --project ${quoted}\` to diagnose" >/dev/null; then
+    && context | grep -F -- "update --project ${quoted}\` to diagnose" >/dev/null \
+    && grep -F "acr update failed (exit 1)" "$TMP/err" >/dev/null; then
     pass; else fail "acr failure: expected a quoted diagnose command, got OUT=$OUT"; fi
 
   # 5. acr missing -> the install command.
@@ -349,7 +350,8 @@ main() {
   run "$PROJECT" FAKE_OUT="github:jbaruch/coding-policy v0.10.79 -> v0.10.80" FAKE_REALIZE_OUT="realize: disk full" FAKE_REALIZE_RC=1
   quoted="$(printf '%q' "$PROJECT")"
   if [[ $RC -eq 0 ]] && context | grep -F "v0.10.79 -> v0.10.80" >/dev/null && context | grep "failed (exit 1)" >/dev/null \
-    && context | grep "disk full" >/dev/null && context | grep -F -- "realize --project ${quoted}\` to diagnose" >/dev/null; then
+    && context | grep "disk full" >/dev/null && context | grep -F -- "realize --project ${quoted}\` to diagnose" >/dev/null \
+    && grep -F "acr realize failed (exit 1)" "$TMP/err" >/dev/null; then
     pass; else fail "realize failure: expected rows + realize diagnose, got OUT=$OUT calls=$CALLS"; fi
 
   # 28. the previous session's realize failed after the lock moved: this

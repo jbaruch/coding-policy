@@ -343,6 +343,7 @@ main() {
   # credential-bearing URL or token is masked first.
   out="$(redact "$out")"
   if (( rc != 0 )); then
+    warn "acr update failed (exit ${rc}) — run \`${q_acr} update --project ${q_root}\` to see why"
     emit "Session-start status — acr: updating ACR dependencies failed (exit ${rc}):"$'\n'"${out}"$'\n'"Run \`${q_acr} update --project ${q_root}\` to diagnose it.${notes:+$'\n'}${notes}"
     return 0
   fi
@@ -361,6 +362,7 @@ main() {
   out="$("$acr" realize --project "$root" 2>&1)" || rc=$?
   out="$(redact "$out")"
   if (( rc != 0 )); then
+    warn "acr realize failed (exit ${rc}) — run \`${q_acr} realize --project ${q_root}\` to see why"
     emit "Session-start status — acr:${report:+$'\n'}${report}"$'\n'"Writing the agent files failed (exit ${rc}):"$'\n'"${out}"$'\n'"Run \`${q_acr} realize --project ${q_root}\` to diagnose it.${notes:+$'\n'}${notes}"
     return 0
   fi
