@@ -28,8 +28,10 @@
 set -euo pipefail
 
 #: Run in this order. Each is a script in this directory emitting at most one
-#: {"additionalContext": ...} object and exiting 0.
-HOOKS=(check-git-sync check-tessl-latest check-acr-latest check-leftover-worktrees)
+#: {"additionalContext": ...} object and exiting 0. check-acr-latest runs before
+#: check-tessl-latest: a renewed tessl.json pin dirties the tree, and the ACR
+#: hook updates only a clean checkout.
+HOOKS=(check-git-sync check-acr-latest check-tessl-latest check-leftover-worktrees)
 
 warn() { printf 'session-start: %s\n' "$1" >&2; }
 

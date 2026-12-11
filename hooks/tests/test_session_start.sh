@@ -22,6 +22,8 @@
 #   6. jq only, no python3  -> the same merged payload.
 #   7. Neither python3 nor jq -> the hooks still run; a warning, no payload.
 #  11. A hooks directory whose name ends in a newline -> its hooks still run.
+#  12. Default hook list, repo with tessl.json and agents.yaml, tessl renews a
+#      pin -> the ACR update still runs (it precedes the tree-dirtying renewal).
 #
 # Run: bash hooks/tests/test_session_start.sh
 set -uo pipefail
@@ -184,6 +186,43 @@ PY
   if [[ $RC -eq 0 ]] && [[ "$(context)" == 'Session-start status — one' ]]; then
     pass; else fail "newline-named hooks dir: expected hook one's status, got RC=$RC OUT=$OUT err=$(cat "$TMP/err")"; fi
   DIR="$plain_dir"
+
+  # 12. the real default hook list on a clean clone holding both descriptors,
+  #     with fake tessl and acr: tessl renews a tracked pin, and the ACR update
+  #     must still run rather than be refused for the dirty tree.
+  local both="$TMP/both" fakes="$TMP/fakes" ctx12
+  mkdir -p "$fakes" "$TMP/home" || die "cannot create $fakes"
+  git init -q --bare -b main "$both.git" || die "git init --bare failed"
+  git clone -q "$both.git" "$both" 2>/dev/null || die "clone failed"
+  git -C "$both" symbolic-ref HEAD refs/heads/main || die "symbolic-ref failed"
+  printf 'agents: [claude-code]\n' > "$both/agents.yaml" || die "cannot write agents.yaml"
+  printf '.agents/\n' > "$both/.gitignore" || die "cannot write .gitignore"
+  printf '{"dependencies":{"finsi/codex-review":{"version":"0.1.1"}}}\n' > "$both/tessl.json" || die "cannot write tessl.json"
+  git -C "$both" add -A || die "git add failed"
+  git -C "$both" -c user.name=t -c user.email=t@t commit -q -m init || die "git commit failed"
+  git -C "$both" push -q origin main 2>/dev/null || die "git push failed"
+  cat > "$fakes/tessl" <<'FAKE' || die "cannot write the fake tessl"
+#!/usr/bin/env bash
+if [[ "${1:-}" == update ]]; then printf '{"dependencies":{"finsi/codex-review":{"version":"0.1.2"}}}\n' > tessl.json; fi
+exit 0
+FAKE
+  cat > "$fakes/acr" <<'FAKE' || die "cannot write the fake acr"
+#!/usr/bin/env bash
+case "${1:-}" in
+  --version) printf '0.4.0 (abc123)\n' ;;
+  list) printf '%s\n' '{"ok":true,"result":{"dependencies":[{"declaration":{"source":"github:jbaruch/coding-policy","requested":"latest"}}]}}' ;;
+  update) printf 'github:jbaruch/coding-policy v1.0.0 -> v1.0.1\n' ;;
+  realize) printf 'Applied 1 realization change(s) for claude-code.\n' ;;
+esac
+exit 0
+FAKE
+  chmod +x "$fakes/tessl" "$fakes/acr" || die "cannot make the fakes executable"
+  OUT="$(cd "$both" && env -u TESSL_AGENT -u SESSION_START_HOOKS HOME="$TMP/home" GIT_CONFIG_NOSYSTEM=1 PATH="$fakes:$PATH" \
+    "$BASH" "$here/session-start.sh" </dev/null 2>"$TMP/err")"; RC=$?
+  ctx12="$(context 2>/dev/null)"
+  if [[ $RC -eq 0 ]] && grep -F "v1.0.0 -> v1.0.1" <<<"$ctx12" >/dev/null && grep -F "0.1.1 → 0.1.2 (pin renewed)" <<<"$ctx12" >/dev/null \
+    && ! grep "not updated" <<<"$ctx12" >/dev/null; then
+    pass; else fail "both descriptors: expected the ACR update and the tessl renewal, got RC=$RC OUT=$OUT err=$(cat "$TMP/err")"; fi
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} failed, ${PASS} passed"; exit 1; fi
