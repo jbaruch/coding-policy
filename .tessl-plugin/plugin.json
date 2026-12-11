@@ -1,6 +1,6 @@
 {
   "name": "jbaruch/coding-policy",
-  "version": "0.10.80",
+  "version": "0.10.81",
   "description": "General-purpose coding policy for Baruch's AI agents",
   "private": false,
   "skills": [

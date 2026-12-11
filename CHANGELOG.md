@@ -1,3 +1,7 @@
+## 0.10.81 — 2026-12-11
+
+- fix(release): update tessl and ACR dependencies by root descriptor (#944)
+
 ## 0.10.80 — 2026-12-11
 
 - fix(release): prune worktree husks git calls prunable (#943)
