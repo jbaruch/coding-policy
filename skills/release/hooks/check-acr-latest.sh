@@ -2,13 +2,11 @@
 # Update ACR dependencies at session start in a project that uses ACR.
 #
 # The ACR counterpart of hooks/check-tessl-latest.sh. A project with an
-# `agents.yaml` gets `acr freshness run --policy install`, which reconciles
-# every dependency declared as `latest` and realizes the changed files; pinned
-# tags and commits never move. The policy is passed explicitly, so a project
-# whose `agents.yaml` still says `outdated` (ACR's default) is updated rather
-# than told it is behind. ACR throttles remote checks per project and policy to
-# one per 24 hours, so this and ACR's own session-start hook at `install` share
-# one check.
+# `agents.yaml` gets `acr update` every session, which moves every eligible
+# dependency (each declared `latest`, `tessl:` sources included) to its newest
+# release; pinned tags and commits never move. When a dependency moved, `acr
+# realize` writes its agent files. The run is not throttled and does not depend
+# on the `freshness` policy in `agents.yaml`.
 #
 # Run from hooks/session-start.sh, which merges its status with the others.
 #
@@ -17,8 +15,10 @@
 #   stdout: one JSON object {"additionalContext": "<status>"} whose text begins
 #           with "Session-start status — acr: " when ACR reported something or
 #           failed, or when `acr` is missing from a project that needs it.
-#           Nothing for a project without `agents.yaml`, or a throttled or
-#           no-change run with no carve-out finding. In git, the update runs
+#           A run that moved a dependency reports each `SOURCE OLD -> NEW` row
+#           and `acr realize`'s output.
+#           Nothing for a project without `agents.yaml`, or a no-change run
+#           with no carve-out finding. In git, the update runs
 #           only on a checkout freshly fetched, containing origin's default
 #           branch, with a clean tree; otherwise the status says why it was
 #           skipped and nothing changes.
@@ -80,11 +80,13 @@ FETCH_TIMEOUT_SEC="${ACR_LATEST_FETCH_TIMEOUT:-10}"
 # Zero or a non-number would switch the bound off; fall back to the default.
 [[ "$FETCH_TIMEOUT_SEC" =~ ^[1-9][0-9]*$ ]] || FETCH_TIMEOUT_SEC=10
 
-#: Oldest acr whose `freshness run --project --policy install` contract this
-#: hook relies on. Renewal: re-check at every acr minor release, and raise it
-#: whenever the freshness flags, exit codes or output this hook reads change;
-#: an older acr is reported and never run.
-ACR_MIN_VERSION="0.2.0"
+#: Oldest acr whose `update --project` and `realize --project` contract this
+#: hook relies on: 0.4.0 is the first `acr update` that prints a
+#: `SOURCE OLD -> NEW` or `SOURCE VERSION unchanged` row per dependency.
+#: Renewal: re-check at every acr minor release, and raise it whenever the
+#: update or realize flags, exit codes or output this hook reads change; an
+#: older acr is reported and never run.
+ACR_MIN_VERSION="0.4.0"
 
 # 0 when <have> is at least <want> (dotted numeric), 1 when older, 2 when
 # <have> is not a dotted version.
@@ -223,7 +225,7 @@ unsafe_reason() {
 }
 
 main() {
-  local root acr out rc=0 err reason in_git=1 diag
+  local root acr out rc=0 err reason in_git=1
 
   # Outside git is the one expected rev-parse failure; any other is a broken
   # repository, reported and never updated as if it were a plain directory.
@@ -328,25 +330,46 @@ main() {
       return 0
     fi
     if [[ -n "$reason" ]]; then
-      emit "Session-start status — acr: ACR dependencies were not updated: ${reason}. Run \`$(printf '%q' "$acr") freshness run --project $(printf '%q' "$root") --policy install\` once it is.${notes:+$'\n'}${notes}"
+      emit "Session-start status — acr: ACR dependencies were not updated: ${reason}. Run \`$(printf '%q' "$acr") update --project $(printf '%q' "$root")\`, then \`$(printf '%q' "$acr") realize --project $(printf '%q' "$root")\`, once it is.${notes:+$'\n'}${notes}"
       return 0
     fi
   fi
 
-  out="$("$acr" freshness run --project "$root" --policy install 2>&1)" || rc=$?
+  local q_acr q_root report="" line moved=0
+  q_acr="$(printf '%q' "$acr")"; q_root="$(printf '%q' "$root")"
+  out="$("$acr" update --project "$root" 2>&1)" || rc=$?
   # ACR's output reaches the session verbatim, so a provider error carrying a
   # credential-bearing URL or token is masked first.
   out="$(redact "$out")"
   if (( rc != 0 )); then
-    diag="$(printf '%q' "$acr") freshness run --project $(printf '%q' "$root") --policy install"
-    emit "Session-start status — acr: updating ACR dependencies failed (exit ${rc}):"$'\n'"${out}"$'\n'"Run \`${diag}\` to diagnose it."
+    emit "Session-start status — acr: updating ACR dependencies failed (exit ${rc}):"$'\n'"${out}"$'\n'"Run \`${q_acr} update --project ${q_root}\` to diagnose it.${notes:+$'\n'}${notes}"
     return 0
   fi
-  if [[ -z "${out//[[:space:]]/}" ]]; then
+  # Keep what the session needs: each moved `SOURCE OLD -> NEW` row and any
+  # notice. The "Dependency state ..." headline and `unchanged` rows go.
+  while IFS= read -r line; do
+    [[ -n "${line//[[:space:]]/}" ]] || continue
+    [[ "$line" == "Dependency state "* || "$line" == *" unchanged" ]] && continue
+    [[ "$line" == *" -> "* ]] && moved=1
+    report+="${report:+$'\n'}${line}"
+  done <<<"$out"
+
+  if (( moved )); then
+    rc=0
+    out="$("$acr" realize --project "$root" 2>&1)" || rc=$?
+    out="$(redact "$out")"
+    if (( rc != 0 )); then
+      emit "Session-start status — acr:"$'\n'"${report}"$'\n'"Writing the agent files failed (exit ${rc}):"$'\n'"${out}"$'\n'"Run \`${q_acr} realize --project ${q_root}\` to diagnose it.${notes:+$'\n'}${notes}"
+      return 0
+    fi
+    [[ -z "${out//[[:space:]]/}" ]] || report+=$'\n'"${out}"
+  fi
+
+  if [[ -z "$report" ]]; then
     [[ -z "$notes" ]] || emit "Session-start status — acr: ${notes}"
     return 0
   fi
-  emit "Session-start status — acr:"$'\n'"${out}${notes:+$'\n'}${notes}"
+  emit "Session-start status — acr:"$'\n'"${report}${notes:+$'\n'}${notes}"
   return 0
 }
 
