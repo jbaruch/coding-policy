@@ -15,7 +15,9 @@ The full preconditions and authority-of-record detail of each `rules/dependency-
 - `jbaruch/*`-owned dependencies use the `latest` specifier
 - Deterministic check: the plugin-shipped `skills/release/hooks/check-tessl-latest.sh` `SessionStart` hook, which flags any `jbaruch/*` dependency not at `latest`
 - `skills/onboard-repo` sets `latest` and gitignores `.tessl/` at onboarding
-- Third-party dependencies (`tessl-labs/*`, `tessl/npm-*`) pin normally and stay out of scope
+- Third-party dependencies (`tessl-labs/*`, `tessl/npm-*`, `finsi/*`) pin normally and stay out of the `latest` check
+- Renewal mechanism for those pins: the same hook runs `tessl update --yes` each session whenever `tessl.json` exists
+- The hook reports each third-party pin the update changed and a rewritten `tessl.json`, whose diff gets its own commit
 
 ### Authority of Record — consumer `agents.yaml`
 
@@ -23,6 +25,7 @@ The full preconditions and authority-of-record detail of each `rules/dependency-
 - ACR writes its resolved state into `.agents/registry.lock`, gitignored with the rest of `.agents/`
 - `github:jbaruch/*` dependencies use `requested: latest`
 - Deterministic check: the plugin-shipped `skills/release/hooks/check-acr-latest.sh` `SessionStart` hook
+- The hook runs `acr update`, then `acr realize`, each session whenever `agents.yaml` exists
 - The hook flags any `github:jbaruch/*` dependency not at `latest`
 - The hook refuses to update while `.agents/registry.lock` is tracked
 - `skills/onboard-repo` gitignores `.agents/` at onboarding

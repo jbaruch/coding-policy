@@ -12,7 +12,7 @@
 #
 # Covers:
 #   1. No agents.yaml                 -> silent, acr never called.
-#   2. Synced, clean                  -> `freshness run --project <root> --policy install`,
+#   2. Synced, clean                  -> `update --project <root>`, then `realize`,
 #                                        output as one "acr:" status.
 #   3. Throttled / no change          -> silent.
 #   4. acr fails, path with a space   -> a status with a copyable, quoted command.
@@ -36,6 +36,9 @@
 #  23. Fetched ref behind origin's tip -> not updated.
 #  24. reference-transaction hook     -> never runs during the safety fetch.
 #  25. Secret in ACR's output         -> masked in the status.
+#  26. Only unchanged rows, converged -> realize runs, silent.
+#  27. realize fails                  -> moved rows + a copyable realize command.
+#  28. realize failed last session    -> unchanged rows, realize retried and reported.
 #
 # Run: bash hooks/tests/test_check_acr_latest.sh
 set -uo pipefail
@@ -48,17 +51,22 @@ pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 
 # A fake acr: appends its argv to $FAKE_CALLS, prints FAKE_OUT, exits FAKE_RC.
+# `realize` prints FAKE_REALIZE_OUT and exits FAKE_REALIZE_RC instead.
 mk_fake_acr() {
   cat > "$TMP/acr" <<'FAKE' || die "cannot write the fake acr"
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "${1:-}" == --version ]]; then printf '%s (abc123)\n' "${FAKE_VERSION:-0.2.0}"; exit 0; fi
+if [[ "${1:-}" == --version ]]; then printf '%s (abc123)\n' "${FAKE_VERSION:-0.4.0}"; exit 0; fi
 if [[ "${1:-}" == list ]]; then
   default='{"ok":true,"result":{"dependencies":[{"declaration":{"source":"github:jbaruch/coding-policy","requested":"latest"}}]}}'
   printf '%s\n' "${FAKE_LIST:-$default}"
   exit 0
 fi
 printf '%s\n' "$*" >> "$FAKE_CALLS"
+if [[ "${1:-}" == realize ]]; then
+  if [[ -n "${FAKE_REALIZE_OUT:-}" ]]; then printf '%s\n' "$FAKE_REALIZE_OUT"; fi
+  exit "${FAKE_REALIZE_RC:-0}"
+fi
 if [[ -n "${FAKE_OUT:-}" ]]; then printf '%s\n' "$FAKE_OUT"; fi
 exit "${FAKE_RC:-0}"
 FAKE
@@ -126,9 +134,10 @@ main() {
 
   # 2. synced and clean -> install policy on the project root, output as the status.
   mk_project p2
-  run "$PROJECT" FAKE_OUT="Updated github:jbaruch/coding-policy v0.3.274 -> v0.3.275"
-  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${PROJECT} --policy install" ]] \
-    && [[ "$(context)" == $'Session-start status — acr:\nUpdated github:jbaruch/coding-policy v0.3.274 -> v0.3.275' ]]; then
+  run "$PROJECT" FAKE_OUT=$'Dependency state updated in agents.yaml and .agents/registry.lock; run \'acr realize\' to materialize locked artifacts.\ngithub:jbaruch/coding-policy v0.3.274 -> v0.3.275\ngithub:other/pkg v1.0.0 unchanged' \
+    FAKE_REALIZE_OUT="Applied 3 realization change(s) for claude-code."
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
+    && [[ "$(context)" == $'Session-start status — acr:\ngithub:jbaruch/coding-policy v0.3.274 -> v0.3.275\nApplied 3 realization change(s) for claude-code.' ]]; then
     pass; else fail "synced: expected an install run and its status, got OUT=$OUT calls=$CALLS err=$(cat "$TMP/err")"; fi
 
   # 3. throttled or nothing to do -> nothing.
@@ -142,7 +151,8 @@ main() {
   local quoted
   quoted="$(printf '%q' "$PROJECT")"
   if [[ $RC -eq 0 ]] && context | grep "failed (exit 1)" >/dev/null && context | grep "network unreachable" >/dev/null \
-    && context | grep -F -- "--project ${quoted} --policy install\` to diagnose" >/dev/null; then
+    && context | grep -F -- "update --project ${quoted}\` to diagnose" >/dev/null \
+    && grep -F "acr update failed (exit 1)" "$TMP/err" >/dev/null; then
     pass; else fail "acr failure: expected a quoted diagnose command, got OUT=$OUT"; fi
 
   # 5. acr missing -> the install command.
@@ -180,13 +190,13 @@ main() {
   printf 'agents: [claude-code]\n' > "$nogit/agents.yaml" || die "cannot write agents.yaml"
   nogit="$(cd "$nogit" && pwd -P)" || die "cannot resolve $nogit"
   run "$nogit" GIT_CEILING_DIRECTORIES="$TMP" FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${nogit} --policy install" ]]; then
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${nogit}"$'\n'"realize --project ${nogit}" ]]; then
     pass; else fail "outside git: expected an install run, got OUT=$OUT calls=$CALLS err=$(cat "$TMP/err")"; fi
 
   # 11. acr older than the hook's floor -> an upgrade status, never run.
   mk_project p11
-  run "$PROJECT" FAKE_VERSION=0.1.9 FAKE_OUT="Updated something"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "acr 0.1.9 is older than" >/dev/null && context | grep "brew upgrade" >/dev/null; then
+  run "$PROJECT" FAKE_VERSION=0.3.9 FAKE_OUT="Updated something"
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "acr 0.3.9 is older than" >/dev/null && context | grep "brew upgrade" >/dev/null; then
     pass; else fail "old acr: expected an upgrade status and no run, got OUT=$OUT calls=$CALLS"; fi
 
   # 12. a committed registry lock -> not updated, untrack guidance.
@@ -203,14 +213,14 @@ main() {
   # 13. a pinned jbaruch dependency -> the carve-out NOTE, and the update still runs.
   mk_project p13
   run "$PROJECT" FAKE_OUT="Updated x" FAKE_LIST='{"ok":true,"result":{"dependencies":[{"declaration":{"source":"github:jbaruch/coding-policy","requested":"v0.3.1"}},{"declaration":{"source":"github:other/pkg","requested":"v1"}}]}}'
-  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${PROJECT} --policy install" ]] \
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
     && context | grep "github:jbaruch/coding-policy@v0.3.1" >/dev/null && ! context | grep "other/pkg" >/dev/null; then
     pass; else fail "pinned dep: expected a NOTE naming only the jbaruch pin, got OUT=$OUT calls=$CALLS"; fi
 
   # 14. portable mode (under tessl) -> the update runs as natively.
   mk_project p14
   run "$PROJECT" SESSION_START_MODE=portable FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${PROJECT} --policy install" ]] \
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
     && context | grep "Updated x" >/dev/null; then
     pass; else fail "portable: expected the update to run, got OUT=$OUT calls=$CALLS"; fi
 
@@ -238,7 +248,7 @@ main() {
   OUT="$(cd "$PROJECT" && env PATH="$tools" ACR_BIN="$TMP/acr" FAKE_CALLS="$TMP/calls" FAKE_OUT="Updated x" \
     FAKE_LIST='{"ok":true,"result":{"dependencies":[{"declaration":{"source":"github:jbaruch/y","requested":"v2"}}]}}' \
     "$tools/bash" "$SCRIPT" </dev/null 2>"$TMP/err")"; RC=$?; read_calls
-  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${PROJECT} --policy install" ]] \
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
     && jq -r .additionalContext <<<"$OUT" | grep "github:jbaruch/y@v2" >/dev/null; then
     pass; else fail "jq only: expected the check and the update (and the no-timeout fetch fallback), got OUT=$OUT calls=$CALLS err=$(cat "$TMP/err")"; fi
   rm -f "$TMP/calls" || die "cannot reset calls"
@@ -281,7 +291,7 @@ main() {
   # 21. a zero fetch timeout never switches the bound off (the default applies).
   mk_project p21
   run "$PROJECT" ACR_LATEST_FETCH_TIMEOUT=0 FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${PROJECT} --policy install" ]]; then
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]]; then
     pass; else fail "zero timeout: expected the default bound and an update, got OUT=$OUT err=$(cat "$TMP/err")"; fi
 
   # 22. python3 present but failing: the pin check falls back to jq.
@@ -292,7 +302,7 @@ main() {
   chmod +x "$broken/python3" || die "cannot make the broken python3 executable"
   run "$PROJECT" PATH="$broken:$PATH" FAKE_OUT="Updated x" \
     FAKE_LIST='{"ok":true,"result":{"dependencies":[{"declaration":{"source":"github:jbaruch/z","requested":"v3"}}]}}'
-  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "freshness run --project ${PROJECT} --policy install" ]] \
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
     && jq -r .additionalContext <<<"$OUT" | grep "github:jbaruch/z@v3" >/dev/null; then
     pass; else fail "broken python3: expected the jq fallback to run the check, got OUT=$OUT calls=$CALLS err=$(cat "$TMP/err")"; fi
 
@@ -327,6 +337,32 @@ main() {
     && ! context | grep "upTok3n" >/dev/null && ! context | grep "mixTok3n" >/dev/null && ! context | grep "YmFzaWNzZWNyZXQ" >/dev/null \
     && ! context | grep "YTpi" >/dev/null && ! context | grep "shortK" >/dev/null; then
     pass; else fail "redaction: expected masked credentials, got OUT=$OUT"; fi
+
+  # 26. every row unchanged, files converged -> realize still runs, nothing to report.
+  mk_project p26
+  run "$PROJECT" FAKE_OUT=$'Dependency state is already current.\ngithub:jbaruch/coding-policy v0.10.80 unchanged' \
+    FAKE_REALIZE_OUT="Realization is already current for claude-code."
+  if [[ $RC -eq 0 && -z "$OUT" ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]]; then
+    pass; else fail "unchanged: expected a silent converged realize, got OUT=$OUT calls=$CALLS"; fi
+
+  # 27. realize fails after a moved row -> the row, the failure and a copyable command.
+  mk_project "p 27"
+  run "$PROJECT" FAKE_OUT="github:jbaruch/coding-policy v0.10.79 -> v0.10.80" FAKE_REALIZE_OUT="realize: disk full" FAKE_REALIZE_RC=1
+  quoted="$(printf '%q' "$PROJECT")"
+  if [[ $RC -eq 0 ]] && context | grep -F "v0.10.79 -> v0.10.80" >/dev/null && context | grep "failed (exit 1)" >/dev/null \
+    && context | grep "disk full" >/dev/null && context | grep -F -- "realize --project ${quoted}\` to diagnose" >/dev/null \
+    && grep -F "acr realize failed (exit 1)" "$TMP/err" >/dev/null; then
+    pass; else fail "realize failure: expected rows + realize diagnose, got OUT=$OUT calls=$CALLS"; fi
+
+  # 28. the previous session's realize failed after the lock moved: this
+  #     session's update rows are all unchanged, and realize is retried anyway.
+  mk_project p28
+  run "$PROJECT" FAKE_OUT="github:jbaruch/coding-policy v0.10.79 -> v0.10.80" FAKE_REALIZE_OUT="realize: interrupted" FAKE_REALIZE_RC=1
+  context | grep "Writing the agent files failed" >/dev/null || fail "retry setup: first session should report the realize failure, got OUT=$OUT"
+  run "$PROJECT" FAKE_OUT="github:jbaruch/coding-policy v0.10.80 unchanged" FAKE_REALIZE_OUT="Applied 3 realization change(s) for claude-code."
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
+    && [[ "$(context)" == $'Session-start status — acr:\nApplied 3 realization change(s) for claude-code.' ]]; then
+    pass; else fail "realize retry: expected realize rerun and reported, got OUT=$OUT calls=$CALLS"; fi
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} failed, ${PASS} passed"; exit 1; fi
