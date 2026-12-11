@@ -36,7 +36,10 @@
 # A dry run reports it and judges the worktree as unlocked, unlocking
 # nothing. Any other lock, an unknown liveness or a missing helper keeps the
 # worktree locked.
-# A registration whose directory is gone and that is not locked is reported
+# A registration that is not locked and whose directory is gone, or that git
+# itself annotates `prunable` in `worktree list --porcelain` while its
+# directory is enterable and holds no .git entry (a husk, as temp cleaners
+# leave them; an unreadable directory is never one), is reported
 # `prunable` wherever it lives, inside the root or outside it, the shared
 # checkout's default branch included; a live run's `git worktree prune`
 # drops it, and only a registration the prune actually dropped lets its branch
@@ -138,8 +141,10 @@
 #           (a process works inside it), locked (with its lock_reason; a
 #           stale lock is released instead, see above),
 #           nested-repo, not-idle (activity within IDLE_HOURS),
-#           prunable (its directory is gone; a live run drops its
-#           registration, inside the root or outside it), submodule, submodule-dirty, unpushed (idle, commits
+#           prunable (its directory is gone, or git annotates it prunable
+#           and its enterable directory holds no .git entry;
+#           a live run drops its registration, never the directory's
+#           contents, inside the root or outside it), submodule, submodule-dirty, unpushed (idle, commits
 #           origin holds nowhere; with unpushed_commits, age_hours and
 #           command, and for a worktree its head too).
 #   stderr: diagnostics only.
@@ -1097,13 +1102,13 @@ DECIDED_PRUNABLE=0
 #: no process inside. Overridable for tests.
 IDLE_HOURS="${PRUNE_IDLE_HOURS:-24}"
 
-decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detached 0|1> <locked 0|1> [lock-reason]
+decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detached 0|1> <locked 0|1> <git-prunable 0|1> [lock-reason]
   DECIDED_PRUNABLE=0
-  local shared="$1" db="$2" dry="$3" path="$4" branch="$5" detached="$6" locked="$7" lock_reason="${8:-}"
+  local shared="$1" db="$2" dry="$3" path="$4" branch="$5" detached="$6" locked="$7" git_prunable="$8" lock_reason="${9:-}"
   if (( locked )); then
     row kept "$path" "$branch" locked "" "$lock_reason"; return 0
   fi
-  if [[ ! -d "$path" ]]; then
+  if [[ ! -d "$path" ]] || (( git_prunable )); then
     # A stale registration, inside the root or outside it: the caller drops
     # the registration and then releases its branch to the branch pass (which
     # never deletes the default branch).
@@ -1458,7 +1463,7 @@ main() {
 
   # Walk `worktree list --porcelain`: blank-line-separated blocks.
   # stanza counts records; the first is the main worktree, never judged.
-  local path="" branch="" detached=0 locked=0 lock_reason="" line unenterable=0 stanza=0
+  local path="" branch="" detached=0 locked=0 lock_reason="" git_prunable=0 line unenterable=0 stanza=0
   local -a seen_branches=() prunable_paths=() prunable_owners=() live_paths=()
   flush() {
     if [[ -n "$path" ]]; then
@@ -1469,21 +1474,28 @@ main() {
       parent="$(dirname "$path" && printf 'x')"
       parent="${parent%x}"
       parent="${parent%$'\n'}"
-      if [[ ! -e "$path" ]]; then
+      # A husk — git annotates it prunable, and its directory is enterable
+      # and provably holds no .git entry — is never locked for the prune
+      # below, which then drops its registration like a vanished one's. An
+      # unreadable directory git also calls prunable is no husk.
+      local husk=0
+      if (( git_prunable && ! locked )) && [[ -d "$path" && -x "$path" && ! -e "$path/.git" && ! -L "$path/.git" ]]; then husk=1; fi
+      if (( ! husk )); then git_prunable=0; fi
+      if [[ ! -e "$path" ]] || (( husk )); then
         # `-e` is false for a missing path and for one whose ancestor denies
         # traversal. Absence is confirmed only through a traversable parent;
         # anything else is a failure that also inhibits the metadata prune.
         if [[ -d "$parent" && -x "$parent" ]]; then
-          # Confirmed gone: reported prunable. The prune below drops it, and
+          # Confirmed gone, or a husk git calls prunable: reported prunable. The prune below drops it, and
           # its branch goes to the no-worktree pass only once it is gone.
-          decide_worktree "$shared" "$db" "$dry" "$path" "$branch" "$detached" "$locked" "$lock_reason"
+          decide_worktree "$shared" "$db" "$dry" "$path" "$branch" "$detached" "$locked" "$git_prunable" "$lock_reason"
           if (( DECIDED_PRUNABLE )); then
             prunable_paths+=("$path"); prunable_owners+=("$branch")
           elif [[ -n "$branch" ]]; then
             # Locked: git keeps a locked entry, so it is still checked out.
             seen_branches+=("$branch")
           fi
-          path=""; branch=""; detached=0; locked=0; lock_reason=""
+          path=""; branch=""; detached=0; locked=0; lock_reason=""; git_prunable=0
           return 0
         else
           row failed "$path" "$branch" "cannot confirm the worktree is gone: its parent ${parent} is missing or not traversable"
@@ -1491,7 +1503,7 @@ main() {
           # try `branch -D` on it (#405).
           if [[ -n "$branch" ]]; then seen_branches+=("$branch"); fi
           unenterable=1
-          path=""; branch=""; detached=0; locked=0; lock_reason=""
+          path=""; branch=""; detached=0; locked=0; lock_reason=""; git_prunable=0
           return 0
         fi
       else
@@ -1506,7 +1518,7 @@ main() {
           row failed "$path" "$branch" "cannot enter the worktree: $(tr '\n' ' ' < "$ERRFILE")"
           if [[ -n "$branch" ]]; then seen_branches+=("$branch"); fi
           unenterable=1
-          path=""; branch=""; detached=0; locked=0; lock_reason=""
+          path=""; branch=""; detached=0; locked=0; lock_reason=""; git_prunable=0
           return 0
         fi
       fi
@@ -1517,10 +1529,10 @@ main() {
       fi
       if (( ! locked )); then live_paths+=("$path"); fi
       if (( stanza > 1 )) && [[ "$real" != "$abs_shared" ]]; then
-        decide_worktree "$shared" "$db" "$dry" "$real" "$branch" "$detached" "$locked" "$lock_reason"
+        decide_worktree "$shared" "$db" "$dry" "$real" "$branch" "$detached" "$locked" "$git_prunable" "$lock_reason"
       fi
     fi
-    path=""; branch=""; detached=0; locked=0; lock_reason=""
+    path=""; branch=""; detached=0; locked=0; lock_reason=""; git_prunable=0
   }
   while IFS= read -r -d '' line || [[ -n "$line" ]]; do
     case "$line" in
@@ -1529,6 +1541,7 @@ main() {
       detached) detached=1 ;;
       locked) locked=1 ;;
       "locked "*) locked=1; lock_reason="${line#locked }" ;;
+      prunable|"prunable "*) git_prunable=1 ;;
       "") flush ;;
     esac
   done < "$inventory"

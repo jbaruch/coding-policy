@@ -101,6 +101,11 @@
 # 102. Dead holder outside -> its lock is released and the worktree removed.
 # 103. Main worktree       -> run from a linked checkout, the main worktree is
 #                             never judged, listed or removed.
+# 104. Husk               -> a directory left without its .git file, which git
+#                             annotates prunable, is a prunable row: a live
+#                             run drops its registration and keeps the
+#                             directory and its files; a locked husk and a
+#                             dry run keep the registration.
 #  34. Recreated config   -> a branch.<name> section recreated after the
 #                             deletion is left untouched.
 #  35. Reachable, idle      -> a clean worktree whose HEAD an origin branch
@@ -1567,6 +1572,29 @@ SHIM
   echo "103. run from a linked checkout, the main worktree is never judged or removed"
   if (( RC == 0 )) && [[ -d "$SHARED/.git" ]] && ! mentions_path "$SHARED" && has_branch "$SHARED" side103; then
     pass; else fail "main worktree: rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 104. a husk git calls prunable is pruned, never a failure.
+  mk_repo hundredfour
+  local husk_in="$ROOT/husk104" husk_out="$TMP/husk104-out" husk_lock="$TMP/husk104-locked"
+  add_wt "$SHARED" feat/husk104 "$husk_in"
+  quiet "husk_out add failed" git -C "$SHARED" worktree add -q --detach "$husk_out" origin/main
+  quiet "husk_lock add failed" git -C "$SHARED" worktree add -q -b feat/husklock104 "$husk_lock" origin/main
+  printf 'left behind\n' > "$husk_out/notes" || die "write husk_out notes failed"
+  rm "$husk_in/.git" "$husk_out/.git" "$husk_lock/.git" || die "remove the husks' .git files failed"
+  git -C "$SHARED" worktree lock --reason "operator hold" "$husk_lock" || die "lock husk_lock failed"
+  run "$SHARED" --dry-run
+  echo "104a. a dry run reports husks as prunable and keeps their registrations"
+  if (( RC == 0 )) && [[ "$(kept_reason "$husk_in")" == prunable ]] && [[ "$(kept_reason "$husk_out")" == prunable ]] \
+    && listed "$SHARED" "$husk_in" && listed "$SHARED" "$husk_out"; then
+    pass; else fail "husk dry run: rc=$RC out=$OUT err=$ERRTEXT"; fi
+  run "$SHARED"
+  echo "104b. a live run drops husk registrations, keeps their directories and files, and leaves a locked husk alone"
+  if (( RC == 0 )) && [[ "$(kept_reason "$husk_in")" == prunable ]] && [[ "$(kept_reason "$husk_out")" == prunable ]] \
+    && ! listed "$SHARED" "$husk_in" && ! listed "$SHARED" "$husk_out" \
+    && [[ -d "$husk_in" ]] && [[ "$(cat "$husk_out/notes")" == "left behind" ]] \
+    && ! has_branch "$SHARED" feat/husk104 \
+    && [[ "$(kept_reason "$husk_lock")" == locked ]] && listed "$SHARED" "$husk_lock" && has_branch "$SHARED" feat/husklock104; then
+    pass; else fail "husk live run: rc=$RC out=$OUT err=$ERRTEXT"; fi
 
   # --- 14. usage / not a repo.
   run
