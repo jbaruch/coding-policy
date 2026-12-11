@@ -4,9 +4,10 @@
 # The ACR counterpart of hooks/check-tessl-latest.sh. A project with an
 # `agents.yaml` gets `acr update` every session, which moves every eligible
 # dependency (each declared `latest`, `tessl:` sources included) to its newest
-# release; pinned tags and commits never move. When a dependency moved, `acr
-# realize` writes its agent files. The run is not throttled and does not depend
-# on the `freshness` policy in `agents.yaml`.
+# release; pinned tags and commits never move. `acr realize` then runs after
+# every successful update, so the agent files match the lock even when an
+# earlier session's realize failed. The run is not throttled and does not
+# depend on the `freshness` policy in `agents.yaml`.
 #
 # Run from hooks/session-start.sh, which merges its status with the others.
 #
@@ -15,8 +16,8 @@
 #   stdout: one JSON object {"additionalContext": "<status>"} whose text begins
 #           with "Session-start status — acr: " when ACR reported something or
 #           failed, or when `acr` is missing from a project that needs it.
-#           A run that moved a dependency reports each `SOURCE OLD -> NEW` row
-#           and `acr realize`'s output.
+#           A run reports each moved `SOURCE OLD -> NEW` row and any `acr
+#           realize` output other than "Realization is already current".
 #           Nothing for a project without `agents.yaml`, or a no-change run
 #           with no carve-out finding. In git, the update runs
 #           only on a checkout freshly fetched, containing origin's default
@@ -335,7 +336,7 @@ main() {
     fi
   fi
 
-  local q_acr q_root report="" line moved=0
+  local q_acr q_root report="" line
   q_acr="$(printf '%q' "$acr")"; q_root="$(printf '%q' "$root")"
   out="$("$acr" update --project "$root" 2>&1)" || rc=$?
   # ACR's output reaches the session verbatim, so a provider error carrying a
@@ -350,20 +351,24 @@ main() {
   while IFS= read -r line; do
     [[ -n "${line//[[:space:]]/}" ]] || continue
     [[ "$line" == "Dependency state "* || "$line" == *" unchanged" ]] && continue
-    [[ "$line" == *" -> "* ]] && moved=1
     report+="${report:+$'\n'}${line}"
   done <<<"$out"
 
-  if (( moved )); then
-    rc=0
-    out="$("$acr" realize --project "$root" 2>&1)" || rc=$?
-    out="$(redact "$out")"
-    if (( rc != 0 )); then
-      emit "Session-start status — acr:"$'\n'"${report}"$'\n'"Writing the agent files failed (exit ${rc}):"$'\n'"${out}"$'\n'"Run \`${q_acr} realize --project ${q_root}\` to diagnose it.${notes:+$'\n'}${notes}"
-      return 0
-    fi
-    [[ -z "${out//[[:space:]]/}" ]] || report+=$'\n'"${out}"
+  # Realize after every successful update: the lock may have moved in an
+  # earlier session whose realize failed, and no update row would show it.
+  # A converged run prints only "Realization is already current", dropped.
+  rc=0
+  out="$("$acr" realize --project "$root" 2>&1)" || rc=$?
+  out="$(redact "$out")"
+  if (( rc != 0 )); then
+    emit "Session-start status — acr:${report:+$'\n'}${report}"$'\n'"Writing the agent files failed (exit ${rc}):"$'\n'"${out}"$'\n'"Run \`${q_acr} realize --project ${q_root}\` to diagnose it.${notes:+$'\n'}${notes}"
+    return 0
   fi
+  while IFS= read -r line; do
+    [[ -n "${line//[[:space:]]/}" ]] || continue
+    [[ "$line" == "Realization is already current"* ]] && continue
+    report+="${report:+$'\n'}${line}"
+  done <<<"$out"
 
   if [[ -z "$report" ]]; then
     [[ -z "$notes" ]] || emit "Session-start status — acr: ${notes}"
