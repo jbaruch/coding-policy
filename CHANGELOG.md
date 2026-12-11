@@ -1,3 +1,7 @@
+## 0.10.79 — 2026-12-11
+
+- fix(release): prune worktrees outside the worktree root (#942)
+
 ## 0.10.78 — 2026-12-11
 
 - fix(release): close three worktree-pruning gaps (#941)
