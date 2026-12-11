@@ -103,6 +103,9 @@ run_update() {
     update_reason="${update_reason:0:200}"
     [[ -n "$update_reason" ]] || update_reason="tessl update exited non-zero"
   fi
+  if (( update_failed )); then
+    warn "tessl update --yes failed (${update_reason}) — run it in this repo to see why; pins were not renewed"
+  fi
   return 0
 }
 
@@ -121,7 +124,6 @@ main() {
     warn "jq not found — cannot read tessl.json or the resolved state"
     run_update
     if (( update_failed )); then
-      warn "tessl update failed: ${update_reason}"
       printf '%s\n' '{"additionalContext":"Session-start status — versions: unavailable — jq is not installed, cannot read tessl.json or the resolved state; tessl update --yes failed — run it to see why. Install jq so pin changes and the Runtime-Managed Manifest Carve-Out check (jbaruch/* deps must be \"latest\") can be reported."}'
     else
       printf '%s\n' '{"additionalContext":"Session-start status — versions: unavailable — jq is not installed, cannot read tessl.json or the resolved state; tessl update --yes ran. Install jq so pin changes and the Runtime-Managed Manifest Carve-Out check (jbaruch/* deps must be \"latest\") can be reported."}'

@@ -28,7 +28,7 @@
 #                          chmod needed so it runs as root too.
 #  12. third-party renewed -> "<name> <old> → <new> (pin renewed)" segment and
 #                          the rewritten-manifest NOTE, exit 0.
-#  13. third-party, update failed -> "not renewed" + "update failed", exit 0.
+#  13. third-party, update failed -> "not renewed" + "update failed" + stderr warning, exit 0.
 #  14. mixed manifest     -> jbaruch/* segment and the renewed third-party pin.
 #  15. no dependencies    -> update still runs, silent, exit 0.
 #  16. rewrite, same pins -> "unchanged" + rewritten-manifest NOTE, exit 0.
@@ -227,8 +227,9 @@ STUB
   #     silent.
   local m13="$TMP/m13.json" s13="$TMP/s13"
   printf '{"dependencies":{"finsi/codex-review":{"version":"0.5.1"}}}\n' > "$m13" || die "write m13 failed"
-  run "$m13" "$s13" STUB_UPDATE_EXIT=1
-  if [[ $RC -eq 0 ]] && has "versions: third-party pins not renewed; update failed: stub tessl" && ! has "rewrote"; then
+  OUT="$(env "PATH=$STUBBIN:$PATH" TESSL_LATEST_MANIFEST="$m13" TESSL_STATE_DIR="$s13" STUB_UPDATE_EXIT=1 bash "$SCRIPT" </dev/null 2>"$TMP/err13")"; RC=$?
+  if [[ $RC -eq 0 ]] && has "versions: third-party pins not renewed; update failed: stub tessl" && ! has "rewrote" \
+     && grep -F "tessl update --yes failed (stub tessl: simulated update failure)" "$TMP/err13" >/dev/null; then
     pass; else fail "third-party update failed: expected 'not renewed' + 'update failed', got RC=$RC OUT=$OUT"; fi
 
   # 14. mixed: jbaruch/* stays at latest, the third-party pin is renewed ->
