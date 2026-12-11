@@ -5,7 +5,9 @@
 # version from the resolved state before and after, so tests put a FAKE `tessl`
 # on PATH and drive it via env: STUB_BUMP_FILE/STUB_BUMP_TO rewrite a fixture
 # tessl-package.json to simulate an update, STUB_UPDATE_EXIT makes the update
-# fail. Manifest and resolved state are fixture-driven via TESSL_LATEST_MANIFEST
+# fail, STUB_MANIFEST_FILE/STUB_MANIFEST_TO rewrite the manifest to simulate a
+# renewed pin, and STUB_CALLED names a file the update touches so a test can
+# tell whether it ran. Manifest and resolved state are fixture-driven via TESSL_LATEST_MANIFEST
 # and TESSL_STATE_DIR — no real tessl, no network, deterministic.
 #
 # Covers:
@@ -16,14 +18,23 @@
 #   5. install pending  -> no resolved-state file -> "(install pending)", exit 0.
 #   6. pinned dep      -> "NOTE:" pin warning present, marker present, exit 0.
 #   7. no manifest     -> silent no-op, exit 0.
-#   8. third-party only -> silent (no jbaruch/* deps), exit 0.
-#   9. malformed JSON   -> actionable managed-pin check status, exit 0.
+#   8. third-party only, nothing renewed -> update runs, silent, exit 0.
+#   9. malformed JSON   -> update still runs, actionable managed-pin check status, exit 0.
 #  10. unreadable state -> warns to stderr AND labels the dep "version unknown"
 #                          rather than "(install pending)" (existing-but-broken
 #                          is a tool failure, not an absent-file non-result),
 #                          exit 0.
 #  11. unparseable state -> same label from invalid JSON in the state file, no
 #                          chmod needed so it runs as root too.
+#  12. third-party renewed -> "<name> <old> → <new> (pin renewed)" segment and
+#                          the rewritten-manifest NOTE, exit 0.
+#  13. third-party, update failed -> "not renewed" + "update failed", exit 0.
+#  14. mixed manifest     -> jbaruch/* segment and the renewed third-party pin.
+#  15. no dependencies    -> update still runs, silent, exit 0.
+#  16. rewrite, same pins -> "unchanged" + rewritten-manifest NOTE, exit 0.
+#  17. rewrite, unparseable after -> "changes unknown" + NOTE that the pins
+#                          could not be listed, exit 0.
+#  18. jq missing         -> update still runs, versions-unavailable status, exit 0.
 #
 # The harness drops `set -e` to aggregate results, so every fixture-setup command
 # is checked explicitly and aborts with a fatal diagnostic on failure
@@ -57,6 +68,10 @@ run() {
 # has <regex>: true when the emitted additionalContext matches <regex>.
 has() { printf '%s' "$OUT" | jq -e ".additionalContext | test(\"$1\")" >/dev/null 2>&1; }
 
+# has_text <text>: true when the emitted additionalContext contains <text>
+# literally, for expected segments full of regex metacharacters.
+has_text() { printf '%s' "$OUT" | jq -e --arg t "$1" '.additionalContext | contains($t)' >/dev/null 2>&1; }
+
 main() {
   SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../skills/release/hooks" && pwd)/check-tessl-latest.sh"
   [[ -f "$SCRIPT" && -r "$SCRIPT" ]] || die "hook not found/readable at $SCRIPT"
@@ -72,6 +87,10 @@ main() {
   cat > "$STUBBIN/tessl" <<'STUB'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "update" ]]; then
+  if [[ -n "${STUB_CALLED:-}" ]]; then : > "$STUB_CALLED"; fi
+  if [[ -n "${STUB_MANIFEST_FILE:-}" ]]; then
+    printf '%s\n' "$STUB_MANIFEST_TO" > "$STUB_MANIFEST_FILE"
+  fi
   if [[ -n "${STUB_BUMP_FILE:-}" && -n "${STUB_BUMP_TO:-}" ]]; then
     printf '{"name":"jbaruch/coding-policy","version":"%s"}\n' "$STUB_BUMP_TO" > "$STUB_BUMP_FILE"
   fi
@@ -147,17 +166,18 @@ STUB
   run "$TMP/does-not-exist.json" "$TMP/s7"
   if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "no-manifest: expected silence, got RC=$RC OUT=$OUT"; fi
 
-  # 8. third-party only (no jbaruch/* deps) -> silent.
+  # 8. third-party only, nothing renewed -> the update still runs (it is the
+  #    pins' renewal mechanism) and, with nothing changed, the hook is silent.
   local m8="$TMP/m8.json" s8="$TMP/s8"
   printf '{"dependencies":{"tessl/npm-react":{"version":"19.2.0"}}}\n' > "$m8" || die "write m8 failed"
-  run "$m8" "$s8"
-  if [[ $RC -eq 0 && -z "$OUT" ]]; then pass; else fail "third-party only: expected silence, got RC=$RC OUT=$OUT"; fi
+  run "$m8" "$s8" STUB_CALLED="$TMP/called8"
+  if [[ $RC -eq 0 && -z "$OUT" && -e "$TMP/called8" ]]; then pass; else fail "third-party only: expected update run + silence, got RC=$RC called=$([[ -e $TMP/called8 ]] && echo yes || echo no) OUT=$OUT"; fi
 
   # 9. malformed JSON -> status reports that managed pins could not be checked.
   local m9="$TMP/m9.json" s9="$TMP/s9"
   printf 'not json\n' > "$m9" || die "write m9 failed"
-  run "$m9" "$s9"
-  if [[ $RC -eq 0 ]] && has "Session-start status.*versions: unavailable" \
+  run "$m9" "$s9" STUB_CALLED="$TMP/called9"
+  if [[ $RC -eq 0 && -e "$TMP/called9" ]] && has "Session-start status.*versions: unavailable" \
      && has "Managed pins could not be checked" && has "Check that the manifest is valid Tessl JSON"; then
     pass; else fail "malformed: expected actionable managed-pin check status, got RC=$RC OUT=$OUT"; fi
 
@@ -193,6 +213,69 @@ STUB
   if [[ $RC -eq 0 ]] && printf '%s' "$err11" | grep "could not parse" >/dev/null \
      && has "version unknown" && ! has "install pending"; then
     pass; else fail "unparseable state file: expected parse warning + 'version unknown' label, got RC=$RC err=$err11 OUT=$OUT"; fi
+
+  # 12. third-party renewed: the only dependency is third-party and the update
+  #     moves its pin -> pin-renewed segment and the rewritten-manifest NOTE.
+  local m12="$TMP/m12.json" s12="$TMP/s12"
+  printf '{"dependencies":{"finsi/codex-review":{"version":"0.5.1"}}}\n' > "$m12" || die "write m12 failed"
+  run "$m12" "$s12" STUB_MANIFEST_FILE="$m12" STUB_MANIFEST_TO='{"dependencies":{"finsi/codex-review":{"version":"0.5.2"}}}'
+  if [[ $RC -eq 0 ]] && has_text "Session-start status — versions: finsi/codex-review 0.5.1 → 0.5.2 (pin renewed)" \
+     && has "rewrote" && has "git diff -- " && has "commit it on its own" && ! has "update failed"; then
+    pass; else fail "third-party renewed: expected pin-renewed segment + rewrite NOTE, got RC=$RC OUT=$OUT"; fi
+
+  # 13. third-party only, update failed -> the failed renewal is reported, not
+  #     silent.
+  local m13="$TMP/m13.json" s13="$TMP/s13"
+  printf '{"dependencies":{"finsi/codex-review":{"version":"0.5.1"}}}\n' > "$m13" || die "write m13 failed"
+  run "$m13" "$s13" STUB_UPDATE_EXIT=1
+  if [[ $RC -eq 0 ]] && has "versions: third-party pins not renewed; update failed: stub tessl" && ! has "rewrote"; then
+    pass; else fail "third-party update failed: expected 'not renewed' + 'update failed', got RC=$RC OUT=$OUT"; fi
+
+  # 14. mixed: jbaruch/* stays at latest, the third-party pin is renewed ->
+  #     both segments, jbaruch/* first.
+  local m14="$TMP/m14.json" s14="$TMP/s14"
+  printf '{"dependencies":{"finsi/codex-review":{"version":"0.5.1"},"jbaruch/coding-policy":{"version":"latest"}}}\n' > "$m14" || die "write m14 failed"
+  seed_pkg "$s14" "jbaruch/coding-policy" "0.10.80"
+  run "$m14" "$s14" STUB_MANIFEST_FILE="$m14" STUB_MANIFEST_TO='{"dependencies":{"finsi/codex-review":{"version":"0.6.0"},"jbaruch/coding-policy":{"version":"latest"}}}'
+  if [[ $RC -eq 0 ]] && has_text "versions: jbaruch/coding-policy 0.10.80 (latest), finsi/codex-review 0.5.1 → 0.6.0 (pin renewed)" \
+     && has "rewrote"; then
+    pass; else fail "mixed: expected jbaruch segment then renewed pin, got RC=$RC OUT=$OUT"; fi
+
+  # 15. empty dependencies -> the update runs whenever tessl.json exists; with
+  #     nothing changed, the hook is silent.
+  local m15="$TMP/m15.json" s15="$TMP/s15"
+  printf '{"dependencies":{}}\n' > "$m15" || die "write m15 failed"
+  run "$m15" "$s15" STUB_CALLED="$TMP/called15"
+  if [[ $RC -eq 0 && -z "$OUT" && -e "$TMP/called15" ]]; then pass; else fail "no deps: expected update run + silence, got RC=$RC OUT=$OUT"; fi
+
+  # 16. the update rewrites the manifest without moving a third-party pin ->
+  #     "unchanged" segment, the diff still needs its own commit.
+  local m16="$TMP/m16.json" s16="$TMP/s16"
+  printf '{"dependencies":{"finsi/codex-review":{"version":"0.5.1"}}}\n' > "$m16" || die "write m16 failed"
+  run "$m16" "$s16" STUB_MANIFEST_FILE="$m16" STUB_MANIFEST_TO='{"name":"x","dependencies":{"finsi/codex-review":{"version":"0.5.1"}}}'
+  if [[ $RC -eq 0 ]] && has "versions: third-party pins unchanged" && has "rewrote" && ! has "pin renewed"; then
+    pass; else fail "rewrite same pins: expected 'unchanged' + rewrite NOTE, got RC=$RC OUT=$OUT"; fi
+
+  # 17. the update leaves the manifest unparseable -> the renewed pins cannot
+  #     be listed; the status says so and warns to stderr.
+  local m17="$TMP/m17.json" s17="$TMP/s17" err17
+  printf '{"dependencies":{"finsi/codex-review":{"version":"0.5.1"}}}\n' > "$m17" || die "write m17 failed"
+  OUT="$(env "PATH=$STUBBIN:$PATH" TESSL_LATEST_MANIFEST="$m17" TESSL_STATE_DIR="$s17" STUB_MANIFEST_FILE="$m17" STUB_MANIFEST_TO='not json' bash "$SCRIPT" </dev/null 2>"$TMP/err17")"; RC=$?
+  err17="$(cat "$TMP/err17")" || die "read $TMP/err17 failed"
+  if [[ $RC -eq 0 ]] && printf '%s' "$err17" | grep "after tessl update" >/dev/null \
+     && has "third-party pin changes unknown" && has "renewed pins are not listed"; then
+    pass; else fail "unparseable after update: expected 'changes unknown' + NOTE, got RC=$RC err=$err17 OUT=$OUT"; fi
+
+  # 18. jq missing: PATH holds bash and the fake tessl only. The update still
+  #     runs and the fixed versions-unavailable status says it ran.
+  local nojq="$TMP/nojq" m18="$TMP/m18.json"
+  mkdir -p "$nojq" || die "could not create $nojq"
+  ln -s "$(command -v bash)" "$nojq/bash" || die "symlink bash failed"
+  ln -s "$STUBBIN/tessl" "$nojq/tessl" || die "symlink tessl failed"
+  printf '{"dependencies":{"finsi/codex-review":{"version":"0.5.1"}}}\n' > "$m18" || die "write m18 failed"
+  OUT="$(env "PATH=$nojq" TESSL_LATEST_MANIFEST="$m18" TESSL_STATE_DIR="$TMP/s18" STUB_CALLED="$TMP/called18" bash "$SCRIPT" </dev/null 2>/dev/null)"; RC=$?
+  if [[ $RC -eq 0 && -e "$TMP/called18" ]] && has "versions: unavailable — jq is not installed" && has "tessl update --yes ran"; then
+    pass; else fail "jq missing: expected update run + unavailable status, got RC=$RC OUT=$OUT"; fi
 
   echo "─────────────────────────────────────────────" >&2
   if [[ $FAIL -gt 0 ]]; then echo "FAILED: ${FAIL} failed, ${PASS} passed" >&2; exit 1; fi
