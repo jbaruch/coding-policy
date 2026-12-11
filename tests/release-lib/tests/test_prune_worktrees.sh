@@ -19,7 +19,8 @@
 #   5. Dirty (modified)    -> kept, reason dirty.
 #   6. Detached, unpushed  -> kept, reason unpushed.
 #   7. Locked              -> kept, reason locked.
-#   8. Outside the root    -> kept, reason outside-root, never removed.
+#   8. Outside the root    -> judged by the same predicate: a merged clean one
+#                             is removed, a dirty one kept and reported.
 #   9. Shared checkout     -> never listed, never removed; default branch kept.
 #  10. Branch, no worktree -> merged one deleted, unpushed one kept.
 #  11. Dry run             -> same decisions reported, nothing changes.
@@ -94,6 +95,12 @@
 #                             written to within IDLE_HOURS stays.
 # 100. No lock helper      -> without worktree-lock.py beside it no lock is
 #                             judged stale.
+# 101. Replaced directory  -> a worktree directory swapped for a copy after
+#                             it was judged is kept as changed, outside the
+#                             root.
+# 102. Dead holder outside -> its lock is released and the worktree removed.
+# 103. Main worktree       -> run from a linked checkout, the main worktree is
+#                             never judged, listed or removed.
 #  34. Recreated config   -> a branch.<name> section recreated after the
 #                             deletion is left untouched.
 #  35. Reachable, idle      -> a clean worktree whose HEAD an origin branch
@@ -401,12 +408,17 @@ main() {
   echo "2. a branch landed on origin's default branch is removed after the fetch"
   if (( RC == 0 )) && [[ "$(removed_paths)" == *"$ROOT/two-landed"* ]] && ! has_branch "$SHARED" feat/landed; then pass; else fail "rc=$RC out=$OUT err=$ERRTEXT"; fi
 
-  # --- 8. outside the root.
+  # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight
   quiet "outside add failed" git -C "$SHARED" worktree add -q -b review/outside "$TMP/eight-outside" origin/main
+  quiet "outside dirty add failed" git -C "$SHARED" worktree add -q -b review/outside-dirty "$TMP/eight-dirty" origin/main
+  printf 'scratch\n' > "$TMP/eight-dirty/scratch" || die "write eight-dirty scratch failed"
   run "$SHARED"
-  echo "8. a worktree outside the root is kept and reported"
-  if (( RC == 0 )) && [[ "$(kept_reason "$TMP/eight-outside")" == outside-root ]] && [[ -d "$TMP/eight-outside" ]] && has_branch "$SHARED" review/outside; then pass; else fail "rc=$RC out=$OUT"; fi
+  echo "8. a merged clean worktree outside the root is removed; a dirty one is kept and reported"
+  if (( RC == 0 )) && grep -qxF "$TMP/eight-outside" <<<"$(removed_paths)" && ! listed "$SHARED" "$TMP/eight-outside" \
+    && ! has_branch "$SHARED" review/outside \
+    && [[ "$(kept_reason "$TMP/eight-dirty")" == dirty ]] && [[ -e "$TMP/eight-dirty/scratch" ]] && has_branch "$SHARED" review/outside-dirty; then
+    pass; else fail "outside root: rc=$RC out=$OUT err=$ERRTEXT"; fi
 
   # --- 11. dry run.
   mk_repo eleven
@@ -1513,6 +1525,48 @@ SHIM
   if (( RC == 0 )) && [[ "$(kept_reason "$ROOT/h100")" == locked ]] && [[ -z "$(released_paths)" ]] \
     && [[ "$ERRTEXT" == *"worktree-lock.py not found"* ]]; then
     pass; else fail "no helper: rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 101. a directory replaced after its judgment is not removed.
+  mk_repo hundredone
+  local swap="$TMP/swap101"
+  quiet "swap101 add failed" git -C "$SHARED" worktree add -q --detach "$swap" origin/main
+  age_wt "$swap"
+  mkdir -p "$TMP/shim101" || die "mkdir shim101 failed"
+  # The second read of origin's tips, the one just before the removal, first
+  # swaps the worktree for a copy of itself.
+  # shellcheck disable=SC2016  # The shim's "$@" and $a must expand in the shim, not here.
+  printf '#!/usr/bin/env bash\nset -euo pipefail\nfor a in "$@"; do if [[ "$a" == "refs/pull/*/head" ]]; then printf x >> %q; if [[ "$(cat %q)" == xx ]]; then mv %q %q && cp -Rp %q %q; fi; fi; done\nexec %q "$@"\n' \
+    "$TMP/shim101/n" "$TMP/shim101/n" "$swap" "$swap.orig" "$swap.orig" "$swap" "$real_git" > "$TMP/shim101/git" || die "shim101 write failed"
+  chmod +x "$TMP/shim101/git" || die "chmod shim101 failed"
+  idle_run PATH="$TMP/shim101:$PATH"
+  echo "101. a worktree directory replaced after its judgment is kept as changed"
+  if [[ "$(kept_reason "$swap")" == changed ]] && [[ -d "$swap" ]] && listed "$SHARED" "$swap" \
+    && [[ "$ERRTEXT" == *"replaced or became unreadable"* ]]; then
+    pass; else fail "replaced dir: rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 102. a dead holder's lock outside the root is released.
+  mk_repo hundredtwo
+  local dead102 out102="$TMP/out102"
+  dead102="$(dead_pid)"
+  quiet "out102 add failed" git -C "$SHARED" worktree add -q -b feat/out102 "$out102" origin/main
+  commit_in "$out102" out102
+  quiet "push feat/out102 failed" git -C "$out102" push -q origin feat/out102
+  git -C "$SHARED" fetch -q origin || die "fetch for 102 failed"
+  git -C "$SHARED" worktree lock --reason "coding-policy-holder/v1 pid=${dead102} start=1600000000 run=out102" "$out102" || die "lock out102 failed"
+  run "$SHARED"
+  echo "102. a dead holder's lock outside the root is released and the worktree removed"
+  if (( RC == 0 )) && [[ "$(released_paths)" == "$out102" ]] && ! listed "$SHARED" "$out102" && ! has_branch "$SHARED" feat/out102; then
+    pass; else fail "dead holder outside: rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 103. the main worktree is never judged.
+  mk_repo hundredthree
+  quiet "main switch failed" git -C "$SHARED" switch -q -c side103 origin/main
+  local linked103="$ROOT/linked103"
+  add_wt "$SHARED" feat/linked103 "$linked103"
+  run "$linked103"
+  echo "103. run from a linked checkout, the main worktree is never judged or removed"
+  if (( RC == 0 )) && [[ -d "$SHARED/.git" ]] && ! mentions_path "$SHARED" && has_branch "$SHARED" side103; then
+    pass; else fail "main worktree: rc=$RC out=$OUT err=$ERRTEXT"; fi
 
   # --- 14. usage / not a repo.
   run

@@ -8,8 +8,9 @@
 # notices `git worktree list` scrolling. Which of them are safe to remove is one right answer per input,
 # so the decision lives here (`rules/script-delegation.md`).
 #
-# Decision predicate — a worktree under the worktree root, other than the
-# shared checkout, not locked and not on origin's default branch, is:
+# Decision predicate — a linked worktree wherever it lives, inside the
+# worktree root or outside it, other than the main worktree and the shared
+# checkout, not locked and not on origin's default branch, is:
 #   * REMOVED (its branch deleted) when IDLE for IDLE_HOURS, clean, holding no
 #     other repository's checkout, and either its branch is an ancestor of the
 #     commit origin's default branch points at right now (`git ls-remote`,
@@ -27,7 +28,7 @@
 #   * KEPT for every other reason below.
 # A lock is STALE when its reason is a holder reason (format and liveness
 # owned by `../worktree-lock.py`, docstring), the holder is dead by that
-# script's verdict, and the worktree is under the root, present, not the
+# script's verdict, and the worktree is present, not the main worktree or the
 # shared checkout, not on origin's default branch and IDLE for IDLE_HOURS by
 # its activity age. A live run unlocks it (`git worktree unlock`, only while
 # the reason read immediately before is unchanged) and reports it in
@@ -57,8 +58,11 @@
 # non-ignored file is at least N hours old (a worktree holding more such files
 # than ACTIVITY_FILE_LIMIT is never idle). Every read runs with
 # --no-optional-locks, so judging never rewrites the index.
+# The worktree root is where agents create worktrees; its location is no part
+# of the predicate. Each worktree's own directory identity (lstat
+# <dev>:<ino>, and that it can be listed) is read when it is judged.
 # Immediately before each removal (and before a dry run's preview of one),
-# the path is re-proven to resolve to itself, HEAD, branch tip, status, age
+# that identity is re-proven, the path is re-proven to resolve to itself, HEAD, branch tip, status, age
 # and a fresh process probe are re-read, and the removal proof is re-derived
 # from origin as it is now, which branch origin's HEAD names included; any
 # change keeps the worktree (reason changed). IDLE_HOURS and
@@ -132,7 +136,7 @@
 #           incomplete listing, or cannot print this path faithfully), in-use
 #           (a process works inside it), locked (with its lock_reason; a
 #           stale lock is released instead, see above),
-#           nested-repo, not-idle (activity within IDLE_HOURS), outside-root,
+#           nested-repo, not-idle (activity within IDLE_HOURS),
 #           prunable (its directory is gone; a live run drops its
 #           registration, inside the root or outside it), submodule, submodule-dirty, unpushed (idle, commits
 #           origin holds nowhere; with unpushed_commits, age_hours and
@@ -151,7 +155,8 @@
 #             metadata prune, and
 #             from the first mismatch on each of those steps is refused and
 #             recorded in `failed` (plus one row naming the root).
-#   env   : WORKTREE_ROOT overrides the worktree root (default
+#   env   : WORKTREE_ROOT overrides the worktree root, where agents create
+#           worktrees and whose identity is re-proven (default
 #           $HOME/.worktrees); the tests point it at a temp dir.
 #           PRUNE_ROOT_ID (<dev>:<ino>) is the root identity a caller
 #           already proved; without it the run proves its own at the start.
@@ -1049,14 +1054,14 @@ LOCK_HELPER=""
 # failed row.
 release_stale_lock() { # <shared> <abs_root> <default> <dry> <path> <real> <branch> <lock-reason>
   local shared="$1" abs_root="$2" db="$3" dry="$4" path="$5" real="$6" branch="$7" reason="$8" age state verdict
-  [[ -n "$LOCK_HELPER" && "$real" == "$abs_root"/* ]] || return 1
+  [[ -n "$LOCK_HELPER" ]] || return 1
   [[ -z "$branch" || "$branch" != "$db" ]] || return 1
   if ! age="$(idle_hours "$real")"; then
     warn "cannot read the activity age of ${real}: $(tr '\n' ' ' < "$ERRFILE") — its lock is not judged stale"
     return 1
   fi
   (( age >= IDLE_HOURS )) || return 1
-  if (( ! dry )); then root_holds "$real" "$branch" || return 1; fi
+  if (( ! dry )) && [[ "$real" == "$abs_root"/* ]]; then root_holds "$real" "$branch" || return 1; fi
   # The owner reads the lock as it is now, immediately before the unlock, and
   # judges its holder.
   if ! state="$(cd "$shared" && python3 "$LOCK_HELPER" "$path" 2>"$ERRFILE")"; then
@@ -1104,11 +1109,13 @@ decide_worktree() { # <shared> <abs_root> <default> <dry-run 0|1> <path> <branch
     DECIDED_PRUNABLE=1
     row kept "$path" "$branch" prunable; return 0
   fi
-  if [[ "$path" != "$abs_root"/* ]]; then
-    row kept "$path" "$branch" outside-root; return 0
-  fi
   if [[ -n "$branch" && "$branch" == "$db" ]]; then
     row kept "$path" "$branch" default-branch; return 0
+  fi
+  # The directory as judged: re-proven immediately before any removal.
+  local wt_id
+  if ! wt_id="$(root_identity "$path")"; then
+    row failed "$path" "$branch" "cannot read the worktree directory's identity, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0
   fi
   # Age first, and every read below without optional locks: judging a
   # worktree must never refresh its index and reset its clock.
@@ -1181,7 +1188,7 @@ decide_worktree() { # <shared> <abs_root> <default> <dry-run 0|1> <path> <branch
     1) row kept "$path" "$branch" changed; warn "kept ${path}: origin no longer holds ${head}"; return 0 ;;
     *) row failed "$path" "$branch" "cannot re-verify that origin holds ${head}, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
   esac
-  remove_worktree "$shared" "$dry" "$path" "$branch" "$tip" "$mode" "$head" "$db"
+  remove_worktree "$shared" "$dry" "$path" "$branch" "$tip" "$mode" "$head" "$db" "$abs_root" "$wt_id"
   return 0
 }
 
@@ -1197,12 +1204,17 @@ unpushed_count() { # <shared> <commit>
 # refuses a tree that turned dirty), then delete its branch at <tip> once
 # origin is proven, again, to hold it: the removal takes time, and a
 # force-push inside it would leave the branch the last ref to its commits.
-remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <default>
-  local shared="$1" dry="$2" path="$3" branch="$4" tip="$5" mode="$6" head="$7" db="$8"
+remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <default> <abs_root> <identity-when-judged>
+  local shared="$1" dry="$2" path="$3" branch="$4" tip="$5" mode="$6" head="$7" db="$8" abs_root="$9" wt_id="${10}" now_id
+  # The per-path proof, inside the root or outside it: still the directory
+  # that was judged.
+  if ! now_id="$(root_identity "$path")" || [[ "$now_id" != "$wt_id" ]]; then
+    row kept "$path" "$branch" changed; warn "kept ${path}: its directory was replaced or became unreadable since it was judged"; return 0
+  fi
   if (( dry )); then
     row removed "$path" "$branch" "" "$tip"; return 0
   fi
-  root_holds "$path" "$branch" || return 0
+  if [[ "$path" == "$abs_root"/* ]]; then root_holds "$path" "$branch" || return 0; fi
   if ! git -C "$shared" worktree remove "$path" 2>"$ERRFILE"; then
     row failed "$path" "$branch" "git worktree remove failed: $(tr '\n' ' ' < "$ERRFILE")"; return 0
   fi
@@ -1444,7 +1456,8 @@ main() {
   fi
 
   # Walk `worktree list --porcelain`: blank-line-separated blocks.
-  local path="" branch="" detached=0 locked=0 lock_reason="" line unenterable=0
+  # stanza counts records; the first is the main worktree, never judged.
+  local path="" branch="" detached=0 locked=0 lock_reason="" line unenterable=0 stanza=0
   local -a seen_branches=() prunable_paths=() prunable_owners=() live_paths=()
   flush() {
     if [[ -n "$path" ]]; then
@@ -1497,12 +1510,12 @@ main() {
         fi
       fi
       if [[ -n "$branch" ]]; then seen_branches+=("$branch"); fi
-      if (( locked )) && [[ "$real" != "$abs_shared" ]] \
+      if (( locked && stanza > 1 )) && [[ "$real" != "$abs_shared" ]] \
         && release_stale_lock "$shared" "$abs_root" "$db" "$dry" "$path" "$real" "$branch" "$lock_reason"; then
         locked=0; lock_reason=""
       fi
       if (( ! locked )); then live_paths+=("$path"); fi
-      if [[ "$real" != "$abs_shared" ]]; then
+      if (( stanza > 1 )) && [[ "$real" != "$abs_shared" ]]; then
         decide_worktree "$shared" "$abs_root" "$db" "$dry" "$real" "$branch" "$detached" "$locked" "$lock_reason"
       fi
     fi
@@ -1510,7 +1523,7 @@ main() {
   }
   while IFS= read -r -d '' line || [[ -n "$line" ]]; do
     case "$line" in
-      "worktree "*) flush; path="${line#worktree }" ;;
+      "worktree "*) flush; path="${line#worktree }"; stanza=$((stanza+1)) ;;
       "branch refs/heads/"*) branch="${line#branch refs/heads/}" ;;
       detached) detached=1 ;;
       locked) locked=1 ;;
