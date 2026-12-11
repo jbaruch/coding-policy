@@ -1,3 +1,7 @@
+## 0.10.78 — 2026-12-11
+
+- fix(release): close three worktree-pruning gaps (#941)
+
 ## 0.10.77 — 2026-12-07
 
 - fix: let Tessl leave independent ACR versions unchanged (#935)
