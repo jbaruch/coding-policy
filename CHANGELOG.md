@@ -1,3 +1,7 @@
+## 0.10.80 — 2026-12-11
+
+- fix(release): prune worktree husks git calls prunable (#943)
+
 ## 0.10.79 — 2026-12-11
 
 - fix(release): prune worktrees outside the worktree root (#942)
