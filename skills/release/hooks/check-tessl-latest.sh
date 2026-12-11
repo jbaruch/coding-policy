@@ -93,18 +93,22 @@ manifest_sum() { # <manifest>
 # update_reason. A missing CLI or a non-zero exit never aborts the hook — it
 # degrades the status to "update failed".
 run_update() {
-  local out=""
+  # tessl's output can carry a credential-bearing registry URL or token, so it
+  # is discarded and the status names the exit code and the command to rerun
+  # (rules/no-secrets.md Logging).
+  local rc=0
   if ! command -v tessl >/dev/null 2>&1; then
     update_failed=1
     update_reason="tessl not installed — install the Tessl CLI to enable auto-update"
-  elif ! out="$(tessl update --yes </dev/null 2>&1)"; then
-    update_failed=1
-    update_reason="${out%%$'\n'*}"
-    update_reason="${update_reason:0:200}"
-    [[ -n "$update_reason" ]] || update_reason="tessl update exited non-zero"
+  else
+    tessl update --yes </dev/null >/dev/null 2>&1 || rc=$?
+    if (( rc != 0 )); then
+      update_failed=1
+      update_reason="\`tessl update --yes\` exited ${rc}; run it in this repo to see why"
+    fi
   fi
   if (( update_failed )); then
-    warn "tessl update --yes failed (${update_reason}) — run it in this repo to see why; pins were not renewed"
+    warn "pins were not renewed: ${update_reason}"
   fi
   return 0
 }

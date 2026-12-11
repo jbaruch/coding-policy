@@ -28,7 +28,8 @@
 #                          chmod needed so it runs as root too.
 #  12. third-party renewed -> "<name> <old> → <new> (pin renewed)" segment and
 #                          the rewritten-manifest NOTE, exit 0.
-#  13. third-party, update failed -> "not renewed" + "update failed" + stderr warning, exit 0.
+#  13. third-party, update failed -> "not renewed" + exit code + stderr warning,
+#                          and none of tessl's credential-bearing output, exit 0.
 #  14. mixed manifest     -> jbaruch/* segment and the renewed third-party pin.
 #  15. no dependencies    -> update still runs, silent, exit 0.
 #  16. rewrite, same pins -> "unchanged" + rewritten-manifest NOTE, exit 0.
@@ -95,7 +96,7 @@ if [[ "${1:-}" == "update" ]]; then
     printf '{"name":"jbaruch/coding-policy","version":"%s"}\n' "$STUB_BUMP_TO" > "$STUB_BUMP_FILE"
   fi
   if [[ -n "${STUB_UPDATE_EXIT:-}" ]]; then
-    printf 'stub tessl: simulated update failure\n' >&2
+    printf 'stub tessl: failed fetching https://jb:s3cret@registry.example/x token ghp_abcDEF123\n' >&2
     exit "$STUB_UPDATE_EXIT"
   fi
 fi
@@ -228,8 +229,9 @@ STUB
   local m13="$TMP/m13.json" s13="$TMP/s13"
   printf '{"dependencies":{"finsi/codex-review":{"version":"0.5.1"}}}\n' > "$m13" || die "write m13 failed"
   OUT="$(env "PATH=$STUBBIN:$PATH" TESSL_LATEST_MANIFEST="$m13" TESSL_STATE_DIR="$s13" STUB_UPDATE_EXIT=1 bash "$SCRIPT" </dev/null 2>"$TMP/err13")"; RC=$?
-  if [[ $RC -eq 0 ]] && has "versions: third-party pins not renewed; update failed: stub tessl" && ! has "rewrote" \
-     && grep -F "tessl update --yes failed (stub tessl: simulated update failure)" "$TMP/err13" >/dev/null; then
+  if [[ $RC -eq 0 ]] && has "versions: third-party pins not renewed; update failed: .tessl update --yes. exited 1" && ! has "rewrote" \
+     && grep -F "pins were not renewed: \`tessl update --yes\` exited 1" "$TMP/err13" >/dev/null \
+     && ! has "s3cret" && ! has "ghp_" && ! grep -E "s3cret|ghp_" "$TMP/err13" >/dev/null; then
     pass; else fail "third-party update failed: expected 'not renewed' + 'update failed', got RC=$RC OUT=$OUT"; fi
 
   # 14. mixed: jbaruch/* stays at latest, the third-party pin is renewed ->
