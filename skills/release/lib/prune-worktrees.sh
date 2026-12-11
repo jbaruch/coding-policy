@@ -59,7 +59,8 @@
 # than ACTIVITY_FILE_LIMIT is never idle). Every read runs with
 # --no-optional-locks, so judging never rewrites the index.
 # The worktree root is where agents create worktrees; its location is no part
-# of the predicate. Each worktree's own directory identity (lstat
+# of the predicate, and its identity still guards every destructive step for
+# every worktree, wherever it lives (see exit 2 below). Each worktree's own directory identity (lstat
 # <dev>:<ino>, and that it can be listed) is read when it is judged.
 # Immediately before each removal (and before a dry run's preview of one),
 # that identity is re-proven, the path is re-proven to resolve to itself, HEAD, branch tip, status, age
@@ -1052,8 +1053,8 @@ LOCK_HELPER=""
 # stale (see the top-of-file docstring): a live run has just unlocked it, a
 # dry run reports it as it would. 1 keeps it locked; a failed unlock is a
 # failed row.
-release_stale_lock() { # <shared> <abs_root> <default> <dry> <path> <real> <branch> <lock-reason>
-  local shared="$1" abs_root="$2" db="$3" dry="$4" path="$5" real="$6" branch="$7" reason="$8" age state verdict
+release_stale_lock() { # <shared> <default> <dry> <path> <real> <branch> <lock-reason>
+  local shared="$1" db="$2" dry="$3" path="$4" real="$5" branch="$6" reason="$7" age state verdict
   [[ -n "$LOCK_HELPER" ]] || return 1
   [[ -z "$branch" || "$branch" != "$db" ]] || return 1
   if ! age="$(idle_hours "$real")"; then
@@ -1061,7 +1062,7 @@ release_stale_lock() { # <shared> <abs_root> <default> <dry> <path> <real> <bran
     return 1
   fi
   (( age >= IDLE_HOURS )) || return 1
-  if (( ! dry )) && [[ "$real" == "$abs_root"/* ]]; then root_holds "$real" "$branch" || return 1; fi
+  if (( ! dry )); then root_holds "$real" "$branch" || return 1; fi
   # The owner reads the lock as it is now, immediately before the unlock, and
   # judges its holder.
   if ! state="$(cd "$shared" && python3 "$LOCK_HELPER" "$path" 2>"$ERRFILE")"; then
@@ -1096,9 +1097,9 @@ DECIDED_PRUNABLE=0
 #: no process inside. Overridable for tests.
 IDLE_HOURS="${PRUNE_IDLE_HOURS:-24}"
 
-decide_worktree() { # <shared> <abs_root> <default> <dry-run 0|1> <path> <branch|""> <detached 0|1> <locked 0|1> [lock-reason]
+decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detached 0|1> <locked 0|1> [lock-reason]
   DECIDED_PRUNABLE=0
-  local shared="$1" abs_root="$2" db="$3" dry="$4" path="$5" branch="$6" detached="$7" locked="$8" lock_reason="${9:-}"
+  local shared="$1" db="$2" dry="$3" path="$4" branch="$5" detached="$6" locked="$7" lock_reason="${8:-}"
   if (( locked )); then
     row kept "$path" "$branch" locked "" "$lock_reason"; return 0
   fi
@@ -1188,7 +1189,7 @@ decide_worktree() { # <shared> <abs_root> <default> <dry-run 0|1> <path> <branch
     1) row kept "$path" "$branch" changed; warn "kept ${path}: origin no longer holds ${head}"; return 0 ;;
     *) row failed "$path" "$branch" "cannot re-verify that origin holds ${head}, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
   esac
-  remove_worktree "$shared" "$dry" "$path" "$branch" "$tip" "$mode" "$head" "$db" "$abs_root" "$wt_id"
+  remove_worktree "$shared" "$dry" "$path" "$branch" "$tip" "$mode" "$head" "$db" "$wt_id"
   return 0
 }
 
@@ -1204,8 +1205,8 @@ unpushed_count() { # <shared> <commit>
 # refuses a tree that turned dirty), then delete its branch at <tip> once
 # origin is proven, again, to hold it: the removal takes time, and a
 # force-push inside it would leave the branch the last ref to its commits.
-remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <default> <abs_root> <identity-when-judged>
-  local shared="$1" dry="$2" path="$3" branch="$4" tip="$5" mode="$6" head="$7" db="$8" abs_root="$9" wt_id="${10}" now_id
+remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <default> <identity-when-judged>
+  local shared="$1" dry="$2" path="$3" branch="$4" tip="$5" mode="$6" head="$7" db="$8" wt_id="$9" now_id
   # The per-path proof, inside the root or outside it: still the directory
   # that was judged.
   if ! now_id="$(root_identity "$path")" || [[ "$now_id" != "$wt_id" ]]; then
@@ -1214,7 +1215,7 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
   if (( dry )); then
     row removed "$path" "$branch" "" "$tip"; return 0
   fi
-  if [[ "$path" == "$abs_root"/* ]]; then root_holds "$path" "$branch" || return 0; fi
+  root_holds "$path" "$branch" || return 0
   if ! git -C "$shared" worktree remove "$path" 2>"$ERRFILE"; then
     row failed "$path" "$branch" "git worktree remove failed: $(tr '\n' ' ' < "$ERRFILE")"; return 0
   fi
@@ -1475,7 +1476,7 @@ main() {
         if [[ -d "$parent" && -x "$parent" ]]; then
           # Confirmed gone: reported prunable. The prune below drops it, and
           # its branch goes to the no-worktree pass only once it is gone.
-          decide_worktree "$shared" "$abs_root" "$db" "$dry" "$path" "$branch" "$detached" "$locked" "$lock_reason"
+          decide_worktree "$shared" "$db" "$dry" "$path" "$branch" "$detached" "$locked" "$lock_reason"
           if (( DECIDED_PRUNABLE )); then
             prunable_paths+=("$path"); prunable_owners+=("$branch")
           elif [[ -n "$branch" ]]; then
@@ -1511,12 +1512,12 @@ main() {
       fi
       if [[ -n "$branch" ]]; then seen_branches+=("$branch"); fi
       if (( locked && stanza > 1 )) && [[ "$real" != "$abs_shared" ]] \
-        && release_stale_lock "$shared" "$abs_root" "$db" "$dry" "$path" "$real" "$branch" "$lock_reason"; then
+        && release_stale_lock "$shared" "$db" "$dry" "$path" "$real" "$branch" "$lock_reason"; then
         locked=0; lock_reason=""
       fi
       if (( ! locked )); then live_paths+=("$path"); fi
       if (( stanza > 1 )) && [[ "$real" != "$abs_shared" ]]; then
-        decide_worktree "$shared" "$abs_root" "$db" "$dry" "$real" "$branch" "$detached" "$locked" "$lock_reason"
+        decide_worktree "$shared" "$db" "$dry" "$real" "$branch" "$detached" "$locked" "$lock_reason"
       fi
     fi
     path=""; branch=""; detached=0; locked=0; lock_reason=""
