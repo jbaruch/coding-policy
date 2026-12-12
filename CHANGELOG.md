@@ -1,3 +1,7 @@
+## 0.10.88 — 2026-12-12
+
+- fix(release): rewrite origin/HEAD only when origin's default moved (#953)
+
 ## 0.10.87 — 2026-12-12
 
 - fix(jev): accept object options and launcher-pinned lookup (#952)
