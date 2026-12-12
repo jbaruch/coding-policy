@@ -360,6 +360,21 @@ main() {
 
   local q_acr q_root report="" line
   q_acr="$(printf '%q' "$acr")"; q_root="$(printf '%q' "$root")"
+  # Under `outdated`/`none` the lock (and any committed generated file) is
+  # a reviewed pin: the tree was clean before the update, so any change now is
+  # the update's, and it needs its own commit. Run on success and on a failed
+  # realize alike, since the update may already have moved the lock.
+  note_committed_changes() {
+    (( in_git && ! install )) || return 0
+    local changed src=0
+    changed="$(git -C "$root" status --porcelain 2>/dev/null)" || src=$?
+    if (( src != 0 )); then
+      notes+="${notes:+$'\n'}NOTE: \`git status\` failed (exit ${src}) after the update, so committed files it changed are not listed; run \`git -C ${q_root} status\`."
+    elif [[ -n "$changed" ]]; then
+      notes+="${notes:+$'\n'}NOTE: the update changed committed files (\`.agents/registry.lock\` is the reviewed pin under this project's freshness policy). Review \`git -C ${q_root} status\` and commit the change on its own (rules/commit-conventions.md One Change Per Commit)."
+    fi
+  }
+
   out="$("$acr" update --project "$root" 2>&1)" || rc=$?
   # ACR's output reaches the session verbatim, so a provider error carrying a
   # credential-bearing URL or token is masked first.
@@ -385,6 +400,7 @@ main() {
   out="$(redact "$out")"
   if (( rc != 0 )); then
     warn "acr realize failed (exit ${rc}) — run \`${q_acr} realize --project ${q_root}\` to see why"
+    note_committed_changes
     emit "Session-start status — acr:${report:+$'\n'}${report}"$'\n'"Writing the agent files failed (exit ${rc}):"$'\n'"${out}"$'\n'"Run \`${q_acr} realize --project ${q_root}\` to diagnose it.${notes:+$'\n'}${notes}"
     return 0
   fi
@@ -394,18 +410,7 @@ main() {
     report+="${report:+$'\n'}${line}"
   done <<<"$out"
 
-  # Under `outdated`/`none` the lock (and any committed generated file) is
-  # a reviewed pin: the tree was clean before the update, so any change now is
-  # the update's, and it needs its own commit.
-  if (( in_git && ! install )); then
-    local changed src=0
-    changed="$(git -C "$root" status --porcelain 2>/dev/null)" || src=$?
-    if (( src != 0 )); then
-      notes+="${notes:+$'\n'}NOTE: \`git status\` failed (exit ${src}) after the update, so committed files it changed are not listed; run \`git -C ${q_root} status\`."
-    elif [[ -n "$changed" ]]; then
-      notes+="${notes:+$'\n'}NOTE: the update changed committed files (\`.agents/registry.lock\` is the reviewed pin under this project's freshness policy). Review \`git -C ${q_root} status\` and commit the change on its own (rules/commit-conventions.md One Change Per Commit)."
-    fi
-  fi
+  note_committed_changes
 
   if [[ -z "$report" ]]; then
     [[ -z "$notes" ]] || emit "Session-start status — acr: ${notes}"
