@@ -116,6 +116,12 @@ class ReplayTest(unittest.TestCase):
         out = replay_mod.replay(old, new, cases_of("c"), Scripted({("m", "c"): "opus"}))
         self.assertEqual([(f["old"]["routed"], f["new"]["routed"]) for f in out["flips"]], [("deep", "cheap")])
 
+    def test_a_changed_answer_is_a_flip_even_with_the_same_action(self):
+        old = version("m-old", actions={"haiku": "same", "opus": "same"})
+        new = version("m-new", actions={"haiku": "same", "opus": "same"})
+        out = replay_mod.replay(old, new, cases_of("c"), Scripted({("m-old", "c"): "haiku", ("m-new", "c"): "opus"}))
+        self.assertEqual([(f["old"]["choice"], f["new"]["choice"]) for f in out["flips"]], [("haiku", "opus")])
+
     def test_each_version_gets_its_own_input(self):
         old, new = version("m"), version("m")
         cases = [{"id": "c", "old": {"case": "thin"}, "new": {"case": "rich"}}]

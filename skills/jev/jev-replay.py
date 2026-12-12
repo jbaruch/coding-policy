@@ -18,8 +18,9 @@ Inputs:
       "min_probability" {option: p}: a pick whose own probability is below its
         threshold routes as "low_confidence";
       "actions" {option: action}: the action each option maps to (default:
-        the option name). Flips compare actions, so renaming or remapping an
-        option counts only when the action changes.
+        the option name).
+    A flip is any case whose routed action or whose raw choice differs, so a
+    changed answer is reported even when both answers map to the same action.
     Both files ask the same type. Model, question, cutoff and confidence floor
     may all differ: the replay compares what each version would route.
   --cases FILE  JSON Lines, one recorded case per line: {"id", "state"} when both
@@ -29,7 +30,7 @@ Inputs:
 Stdout, one JSON object:
   {"cases": N, "compared": M, "flips": [...], "unavailable": [...]}
   Each flip: {"case", "old": {...}, "new": {...}} with each side's answer and
-  its routed outcome under that version's cutoff or confidence floor. Each
+  its routed outcome under that version's routing. Each
   unavailable entry: {"case", "side": "old"|"new", "error"}: a case Jev could
   not answer is listed, never dropped or counted as agreement.
 
@@ -155,8 +156,9 @@ def replay(old: dict, new: dict, cases: list, transport=None) -> dict:
         if len(results) != 2:
             continue
         compared += 1
-        if results["old"]["routed"] != results["new"]["routed"]:
-            flips.append({"case": case["id"], "old": results["old"], "new": results["new"]})
+        old_r, new_r = results["old"], results["new"]
+        if old_r["routed"] != new_r["routed"] or old_r.get("choice") != new_r.get("choice"):
+            flips.append({"case": case["id"], "old": old_r, "new": new_r})
     return {"cases": len(cases), "compared": compared, "flips": flips, "unavailable": unavailable}
 
 
