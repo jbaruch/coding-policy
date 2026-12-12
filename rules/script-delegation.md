@@ -8,7 +8,8 @@ description: Deterministic operations → script, a fixed answer set read by mea
 
 ## Required Read
 
-- Before designing or changing reusable automation, before writing, reviewing or auditing a bounded classifier, or relying on an exception, read `skills/coding-contracts/references/script-delegation.md` in full. For a bounded classifier, also read `skills/jev/references/question-quality.md` in full.
+- Before designing or changing reusable automation, before writing, reviewing or auditing a bounded classifier, or relying on an exception, read `skills/coding-contracts/references/script-delegation.md` in full.
+- Before writing, reviewing or auditing a bounded classifier, also read `skills/jev/references/question-quality.md` in full.
 
 ## Boundary
 
