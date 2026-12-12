@@ -229,7 +229,8 @@ class CliTest(unittest.TestCase):
                      ["--model", MODEL, "--state", "{}", "--question", "noequals"],
                      ["--model", MODEL, "--state", "{}", "--question", "a=A?", "--question", "b=B?", "--criteria", "{}"],
                      ["--model", MODEL, "--state", "{}", "--question", "a=A?", "--criteria", "null"],
-                     ["--model", " ", "--state", "{}", "--question", "a=A?"]):
+                     ["--model", " ", "--state", "{}", "--question", "a=A?"],
+                     ["--model", MODEL, "--state", "{}", "--question", "a=A?", "--question", "a=Again?"]):
             with self.subTest(args):
                 self.assertEqual(self.run_cli(*args).returncode, 2)
 
