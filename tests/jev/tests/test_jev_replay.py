@@ -37,7 +37,7 @@ def offline_env():
     return env
 
 
-def version(model="m-old", qtype="choice", cutoff=None, min_confidence=None):
+def version(model="m-old", qtype="choice", cutoff=None, min_confidence=None, **extra):
     q: dict = {"type": qtype, "instructions": "Which model?"}
     if qtype == "choice":
         q["criteria"] = OPTIONS
@@ -46,6 +46,7 @@ def version(model="m-old", qtype="choice", cutoff=None, min_confidence=None):
         doc["cutoff"] = cutoff
     if min_confidence is not None:
         doc["min_confidence"] = min_confidence
+    doc.update(extra)
     return doc
 
 
@@ -100,6 +101,21 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual([f["new"]["routed"] for f in out["flips"]], ["low_confidence"])
         self.assertEqual(out["flips"][0]["old"]["routed"], "opus")
 
+    def test_a_new_probability_threshold_flips_the_routed_outcome(self):
+        old = version("m", min_probability={"opus": 0.8})
+        new = version("m", min_probability={"opus": 0.6})
+        out = replay_mod.replay(old, new, cases_of("c"), Scripted({("m", "c"): ("opus", 0.95)}))
+        self.assertEqual(out["flips"], [])  # P(opus) is 0.9 in the scripted answer: both route to opus
+        lowered = version("m", min_probability={"opus": 0.95})
+        out = replay_mod.replay(lowered, new, cases_of("c"), Scripted({("m", "c"): ("opus", 0.95)}))
+        self.assertEqual([(f["old"]["routed"], f["new"]["routed"]) for f in out["flips"]], [("low_confidence", "opus")])
+
+    def test_flips_compare_mapped_actions(self):
+        old = version("m", actions={"haiku": "cheap", "opus": "deep"})
+        new = version("m", actions={"haiku": "cheap", "opus": "cheap"})
+        out = replay_mod.replay(old, new, cases_of("c"), Scripted({("m", "c"): "opus"}))
+        self.assertEqual([(f["old"]["routed"], f["new"]["routed"]) for f in out["flips"]], [("deep", "cheap")])
+
     def test_each_version_gets_its_own_input(self):
         old, new = version("m"), version("m")
         cases = [{"id": "c", "old": {"case": "thin"}, "new": {"case": "rich"}}]
@@ -128,7 +144,9 @@ class CliTest(unittest.TestCase):
         cases = self.write("cases.jsonl", json.dumps({"id": "a", "state": {}}) + "\n")
         bad_cases = self.write("bad.jsonl", '{"id": 1}\n')
         blank_model = self.write("blank.json", json.dumps(version(model=" ")))
-        for args in ((good, noul, cases), (no_cutoff, no_cutoff, cases), (good, good, bad_cases), (good, blank_model, cases)):
+        bad_threshold = self.write("badthr.json", json.dumps(version(min_probability={"nope": 0.5})))
+        for args in ((good, noul, cases), (no_cutoff, no_cutoff, cases), (good, good, bad_cases), (good, blank_model, cases),
+                     (good, bad_threshold, cases)):
             with self.subTest(args):
                 result = self.run_cli("--old", args[0], "--new", args[1], "--cases", args[2])
                 self.assertEqual(result.returncode, 2)
@@ -137,11 +155,11 @@ class CliTest(unittest.TestCase):
     def test_unreachable_jev_lists_every_case_as_unavailable(self):
         good = self.write("good.json", json.dumps(version()))
         cases = self.write("cases.jsonl", "\n".join(json.dumps({"id": c, "state": {}}) for c in "ab") + "\n")
-        result = self.run_cli("--old", good, "--new", good, "--cases", cases, "--limit", "1")
+        result = self.run_cli("--old", good, "--new", good, "--cases", cases)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("incomplete", result.stderr)
         out = json.loads(result.stdout)
-        self.assertEqual((out["cases"], out["compared"], out["flips"]), (1, 0, []))
+        self.assertEqual((out["cases"], out["compared"], out["flips"]), (2, 0, []))
         self.assertEqual({u["side"] for u in out["unavailable"]}, {"old", "new"})
 
 

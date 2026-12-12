@@ -9,17 +9,22 @@ so it costs TypeSafe calls; nothing is retried.
 Inputs:
   --old FILE, --new FILE  one question version each, as JSON:
       {"model": "...", "question": {"type": "choice", "instructions": "...",
-       "criteria": {option: description}}, "min_confidence": 0.6}
+       "criteria": {option: description}}, "min_confidence": 0.6,
+       "min_probability": {option: p}, "actions": {option: action}}
     or a noul question {"type": "noul", "instructions": "..."} with a
     "cutoff" in [0, 1]: P(yes) >= cutoff reads as "yes".
-    "min_confidence" (choice only, optional, in [0, 1]) is the caller's
-    low-confidence route: a pick below it routes as "low_confidence".
+    Choice routing mirrors the caller's approved mapping; every key is optional:
+      "min_confidence" in [0, 1]: a pick below it routes as "low_confidence";
+      "min_probability" {option: p}: a pick whose own probability is below its
+        threshold routes as "low_confidence";
+      "actions" {option: action}: the action each option maps to (default:
+        the option name). Flips compare actions, so renaming or remapping an
+        option counts only when the action changes.
     Both files ask the same type. Model, question, cutoff and confidence floor
     may all differ: the replay compares what each version would route.
   --cases FILE  JSON Lines, one recorded case per line: {"id", "state"} when both
     versions take the same input, or {"id", "old_state", "new_state"} when the
     input shape changes. Each state is the full input that version's caller sends.
-  --limit N     replay only the first N cases (default: all).
 
 Stdout, one JSON object:
   {"cases": N, "compared": M, "flips": [...], "unavailable": [...]}
@@ -74,15 +79,27 @@ def load_version(path: str) -> dict:
         if cutoff is None:
             raise ValueError(f"{path}: a noul question needs a \"cutoff\" in [0, 1]")
         doc["cutoff"] = cutoff
-    elif "min_confidence" in doc:
-        floor = jev._unit(doc["min_confidence"])
-        if floor is None:
-            raise ValueError(f"{path}: \"min_confidence\" must be in [0, 1]")
-        doc["min_confidence"] = floor
+    else:
+        if "min_confidence" in doc:
+            floor = jev._unit(doc["min_confidence"])
+            if floor is None:
+                raise ValueError(f"{path}: \"min_confidence\" must be in [0, 1]")
+            doc["min_confidence"] = floor
+        options = question["criteria"]
+        thresholds = doc.get("min_probability", {})
+        if not isinstance(thresholds, dict) or not set(thresholds) <= set(options) or any(
+            jev._unit(p) is None for p in thresholds.values()
+        ):
+            raise ValueError(f"{path}: \"min_probability\" maps offered options to values in [0, 1]")
+        actions = doc.get("actions", {})
+        if not isinstance(actions, dict) or not set(actions) <= set(options) or not all(
+            isinstance(a, str) and a for a in actions.values()
+        ):
+            raise ValueError(f"{path}: \"actions\" maps offered options to nonempty action names")
     return doc
 
 
-def load_cases(path: str, limit: int | None) -> list:
+def load_cases(path: str) -> list:
     cases = []
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
@@ -102,8 +119,6 @@ def load_cases(path: str, limit: int | None) -> list:
         if not isinstance(old_state, dict) or not isinstance(new_state, dict):
             raise ValueError(f"{path}:{number}: needs a \"state\" object, or \"old_state\" and \"new_state\" objects")
         cases.append({"id": case["id"], "old": old_state, "new": new_state})
-        if limit is not None and len(cases) >= limit:
-            break
     if not cases:
         raise ValueError(f"{path}: no cases")
     return cases
@@ -114,8 +129,15 @@ def answer(version: dict, state: dict, transport=None) -> dict:
     result = jev.ask(state, {QID: version["question"]}, model=version["model"], transport=transport)[QID]
     if version["question"]["type"] == "noul":
         return {"p": result, "routed": "yes" if result >= version["cutoff"] else "no"}
+    pick = result["choice"]
     floor = version.get("min_confidence")
-    routed = "low_confidence" if floor is not None and result["confidence"] < floor else result["choice"]
+    threshold = version.get("min_probability", {}).get(pick)
+    if (floor is not None and result["confidence"] < floor) or (
+        threshold is not None and result["probabilities"][pick] < threshold
+    ):
+        routed = "low_confidence"
+    else:
+        routed = version.get("actions", {}).get(pick, pick)
     return {**result, "routed": routed}
 
 
@@ -143,15 +165,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--old", required=True)
     parser.add_argument("--new", required=True)
     parser.add_argument("--cases", required=True)
-    parser.add_argument("--limit", type=int)
     args = parser.parse_args(argv)
-    if args.limit is not None and args.limit < 1:
-        parser.error("--limit must be at least 1")
     try:
         old, new = load_version(args.old), load_version(args.new)
         if old["question"]["type"] != new["question"]["type"]:
             raise ValueError("--old and --new must ask the same question type")
-        report = replay(old, new, load_cases(args.cases, args.limit))
+        report = replay(old, new, load_cases(args.cases))
     except ValueError as exc:
         sys.stderr.write(f"jev-replay: {exc}\n")
         return 2
