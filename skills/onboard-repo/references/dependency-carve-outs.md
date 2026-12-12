@@ -25,7 +25,8 @@ The full preconditions and authority-of-record detail of each `rules/dependency-
 - ACR's own lockfile rule decides, keyed by that policy (jbaruch/agentic-context-registry#382):
   - `freshness: install`: `.agents/registry.lock` is runtime state every session rewrites. Commit neither it nor purely generated native files
   - `freshness: outdated`, `none`, or no value (ACR's default is `outdated`): the carve-out does not apply. The lock is the reviewed pin and is committed under Pinning
-- ACR writes the matching ignore rules itself; do not hand-write a `.agents/` ignore for the lock
+- ACR writes the matching ignore rules itself once a release contains jbaruch/agentic-context-registry#385; prefer that rule over a hand-written one
+- Until that release, a hand-written ignore that matches `.agents/registry.lock` (e.g., `.agents/registry.lock` or `.agents/*` in `.gitignore`) satisfies the carve-out; replace it with ACR's rule once ACR writes one
 - `github:jbaruch/*` dependencies use `requested: latest` under every freshness policy; outside `install` the committed lock pins what `latest` resolved to
 - Deterministic check: the plugin-shipped `skills/release/hooks/check-acr-latest.sh` `SessionStart` hook
 - The hook runs `acr update`, then `acr realize`, each session whenever `agents.yaml` exists
