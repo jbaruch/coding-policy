@@ -53,12 +53,12 @@
 - Inputs carry the evidence a person would decide from
 - Resolve references, e.g., a `Skill(...)` call to that skill's description
 - Include the tools or actions involved, the full text up to a stated bound, the surrounding conversation or thread, and owner context where relevant
-- A thin snippet (author and text, title and location, source and notice, a prompt excerpt) is a defect
+- A thin snippet (author and text, title and location, source and notice, a prompt excerpt) fails this check
 
 #### Option Descriptions
 
 - Each option states a real criterion: the work it fits, observable signals, 2–3 concrete examples and explicit exclusions
-- A one-line label is a defect
+- A one-line label fails this check
 
 #### Option Set
 
@@ -68,7 +68,7 @@
 
 #### Unsure and Unavailable
 
-- An explicit "unsure" option names its route: the reasoning model, the main agent or the operator
+- An explicit "unsure" option names which reasoning round it enters (Bounded Classification above): the reasoning model, the main agent or the operator
 - Low-confidence and invalid answers take the same route, recorded, never silently defaulted
 - An unavailable classifier has a defined, recorded fallback that is never silent and never drops work
 - Never cache an outage verdict as a real answer
@@ -82,7 +82,7 @@
 
 - Before a changed question goes live, replay the old and new versions on recorded real cases and review every flipped answer
 - Existing integrations are audited against these checks, not only new ones
-- A finding on an existing integration is a defect to fix in its owning repository
+- Classify each finding under `rules/review-severity.md`; fixing one outside the current task follows `rules/boy-scout.md` and the owning repository's authorization
 - Example failure: inputs of only prompt, schedule type and a script flag, with one-line option texts, made a model-tier picker choose only the cheapest model or "unsure" across 23 real scheduled tasks (jbaruch/nanoclaw#1940)
 
 ## The Regex Trap

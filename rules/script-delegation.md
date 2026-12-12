@@ -1,6 +1,6 @@
 ---
 alwaysApply: false
-applyTo: "** — when choosing between a script, a bounded classifier and the model, or authoring the scripts skills invoke"
+applyTo: "** — when choosing between a script, a bounded classifier and the model, authoring the scripts skills invoke, or writing, reviewing or auditing a bounded classifier"
 description: Deterministic operations → script, a fixed answer set read by meaning → bounded classification, everything else → LLM, the regex trap, script structure conventions, precheck gating
 ---
 
@@ -8,7 +8,7 @@ description: Deterministic operations → script, a fixed answer set read by mea
 
 ## Required Read
 
-- Before designing or changing reusable automation, before writing or reviewing a bounded classifier, or relying on an exception, read `skills/coding-contracts/references/script-delegation.md` in full.
+- Before designing or changing reusable automation, before writing, reviewing or auditing a bounded classifier, or relying on an exception, read `skills/coding-contracts/references/script-delegation.md` in full.
 
 ## Boundary
 
