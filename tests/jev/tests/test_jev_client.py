@@ -1,0 +1,230 @@
+"""Tests for skills/jev/jev-client.py.
+
+Jev is never called: every test replaces the HTTP layer through the
+`transport` argument (or the urllib opener) and replays a recorded-shape answer.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import unittest
+import urllib.error
+from email.message import Message
+from pathlib import Path
+from unittest import mock
+
+SCRIPT = Path(__file__).resolve().parents[3] / "skills" / "jev" / "jev-client.py"
+MODEL = "jev-1.14.0"
+ROUTE = {"small": "Short, single-file edits.", "large": "Multi-file refactors.", "unsure": "Not enough evidence."}
+
+
+def load():
+    spec = importlib.util.spec_from_file_location("jev_client_under_test", SCRIPT)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {SCRIPT}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+jev = load()
+
+
+class Transport:
+    """Replays `(status, body)` replies in order and records each request."""
+
+    def __init__(self, *replies):
+        self.replies = list(replies)
+        self.requests = []
+
+    def __call__(self, url, body, headers, timeout):
+        self.requests.append((url, json.loads(body), dict(headers), timeout))
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def reply(answers, model=MODEL) -> bytes:
+    return json.dumps({"model": model, "answers": answers}).encode()
+
+
+def choice_answer(picked="large", confidence=0.8, probabilities=None):
+    return {
+        "type": "choice",
+        "choice": picked,
+        "confidence": confidence,
+        "probabilities": probabilities if probabilities is not None else {"small": 0.1, "large": 0.8, "unsure": 0.1},
+    }
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.dict(os.environ, {}, clear=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop(jev.KEY_ENV, None)
+
+
+class AnswersTest(Base):
+    def test_mixed_request_returns_each_validated_answer(self):
+        t = Transport((200, reply({"urgent": {"type": "noul", "noul": 0.25}, "route": choice_answer()})))
+        out = jev.ask(
+            {"x": 1},
+            {"urgent": {"type": "noul", "instructions": "Urgent?"},
+             "route": {"type": "choice", "instructions": "Which size?", "criteria": ROUTE}},
+            model=MODEL,
+            transport=t,
+        )
+        self.assertEqual(out["urgent"], 0.25)
+        self.assertEqual(out["route"]["choice"], "large")
+        ((url, body, headers, timeout),) = t.requests
+        self.assertEqual((url, timeout), (jev.ENDPOINT, jev.TIMEOUT_SECONDS))
+        self.assertEqual(body["model"], MODEL)
+        self.assertEqual(headers, {"Content-Type": "application/json"})
+
+    def test_nouls_and_choice_shortcuts(self):
+        t = Transport((200, reply({"a": {"type": "noul", "noul": 1}})), (200, reply({"r": choice_answer("small")})))
+        self.assertEqual(jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t), {"a": 1.0})
+        self.assertEqual(jev.choice({}, "r", "Size?", ROUTE, model=MODEL, transport=t)["choice"], "small")
+
+    def test_off_contract_answers_raise_unavailable(self):
+        noul = {"a": {"type": "noul", "instructions": "A?"}}
+        cases = {
+            "wrong model": reply({"a": {"type": "noul", "noul": 0.5}}, model="other"),
+            "missing answer": reply({}),
+            "extra answer": reply({"a": {"type": "noul", "noul": 0.5}, "b": {"type": "noul", "noul": 0.5}}),
+            "wrong type": reply({"a": {"type": "choice", "noul": 0.5}}),
+            "out of range": reply({"a": {"type": "noul", "noul": 1.5}}),
+            "boolean": reply({"a": {"type": "noul", "noul": True}}),
+            "not JSON": b"<html>",
+        }
+        for name, body in cases.items():
+            with self.subTest(name), self.assertRaises(jev.JevUnavailable) as caught:
+                jev.ask({}, noul, model=MODEL, transport=Transport((200, body)))
+            self.assertEqual(str(caught.exception), jev.OFF_CONTRACT)
+
+    def test_off_contract_choices_raise_unavailable(self):
+        q = {"r": {"type": "choice", "instructions": "Size?", "criteria": ROUTE}}
+        cases = {
+            "unknown pick": choice_answer("huge"),
+            "missing probability": choice_answer(probabilities={"small": 0.5, "large": 0.5}),
+            "extra probability": choice_answer(probabilities={"small": 0.1, "large": 0.8, "unsure": 0.1, "x": 0}),
+            "bad confidence": choice_answer(confidence=2),
+        }
+        for name, answer in cases.items():
+            with self.subTest(name), self.assertRaises(jev.JevUnavailable):
+                jev.ask({}, q, model=MODEL, transport=Transport((200, reply({"r": answer}))))
+
+
+class FailureTest(Base):
+    def test_status_errors_are_never_retried_and_never_echo_the_body(self):
+        for status in (400, 403, 413, 429, 503):
+            t = Transport((status, b"PRIVATE_RESPONSE_BODY"))
+            with self.subTest(status), self.assertRaises(jev.JevUnavailable) as caught:
+                jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+            self.assertEqual(caught.exception.http_status, status)
+            self.assertNotIn("PRIVATE", str(caught.exception))
+            self.assertEqual(len(t.requests), 1)
+
+    def test_request_limit_names_only_the_known_code(self):
+        t = Transport((400, b'{"detail":{"error_type":"max_tokens_exceeded","echo":"private state"}}'))
+        with self.assertRaises(jev.JevUnavailable) as caught:
+            jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+        self.assertIn("max_tokens_exceeded", str(caught.exception))
+        self.assertNotIn("private", str(caught.exception))
+
+    def test_network_failure_and_oversized_answer(self):
+        with self.assertRaises(jev.JevUnavailable) as caught:
+            jev.nouls({}, {"a": "A?"}, model=MODEL, transport=Transport(OSError("boom")))
+        self.assertIn("gateway", str(caught.exception))
+        big = Transport((200, b" " * (jev.MAX_RESPONSE_BYTES + 1)))
+        with self.assertRaises(jev.JevUnavailable):
+            jev.nouls({}, {"a": "A?"}, model=MODEL, transport=big)
+
+    def test_native_redirect_is_not_followed(self):
+        class Opener:
+            def open(self, request, *, timeout):
+                raise urllib.error.HTTPError(request.full_url, 302, "Found", Message(), io.BytesIO(b"secret"))
+
+        with mock.patch.object(jev.urllib.request, "build_opener", lambda *_: Opener()):
+            with self.assertRaises(jev.JevUnavailable) as caught:
+                jev.nouls({}, {"a": "A?"}, model=MODEL)
+        self.assertEqual(caught.exception.http_status, 302)
+
+
+class AuthTest(Base):
+    def test_gateway_mode_sends_no_authorization(self):
+        t = Transport((401, b""))
+        with self.assertRaises(jev.JevUnavailable) as caught:
+            jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+        self.assertNotIn("Authorization", t.requests[0][2])
+        self.assertIn("no key was injected", str(caught.exception))
+
+    def test_key_mode_sends_bearer_and_never_logs_the_key(self):
+        os.environ[jev.KEY_ENV] = "sk-SECRET-123"
+        t = Transport((401, b""), OSError("down"))
+        with self.assertRaises(jev.JevUnavailable) as refused:
+            jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+        with self.assertRaises(jev.JevUnavailable) as down:
+            jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+        self.assertEqual(t.requests[0][2]["Authorization"], "Bearer sk-SECRET-123")
+        for exc in (refused.exception, down.exception):
+            self.assertNotIn("SECRET", str(exc))
+        self.assertIn(jev.KEY_ENV, str(refused.exception))
+
+
+class RequestShapeTest(Base):
+    def test_malformed_calls_raise_before_sending(self):
+        t = Transport()
+        bad = {
+            "no model": lambda: jev.nouls({}, {"a": "A?"}, model=" ", transport=t),
+            "no questions": lambda: jev.ask({}, {}, model=MODEL, transport=t),
+            "state not object": lambda: jev.nouls([], {"a": "A?"}, model=MODEL, transport=t),
+            "empty criteria": lambda: jev.choice({}, "r", "Size?", {}, model=MODEL, transport=t),
+            "blank instructions": lambda: jev.nouls({}, {"a": " "}, model=MODEL, transport=t),
+            "images without choice": lambda: jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t, images={"i": ("png", b"x")}),
+            "bad image format": lambda: jev.choice({}, "r", "?", ROUTE, model=MODEL, transport=t, images={"i": ("gif", b"x")}),
+        }
+        for name, call in bad.items():
+            with self.subTest(name), self.assertRaises(ValueError):
+                call()
+        self.assertEqual(t.requests, [])
+
+    def test_images_and_long_context_headers(self):
+        t = Transport((200, reply({"r": choice_answer()})), (200, reply({"a": {"type": "noul", "noul": 0}})))
+        jev.choice({"img": "photo"}, "r", "Size?", ROUTE, model=MODEL, transport=t, images={"photo": ("png", b"\x89PNG")})
+        jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t, long_context=True)
+        (_, img_body, img_headers, _), (_, _, lc_headers, _) = t.requests
+        self.assertEqual(img_headers[jev.IMAGES_HEADER], "true")
+        self.assertEqual(img_body["assets"]["photo"]["format"], "png")
+        self.assertEqual(lc_headers[jev.LONG_CONTEXT_HEADER], "true")
+
+
+class CliTest(unittest.TestCase):
+    def run_cli(self, *args):
+        env = {k: v for k, v in os.environ.items() if k != jev.KEY_ENV}
+        env["HTTPS_PROXY"] = "http://127.0.0.1:9"
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60)
+
+    def test_usage_errors_exit_2(self):
+        for args in (["--model", MODEL, "--state", "[", "--question", "a=A?"],
+                     ["--model", MODEL, "--state", "{}", "--question", "noequals"],
+                     ["--model", MODEL, "--state", "{}", "--question", "a=A?", "--question", "b=B?", "--criteria", "{}"]):
+            with self.subTest(args):
+                self.assertEqual(self.run_cli(*args).returncode, 2)
+
+    def test_unreachable_jev_exits_1_with_cause(self):
+        result = self.run_cli("--model", MODEL, "--state", "{}", "--question", "a=A?")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("jev-client:", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()
