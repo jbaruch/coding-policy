@@ -22,7 +22,7 @@
 #   9. Fetch fails (origin gone)      -> a "not updated" status, acr never called.
 #  10. Outside git, agents.yaml       -> installs (no checkout to sync).
 #  11. acr older than ACR_MIN_VERSION -> an upgrade status, acr never run.
-#  12. Committed registry lock        -> refused, untrack guidance.
+#  12. install policy, committed lock -> refused, untrack + ACR ignore guidance.
 #  13. Pinned jbaruch dependency      -> carve-out NOTE, update still runs.
 #  14. Portable mode (under tessl)    -> updates as natively.
 #  15. Fetch fails with a secret URL  -> exit code only, no URL in the status.
@@ -30,7 +30,7 @@
 #  17. jq only, no timeout utility    -> check and update run (bounded-fetch fallback).
 #  18. Neither python3 nor jq         -> no update, warning on stderr.
 #  19. origin's default renamed       -> checked against origin's live HEAD.
-#  20. Lock not gitignored            -> refused, .gitignore guidance.
+#  20. install policy, lock unignored -> refused, ACR ignore guidance.
 #  21. Zero fetch timeout             -> default bound, update runs.
 #  22. python3 present but failing    -> jq runs the pin check.
 #  23. Fetched ref behind origin's tip -> not updated.
@@ -39,6 +39,13 @@
 #  26. Only unchanged rows, converged -> realize runs, silent.
 #  27. realize fails                  -> moved rows + a copyable realize command.
 #  28. realize failed last session    -> unchanged rows, realize retried and reported.
+#  29. outdated policy, lock moved     -> updates, commit-on-its-own note.
+#  30. none policy, lock unchanged     -> updates silently.
+#  31. no policy, lock unignored       -> updates (committable pin).
+#  32. quoted freshness key            -> read as install, refused.
+#  33. grep cannot read agents.yaml    -> no update, diagnostic status.
+#  34. outdated, lock moved, realize fails -> failure status keeps the commit note.
+#  35. outdated, lock moved, update fails  -> failure status keeps the commit note.
 #
 # Run: bash hooks/tests/test_check_acr_latest.sh
 set -uo pipefail
@@ -51,6 +58,7 @@ pass() { PASS=$((PASS+1)); }
 fail() { FAIL=$((FAIL+1)); echo "  ✗ FAIL: $1" >&2; }
 
 # A fake acr: appends its argv to $FAKE_CALLS, prints FAKE_OUT, exits FAKE_RC.
+# `update` with FAKE_TOUCH set appends a line to that file (a moved lock).
 # `realize` prints FAKE_REALIZE_OUT and exits FAKE_REALIZE_RC instead.
 mk_fake_acr() {
   cat > "$TMP/acr" <<'FAKE' || die "cannot write the fake acr"
@@ -67,6 +75,7 @@ if [[ "${1:-}" == realize ]]; then
   if [[ -n "${FAKE_REALIZE_OUT:-}" ]]; then printf '%s\n' "$FAKE_REALIZE_OUT"; fi
   exit "${FAKE_REALIZE_RC:-0}"
 fi
+if [[ -n "${FAKE_TOUCH:-}" ]]; then printf 'moved\n' >> "$FAKE_TOUCH"; fi
 if [[ -n "${FAKE_OUT:-}" ]]; then printf '%s\n' "$FAKE_OUT"; fi
 exit "${FAKE_RC:-0}"
 FAKE
@@ -89,6 +98,30 @@ mk_project() { # <name>
   git clone -q "$ORIGIN" "$TMP/$1" 2>"$TMP/clone.err" || die "clone failed: $(cat "$TMP/clone.err")"
   PROJECT="$(cd "$TMP/$1" && pwd -P)" || die "cannot resolve $TMP/$1"
   SEED="$seed"
+}
+
+# Set agents.yaml's freshness policy and commit and push it.
+set_freshness() { # <policy>
+  printf 'freshness: %s\n' "$1" >> "$PROJECT/agents.yaml" || die "cannot write freshness"
+  git -C "$PROJECT" commit -q -am "freshness $1" || die "commit freshness failed"
+  git -C "$PROJECT" push -q origin main || die "push freshness failed"
+}
+
+# Commit and push a registry lock in PROJECT.
+commit_lock() {
+  mkdir -p "$PROJECT/.agents" || die "cannot create .agents"
+  printf 'lock\n' > "$PROJECT/.agents/registry.lock" || die "cannot write lock"
+  git -C "$PROJECT" add -f .agents/registry.lock || die "git add lock failed"
+  git -C "$PROJECT" commit -q -m lock || die "commit lock failed"
+  git -C "$PROJECT" push -q origin main || die "push lock failed"
+}
+
+# Drop the .gitignore so nothing ignores the lock, and push.
+drop_ignore() {
+  git -C "$PROJECT" rm -q --cached .gitignore || die "untrack .gitignore failed"
+  rm "$PROJECT/.gitignore" || die "rm .gitignore failed"
+  git -C "$PROJECT" commit -q -m "drop ignore" || die "commit failed"
+  git -C "$PROJECT" push -q origin main || die "push failed"
 }
 
 # run <dir> [env...] -> OUT, RC
@@ -199,16 +232,15 @@ main() {
   if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "acr 0.3.9 is older than" >/dev/null && context | grep "brew upgrade" >/dev/null; then
     pass; else fail "old acr: expected an upgrade status and no run, got OUT=$OUT calls=$CALLS"; fi
 
-  # 12. a committed registry lock -> not updated, untrack guidance.
+  # 12. freshness: install with a committed lock -> not updated, untrack
+  #     guidance pointing at ACR's managed ignore, not a hand-written one.
   mk_project p12
-  mkdir -p "$PROJECT/.agents" || die "cannot create .agents"
-  printf 'lock\n' > "$PROJECT/.agents/registry.lock" || die "cannot write lock"
-  git -C "$PROJECT" add -f .agents/registry.lock || die "git add lock failed"
-  git -C "$PROJECT" commit -q -m lock || die "commit lock failed"
-  git -C "$PROJECT" push -q origin main || die "push lock failed"
+  set_freshness install
+  commit_lock
   run "$PROJECT" FAKE_OUT="Updated something"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null && context | grep "git rm --cached" >/dev/null; then
-    pass; else fail "tracked lock: expected a refusal with untrack guidance, got OUT=$OUT calls=$CALLS"; fi
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null && context | grep "git rm --cached" >/dev/null \
+    && context | grep "agentic-context-registry#382" >/dev/null && ! context | grep "gitignore \`.agents/\`" >/dev/null; then
+    pass; else fail "install, tracked lock: expected a refusal pointing at ACR's ignore rule, got OUT=$OUT calls=$CALLS"; fi
 
   # 13. a pinned jbaruch dependency -> the carve-out NOTE, and the update still runs.
   mk_project p13
@@ -241,7 +273,7 @@ main() {
   mk_project p17
   local tools="$TMP/jq-tools" t real
   mkdir -p "$tools" || die "cannot create $tools"
-  for t in bash git jq env mktemp cat rm; do
+  for t in bash git grep jq env mktemp cat rm; do
     real="$(command -v "$t")" || die "$t required for these tests"
     ln -sf "$real" "$tools/$t" || die "cannot link $t"
   done
@@ -257,7 +289,7 @@ main() {
   mk_project p18
   local bare="$TMP/bare-tools"
   mkdir -p "$bare" || die "cannot create $bare"
-  for t in bash git env mktemp cat rm; do
+  for t in bash git grep env mktemp cat rm; do
     real="$(command -v "$t")" || die "$t required for these tests"
     ln -sf "$real" "$bare/$t" || die "cannot link $t"
   done
@@ -278,15 +310,15 @@ main() {
   if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "does not contain \`origin/develop\`" >/dev/null; then
     pass; else fail "renamed default: expected a skip naming origin/develop, got OUT=$OUT calls=$CALLS"; fi
 
-  # 20. no ignore rule for the lock -> not updated, .gitignore guidance.
+  # 20. freshness: install with no ignore rule for the lock -> not updated,
+  #     guidance pointing at ACR's managed ignore.
   mk_project p20
-  git -C "$PROJECT" rm -q --cached .gitignore || die "untrack .gitignore failed"
-  rm "$PROJECT/.gitignore" || die "rm .gitignore failed"
-  git -C "$PROJECT" commit -q -m "drop ignore" || die "commit failed"
-  git -C "$PROJECT" push -q origin main || die "push failed"
+  set_freshness install
+  drop_ignore
   run "$PROJECT" FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "is not gitignored" >/dev/null && context | grep "Add \`.agents/\` to \`.gitignore\`" >/dev/null; then
-    pass; else fail "unignored lock: expected a refusal with .gitignore guidance, got OUT=$OUT calls=$CALLS"; fi
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "nothing ignores it" >/dev/null && context | grep "agentic-context-registry#382" >/dev/null \
+    && ! context | grep "Add \`.agents/\`" >/dev/null; then
+    pass; else fail "install, unignored lock: expected a refusal pointing at ACR's ignore rule, got OUT=$OUT calls=$CALLS"; fi
 
   # 21. a zero fetch timeout never switches the bound off (the default applies).
   mk_project p21
@@ -363,6 +395,77 @@ main() {
   if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
     && [[ "$(context)" == $'Session-start status — acr:\nApplied 3 realization change(s) for claude-code.' ]]; then
     pass; else fail "realize retry: expected realize rerun and reported, got OUT=$OUT calls=$CALLS"; fi
+
+  # 29. freshness: outdated with a committed lock the update moves -> the
+  #     update runs, no untrack guidance, and the change is flagged for its
+  #     own commit.
+  mk_project p29
+  set_freshness outdated
+  commit_lock
+  run "$PROJECT" FAKE_TOUCH="$PROJECT/.agents/registry.lock" FAKE_OUT="github:jbaruch/coding-policy v1 -> v2"
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
+    && context | grep "v1 -> v2" >/dev/null && context | grep "commit the change on its own" >/dev/null \
+    && ! context | grep "git rm --cached" >/dev/null; then
+    pass; else fail "outdated, tracked lock: expected the update and a commit note, got OUT=$OUT calls=$CALLS"; fi
+
+  # 30. freshness: none with the lock committed and unchanged -> silent.
+  mk_project p30
+  set_freshness none
+  commit_lock
+  run "$PROJECT"
+  if [[ $RC -eq 0 && -z "$OUT" ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]]; then
+    pass; else fail "none, unchanged lock: expected a silent update, got OUT=$OUT calls=$CALLS"; fi
+
+  # 31. no freshness value and nothing ignoring the lock -> updates (the lock
+  #     is a committable pin, not a refusal).
+  mk_project p31
+  drop_ignore
+  run "$PROJECT" FAKE_OUT="Updated x"
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
+    && ! context | grep "not updated" >/dev/null; then
+    pass; else fail "no policy, unignored lock: expected an update, got OUT=$OUT calls=$CALLS"; fi
+
+  # 32. a quoted freshness key still reads as install -> refused.
+  mk_project p32
+  printf '"freshness": "install"\n' >> "$PROJECT/agents.yaml" || die "cannot write freshness"
+  git -C "$PROJECT" commit -q -am "quoted freshness" || die "commit failed"
+  git -C "$PROJECT" push -q origin main || die "push failed"
+  commit_lock
+  run "$PROJECT" FAKE_OUT="Updated x"
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null; then
+    pass; else fail "quoted key: expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
+
+  # 33. agents.yaml unreadable by grep -> no update, a diagnostic status.
+  mk_project p33
+  local nogrep="$TMP/nogrep-tools"
+  mkdir -p "$nogrep" || die "cannot create $nogrep"
+  for t in bash git python3 env mktemp cat rm; do
+    real="$(command -v "$t")" || die "$t required for these tests"
+    ln -sf "$real" "$nogrep/$t" || die "cannot link $t"
+  done
+  OUT="$(cd "$PROJECT" && env PATH="$nogrep" ACR_BIN="$TMP/acr" FAKE_CALLS="$TMP/calls" FAKE_OUT="Updated x" \
+    "$nogrep/bash" "$SCRIPT" </dev/null 2>"$TMP/err")"; RC=$?; read_calls
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "reading the \`freshness\` policy from agents.yaml failed" >/dev/null; then
+    pass; else fail "grep failure: expected no update and a diagnostic, got OUT=$OUT calls=$CALLS err=$(cat "$TMP/err")"; fi
+  rm -f "$TMP/calls" || die "cannot reset calls"
+
+  # 34. outdated, the update moves the committed lock, then realize fails ->
+  #     the failure status still carries the commit-on-its-own note.
+  mk_project p34
+  set_freshness outdated
+  commit_lock
+  run "$PROJECT" FAKE_TOUCH="$PROJECT/.agents/registry.lock" FAKE_OUT="github:jbaruch/coding-policy v1 -> v2" FAKE_REALIZE_OUT="realize: interrupted" FAKE_REALIZE_RC=1
+  if [[ $RC -eq 0 ]] && context | grep "Writing the agent files failed" >/dev/null && context | grep "commit the change on its own" >/dev/null; then
+    pass; else fail "outdated, realize fails: expected the commit note with the failure, got OUT=$OUT calls=$CALLS"; fi
+
+  # 35. outdated, the update moves the committed lock, then itself fails ->
+  #     the failure status still carries the commit-on-its-own note.
+  mk_project p35
+  set_freshness outdated
+  commit_lock
+  run "$PROJECT" FAKE_TOUCH="$PROJECT/.agents/registry.lock" FAKE_OUT="partial" FAKE_RC=1
+  if [[ $RC -eq 0 ]] && context | grep "updating ACR dependencies failed" >/dev/null && context | grep "commit the change on its own" >/dev/null; then
+    pass; else fail "outdated, update fails: expected the commit note with the failure, got OUT=$OUT calls=$CALLS"; fi
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} failed, ${PASS} passed"; exit 1; fi
