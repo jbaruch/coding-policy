@@ -1,3 +1,7 @@
+## 0.10.86 — 2026-12-12
+
+- fix(jev): refuse a repeated question id in the CLI (#951)
+
 ## 0.10.85 — 2026-12-12
 
 - feat(jev): ship a standard Jev client and question skill (#950)
