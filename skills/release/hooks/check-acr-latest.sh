@@ -6,8 +6,11 @@
 # dependency (each declared `latest`, `tessl:` sources included) to its newest
 # release; pinned tags and commits never move. `acr realize` then runs after
 # every successful update, so the agent files match the lock even when an
-# earlier session's realize failed. The run is not throttled and does not
-# depend on the `freshness` policy in `agents.yaml`.
+# earlier session's realize failed. The run is not throttled. The `freshness`
+# policy in `agents.yaml` decides only the lockfile rule: under `install` the
+# lock is runtime state that must not be committed; under `outdated`, `none`
+# or no value it is the committed pin, and a change the update makes to
+# committed files is reported for its own commit.
 #
 # Run from hooks/session-start.sh, which merges its status with the others.
 #
@@ -299,33 +302,44 @@ main() {
     return 0
   fi
 
+  # Which lockfile rule applies is keyed by the project's freshness policy
+  # (rules/dependency-management.md Runtime-Managed Manifest Carve-Out;
+  # jbaruch/agentic-context-registry#382). `freshness: install` makes the lock
+  # runtime state, never committed. `outdated`, `none` or no value (ACR's
+  # stored default is `outdated`) makes it the reviewed pin, committed.
+  local install=0
+  if grep -Eq "^freshness:[[:space:]]*[\"']?install[\"']?[[:space:]]*(#.*)?$" "${root}/agents.yaml"; then
+    install=1
+  fi
+
   if (( in_git )); then
-    local trc=0
-    # --error-unmatch exits 1 for an untracked path (its expected message is
-    # silenced); anything else is a git failure, reported and never updated.
-    git -C "$root" ls-files --error-unmatch .agents/registry.lock >/dev/null 2>&1 || trc=$?
-    if (( trc > 1 )); then
-      emit "Session-start status — acr: \`git ls-files\` failed (exit ${trc}) checking whether \`.agents/registry.lock\` is tracked, so ACR dependencies were not updated; run \`git -C $(printf '%q' "$root") status\` to see why."
-      return 0
+    if (( install )); then
+      local trc=0
+      # --error-unmatch exits 1 for an untracked path (its expected message is
+      # silenced); anything else is a git failure, reported and never updated.
+      git -C "$root" ls-files --error-unmatch .agents/registry.lock >/dev/null 2>&1 || trc=$?
+      if (( trc > 1 )); then
+        emit "Session-start status — acr: \`git ls-files\` failed (exit ${trc}) checking whether \`.agents/registry.lock\` is tracked, so ACR dependencies were not updated; run \`git -C $(printf '%q' "$root") status\` to see why."
+        return 0
+      fi
+      if (( trc == 0 )); then
+        emit "Session-start status — acr: \`.agents/registry.lock\` is committed here, but \`freshness: install\` makes it runtime state that every session rewrites, so ACR dependencies were not updated. Untrack it (\`git rm --cached .agents/registry.lock\`) and let ACR keep the matching ignore rule instead of hand-writing one (Runtime-Managed Manifest Carve-Out, rules/dependency-management.md; jbaruch/agentic-context-registry#382).${notes:+$'\n'}${notes}"
+        return 0
+      fi
+      # An update must never create an unignored runtime lock. check-ignore
+      # exits 1 for a path no rule ignores; anything above 1 is a git failure.
+      local irc=0
+      git -C "$root" check-ignore -q .agents/registry.lock || irc=$?
+      case "$irc" in
+        0) ;;
+        1)
+          emit "Session-start status — acr: \`freshness: install\` makes \`.agents/registry.lock\` runtime state, but nothing ignores it here, so an update would create an unignored file; ACR dependencies were not updated. Let ACR write the matching ignore rule instead of hand-writing one (Runtime-Managed Manifest Carve-Out, rules/dependency-management.md; jbaruch/agentic-context-registry#382).${notes:+$'\n'}${notes}"
+          return 0 ;;
+        *)
+          emit "Session-start status — acr: \`git check-ignore\` failed (exit ${irc}) for \`.agents/registry.lock\`, so ACR dependencies were not updated; run \`git -C $(printf '%q' "$root") status\` to see why."
+          return 0 ;;
+      esac
     fi
-    if (( trc == 0 )); then
-      emit "Session-start status — acr: \`.agents/registry.lock\` is committed here, so updating it would be an unfocused dependency change; ACR dependencies were not updated. Untrack it (\`git rm --cached .agents/registry.lock\`, gitignore \`.agents/\`) per the Runtime-Managed Manifest Carve-Out (rules/dependency-management.md).${notes:+$'\n'}${notes}"
-      return 0
-    fi
-    # The carve-out covers the lock only while it is gitignored: an update must
-    # never create an unignored resolved-state file. check-ignore exits 1 for a
-    # path no rule ignores; anything above 1 is a git failure.
-    local irc=0
-    git -C "$root" check-ignore -q .agents/registry.lock || irc=$?
-    case "$irc" in
-      0) ;;
-      1)
-        emit "Session-start status — acr: \`.agents/registry.lock\` is not gitignored here, so an update would create an unignored resolved-state file; ACR dependencies were not updated. Add \`.agents/\` to \`.gitignore\` per the Runtime-Managed Manifest Carve-Out (rules/dependency-management.md).${notes:+$'\n'}${notes}"
-        return 0 ;;
-      *)
-        emit "Session-start status — acr: \`git check-ignore\` failed (exit ${irc}) for \`.agents/registry.lock\`, so ACR dependencies were not updated; run \`git -C $(printf '%q' "$root") status\` to see why."
-        return 0 ;;
-    esac
     if ! reason="$(cd "$root" && unsafe_reason)"; then
       emit "Session-start status — acr: could not enter $(printf '%q' "$root") to check it, so ACR dependencies were not updated; check the directory exists and is readable, then start a new session."
       return 0
@@ -371,6 +385,19 @@ main() {
     [[ "$line" == "Realization is already current"* ]] && continue
     report+="${report:+$'\n'}${line}"
   done <<<"$out"
+
+  # Under `outdated`/`none` the lock (and any committed generated file) is
+  # a reviewed pin: the tree was clean before the update, so any change now is
+  # the update's, and it needs its own commit.
+  if (( in_git && ! install )); then
+    local changed src=0
+    changed="$(git -C "$root" status --porcelain 2>/dev/null)" || src=$?
+    if (( src != 0 )); then
+      notes+="${notes:+$'\n'}NOTE: \`git status\` failed (exit ${src}) after the update, so committed files it changed are not listed; run \`git -C ${q_root} status\`."
+    elif [[ -n "$changed" ]]; then
+      notes+="${notes:+$'\n'}NOTE: the update changed committed files (\`.agents/registry.lock\` is the reviewed pin under this project's freshness policy). Review \`git -C ${q_root} status\` and commit the change on its own (rules/commit-conventions.md One Change Per Commit)."
+    fi
+  fi
 
   if [[ -z "$report" ]]; then
     [[ -z "$notes" ]] || emit "Session-start status — acr: ${notes}"
