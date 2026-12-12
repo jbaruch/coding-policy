@@ -1,3 +1,7 @@
+## 0.10.84 — 2026-12-12
+
+- docs(policy): teach and audit classifier question quality (#948)
+
 ## 0.10.83 — 2026-12-12
 
 - fix(release): allow a hand-written ACR lock ignore for now (#947)
