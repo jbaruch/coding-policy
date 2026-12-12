@@ -116,6 +116,24 @@ def _unit(p) -> float | None:
     return float(p)
 
 
+def _strict_json(value, where: str) -> None:
+    """Refuse anything json.dumps would coerce or reject: only string object
+    keys, lists (never tuples), strings, booleans, None, ints and finite floats."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError(f"{where} has a non-string object key {key!r}")
+            _strict_json(item, where)
+    elif isinstance(value, list):
+        for item in value:
+            _strict_json(item, where)
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{where} holds a non-finite number")
+    elif value is not None and not isinstance(value, (str, bool, int)):
+        raise ValueError(f"{where} holds a non-JSON value of type {type(value).__name__}")
+
+
 def _check_questions(questions: dict) -> None:
     """Refuse a malformed question set before anything is sent."""
     if not isinstance(questions, dict) or not questions:
@@ -133,8 +151,10 @@ def _check_questions(questions: dict) -> None:
             if not isinstance(criteria, dict) or not criteria:
                 raise ValueError(f"choice question {qid!r} needs at least one option")
             for option, description in criteria.items():
-                if not isinstance(option, str) or not option or not isinstance(description, str):
-                    raise ValueError(f"choice question {qid!r} maps each option name to its description")
+                if not isinstance(option, str) or not option or not isinstance(description, (str, dict)):
+                    raise ValueError(
+                        f"choice question {qid!r} maps each option name to its description, a string or JSON object"
+                    )
 
 
 def _read_choice(answer: dict, criteria: dict) -> dict:
@@ -192,6 +212,9 @@ def ask(
     `{"type": "choice", "instructions", "criteria": {option: description}}`)
     about `state` in one request.
 
+    A choice option's description is a string or a JSON object (e.g. structured
+    route facts); an object is sent unchanged and must be strict JSON.
+
     Returns id -> P(yes) for a noul, or id -> `{"choice", "probabilities",
     "confidence"}` for a choice. `images` maps each reference string the state
     uses to `(format, bytes)`, format `png` or `jpg`; it needs at least one
@@ -202,6 +225,11 @@ def ask(
     if not isinstance(state, dict):
         raise ValueError("state must be a JSON object")
     _check_questions(questions)
+    try:
+        _strict_json(state, "the state")
+        _strict_json(questions, "the questions")
+    except RecursionError:
+        raise ValueError("the request is nested too deeply or refers to itself") from None
     request = {"state": state, "model": model, "questions": questions}
     headers = {"Content-Type": "application/json"}
     if images:

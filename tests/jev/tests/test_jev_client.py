@@ -98,6 +98,13 @@ class AnswersTest(Base):
         self.assertEqual(body["model"], MODEL)
         self.assertEqual(headers, {"Content-Type": "application/json"})
 
+    def test_object_descriptions_are_sent_unchanged(self):
+        routes = {"fast": {"model": "m1", "fit": "short edits"}, "deep": {"model": "m2", "fit": "design"}}
+        t = Transport((200, reply({"r": {"type": "choice", "choice": "deep", "confidence": 0.7,
+                                         "probabilities": {"fast": 0.3, "deep": 0.7}}})))
+        self.assertEqual(jev.choice({}, "r", "Which route?", routes, model=MODEL, transport=t)["choice"], "deep")
+        self.assertEqual(t.requests[0][1]["questions"]["r"]["criteria"], routes)
+
     def test_nouls_and_choice_shortcuts(self):
         t = Transport((200, reply({"a": {"type": "noul", "noul": 1}})), (200, reply({"r": choice_answer("small")})))
         self.assertEqual(jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t), {"a": 1.0})
@@ -203,11 +210,24 @@ class RequestShapeTest(Base):
             "image entry not a pair": lambda: jev.choice({}, "r", "?", ROUTE, model=MODEL, transport=t, images={"i": None}),
             "images not a mapping": lambda: jev.choice({}, "r", "?", ROUTE, model=MODEL, transport=t, images=[("png", b"x")]),
             "bytes in state": lambda: jev.nouls({"blob": b"x"}, {"a": "A?"}, model=MODEL, transport=t),
+            "non-JSON object description": lambda: jev.choice({}, "r", "?", {"a": {"x": float("inf")}}, model=MODEL, transport=t),
+            "list description": lambda: jev.choice({}, "r", "?", {"a": ["x"]}, model=MODEL, transport=t),
+            "colliding nested keys": lambda: jev.choice({}, "r", "?", {"a": {"pool": {1: "cpu", "1": "gpu"}}}, model=MODEL, transport=t),
+            "tuple in description": lambda: jev.choice({}, "r", "?", {"a": {"x": (1, 2)}}, model=MODEL, transport=t),
+            "non-string key in state": lambda: jev.nouls({1: "x"}, {"a": "A?"}, model=MODEL, transport=t),
             "NaN in state": lambda: jev.nouls({"x": float("nan")}, {"a": "A?"}, model=MODEL, transport=t),
         }
         for name, call in bad.items():
             with self.subTest(name), self.assertRaises(ValueError):
                 call()
+        self.assertEqual(t.requests, [])
+
+    def test_self_referential_state_is_refused_before_sending(self):
+        state: dict = {}
+        state["self"] = state
+        t = Transport()
+        with self.assertRaises(ValueError):
+            jev.nouls(state, {"a": "A?"}, model=MODEL, transport=t)
         self.assertEqual(t.requests, [])
 
     def test_images_and_long_context_headers(self):
