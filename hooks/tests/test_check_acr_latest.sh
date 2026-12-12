@@ -41,11 +41,12 @@
 #  28. realize failed last session    -> unchanged rows, realize retried and reported.
 #  29. outdated policy, lock moved     -> updates, commit-on-its-own note.
 #  30. none policy, lock unchanged     -> updates silently.
-#  31. no policy, lock unignored       -> updates (committable pin).
+#  31. no policy, lock unignored       -> install default, refused.
 #  32. quoted freshness key            -> read as install, refused.
 #  33. grep cannot read agents.yaml    -> no update, diagnostic status.
 #  34. outdated, lock moved, realize fails -> failure status keeps the commit note.
 #  35. outdated, lock moved, update fails  -> failure status keeps the commit note.
+#  36. no policy, committed lock       -> install default, refused.
 #
 # Run: bash hooks/tests/test_check_acr_latest.sh
 set -uo pipefail
@@ -416,14 +417,20 @@ main() {
   if [[ $RC -eq 0 && -z "$OUT" ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]]; then
     pass; else fail "none, unchanged lock: expected a silent update, got OUT=$OUT calls=$CALLS"; fi
 
-  # 31. no freshness value and nothing ignoring the lock -> updates (the lock
-  #     is a committable pin, not a refusal).
+  # 31. no freshness value (ACR's default is install) and nothing ignoring
+  #     the lock -> refused, ACR ignore guidance.
   mk_project p31
   drop_ignore
   run "$PROJECT" FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
-    && ! context | grep "not updated" >/dev/null; then
-    pass; else fail "no policy, unignored lock: expected an update, got OUT=$OUT calls=$CALLS"; fi
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "nothing ignores it" >/dev/null; then
+    pass; else fail "no policy, unignored lock: expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
+
+  # 36. no freshness value with a committed lock -> refused, untrack guidance.
+  mk_project p36
+  commit_lock
+  run "$PROJECT" FAKE_OUT="Updated x"
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null && context | grep "git rm --cached" >/dev/null; then
+    pass; else fail "no policy, tracked lock: expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
 
   # 32. a quoted freshness key still reads as install -> refused.
   mk_project p32

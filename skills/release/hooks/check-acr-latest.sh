@@ -7,10 +7,10 @@
 # release; pinned tags and commits never move. `acr realize` then runs after
 # every successful update, so the agent files match the lock even when an
 # earlier session's realize failed. The run is not throttled. The `freshness`
-# policy in `agents.yaml` decides only the lockfile rule: under `install` the
-# lock is runtime state that must not be committed; under `outdated`, `none`
-# or no value it is the committed pin, and a change the update makes to
-# committed files is reported for its own commit.
+# policy in `agents.yaml` decides only the lockfile rule: under `install` or
+# no value (ACR's default) the lock is runtime state that must not be
+# committed; under `outdated` or `none` it is the committed pin, and a change
+# the update makes to committed files is reported for its own commit.
 #
 # Run from hooks/session-start.sh, which merges its status with the others.
 #
@@ -304,21 +304,25 @@ main() {
 
   # Which lockfile rule applies is keyed by the project's freshness policy
   # (rules/dependency-management.md Runtime-Managed Manifest Carve-Out;
-  # jbaruch/agentic-context-registry#382). `freshness: install` makes the lock
-  # runtime state, never committed. `outdated`, `none` or no value (ACR's
-  # stored default is `outdated`) makes it the reviewed pin, committed.
+  # jbaruch/agentic-context-registry#382). `install`, or no value (ACR's
+  # default since jbaruch/agentic-context-registry#388), makes the lock
+  # runtime state, never committed. `outdated` or `none` makes it the
+  # reviewed pin, committed.
   # ACR writes the key as a plain top-level `freshness: <policy>` line; a
-  # quoted key is accepted too. grep exits 1 for no match (not `install`);
-  # anything above is a read failure, and the policy is never guessed.
-  local install=0 grc=0
-  grep -Eq "^[\"']?freshness[\"']?:[[:space:]]*[\"']?install[\"']?[[:space:]]*(#.*)?$" "${root}/agents.yaml" || grc=$?
-  case "$grc" in
-    0) install=1 ;;
-    1) ;;
-    *)
-      emit "Session-start status — acr: reading the \`freshness\` policy from agents.yaml failed (grep exit ${grc}), so ACR dependencies were not updated; check that $(printf '%q' "${root}/agents.yaml") is readable and grep is on PATH."
-      return 0 ;;
-  esac
+  # quoted key is accepted too. grep exits 1 for no match; anything above is
+  # a read failure, and the policy is never guessed.
+  local install=0 grc=0 key='^["'"'"']?freshness["'"'"']?:'
+  grep -Eq "${key}" "${root}/agents.yaml" || grc=$?
+  if (( grc == 1 )); then
+    install=1
+  elif (( grc == 0 )); then
+    grep -Eq "${key}[[:space:]]*[\"']?install[\"']?[[:space:]]*(#.*)?$" "${root}/agents.yaml" || grc=$?
+    (( grc == 0 )) && install=1
+  fi
+  if (( grc > 1 )); then
+    emit "Session-start status — acr: reading the \`freshness\` policy from agents.yaml failed (grep exit ${grc}), so ACR dependencies were not updated; check that $(printf '%q' "${root}/agents.yaml") is readable and grep is on PATH."
+    return 0
+  fi
 
   if (( in_git )); then
     if (( install )); then
@@ -331,7 +335,7 @@ main() {
         return 0
       fi
       if (( trc == 0 )); then
-        emit "Session-start status — acr: \`.agents/registry.lock\` is committed here, but \`freshness: install\` makes it runtime state that every session rewrites, so ACR dependencies were not updated. Untrack it (\`git rm --cached .agents/registry.lock\`) and let ACR keep the matching ignore rule instead of hand-writing one (Runtime-Managed Manifest Carve-Out, rules/dependency-management.md; jbaruch/agentic-context-registry#382).${notes:+$'\n'}${notes}"
+        emit "Session-start status — acr: \`.agents/registry.lock\` is committed here, but this project's freshness policy (\`install\`, set or by default) makes it runtime state that every session rewrites, so ACR dependencies were not updated. Untrack it (\`git rm --cached .agents/registry.lock\`) and let ACR keep the matching ignore rule instead of hand-writing one (Runtime-Managed Manifest Carve-Out, rules/dependency-management.md; jbaruch/agentic-context-registry#382).${notes:+$'\n'}${notes}"
         return 0
       fi
       # An update must never create an unignored runtime lock. check-ignore
@@ -341,7 +345,7 @@ main() {
       case "$irc" in
         0) ;;
         1)
-          emit "Session-start status — acr: \`freshness: install\` makes \`.agents/registry.lock\` runtime state, but nothing ignores it here, so an update would create an unignored file; ACR dependencies were not updated. Let ACR write the matching ignore rule instead of hand-writing one (Runtime-Managed Manifest Carve-Out, rules/dependency-management.md; jbaruch/agentic-context-registry#382).${notes:+$'\n'}${notes}"
+          emit "Session-start status — acr: this project's freshness policy (\`install\`, set or by default) makes \`.agents/registry.lock\` runtime state, but nothing ignores it here, so an update would create an unignored file; ACR dependencies were not updated. Let ACR write the matching ignore rule instead of hand-writing one (Runtime-Managed Manifest Carve-Out, rules/dependency-management.md; jbaruch/agentic-context-registry#382).${notes:+$'\n'}${notes}"
           return 0 ;;
         *)
           emit "Session-start status — acr: \`git check-ignore\` failed (exit ${irc}) for \`.agents/registry.lock\`, so ACR dependencies were not updated; run \`git -C $(printf '%q' "$root") status\` to see why."

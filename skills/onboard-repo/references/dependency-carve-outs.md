@@ -21,16 +21,16 @@ The full preconditions and authority-of-record detail of each `rules/dependency-
 
 ### Authority of Record — consumer `agents.yaml`
 
-- Covered manifest: the fleet's consumer ACR `agents.yaml` whose top-level `freshness` is `install`
+- Covered manifest: the fleet's consumer ACR `agents.yaml` whose top-level `freshness` is `install` or absent (ACR's default, jbaruch/agentic-context-registry#388)
 - ACR's own lockfile rule decides, keyed by that policy (jbaruch/agentic-context-registry#382):
-  - `freshness: install`: `.agents/registry.lock` is runtime state every session rewrites. Commit neither it nor purely generated native files
-  - `freshness: outdated`, `none`, or no value (ACR's default is `outdated`): the carve-out does not apply. The lock is the reviewed pin and is committed under Pinning
+  - `freshness: install` or no value: `.agents/registry.lock` is runtime state every session rewrites. Commit neither it nor purely generated native files
+  - `freshness: outdated` or `none`: the carve-out does not apply. The lock is the reviewed pin and is committed under Pinning
 - ACR writes the matching ignore rules itself; do not hand-write a `.agents/` ignore for the lock
 - `github:jbaruch/*` dependencies use `requested: latest` under every freshness policy; outside `install` the committed lock pins what `latest` resolved to
 - Deterministic check: the plugin-shipped `skills/release/hooks/check-acr-latest.sh` `SessionStart` hook
 - The hook runs `acr update`, then `acr realize`, each session whenever `agents.yaml` exists
 - The hook flags any `github:jbaruch/*` dependency not at `latest`
-- Under `install`, the hook refuses to update while the lock is tracked or not ignored
+- Under `install` or no value, the hook refuses to update while the lock is tracked or not ignored
 - Under any other policy, the hook is the lock's renewal mechanism and reports changed committed files, whose diff gets its own commit
 - Dependencies from other owners pin normally and stay out of scope
 
