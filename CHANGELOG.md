@@ -1,3 +1,7 @@
+## 0.10.83 — 2026-12-12
+
+- fix(release): allow a hand-written ACR lock ignore for now (#947)
+
 ## 0.10.82 — 2026-12-12
 
 - fix(release): key the ACR lock rule on freshness policy (#945)
