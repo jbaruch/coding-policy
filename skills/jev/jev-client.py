@@ -133,8 +133,10 @@ def _check_questions(questions: dict) -> None:
             if not isinstance(criteria, dict) or not criteria:
                 raise ValueError(f"choice question {qid!r} needs at least one option")
             for option, description in criteria.items():
-                if not isinstance(option, str) or not option or not isinstance(description, str):
-                    raise ValueError(f"choice question {qid!r} maps each option name to its description")
+                if not isinstance(option, str) or not option or not isinstance(description, (str, dict)):
+                    raise ValueError(
+                        f"choice question {qid!r} maps each option name to its description, a string or JSON object"
+                    )
 
 
 def _read_choice(answer: dict, criteria: dict) -> dict:
@@ -191,6 +193,9 @@ def ask(
     """Ask `questions` (id -> `{"type": "noul", "instructions"}` or
     `{"type": "choice", "instructions", "criteria": {option: description}}`)
     about `state` in one request.
+
+    A choice option's description is a string or a JSON object (e.g. structured
+    route facts); an object is sent unchanged and must be strict JSON.
 
     Returns id -> P(yes) for a noul, or id -> `{"choice", "probabilities",
     "confidence"}` for a choice. `images` maps each reference string the state
