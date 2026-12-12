@@ -331,7 +331,7 @@ main() {
         return 0
       fi
       if (( trc == 0 )); then
-        emit "Session-start status — acr: \`.agents/registry.lock\` is committed here, but \`freshness: install\` makes it runtime state that every session rewrites, so ACR dependencies were not updated. Untrack it (\`git rm --cached .agents/registry.lock\`) and let ACR keep the matching ignore rule instead of hand-writing one (Runtime-Managed Manifest Carve-Out, rules/dependency-management.md; jbaruch/agentic-context-registry#382).${notes:+$'\n'}${notes}"
+        emit "Session-start status — acr: \`.agents/registry.lock\` is committed here, but \`freshness: install\` makes it runtime state that every session rewrites, so ACR dependencies were not updated. Untrack it (\`git rm --cached .agents/registry.lock\`) and make sure it is ignored: ACR writes that rule once a release contains jbaruch/agentic-context-registry#385; until then add \`.agents/registry.lock\` to \`.gitignore\` (Runtime-Managed Manifest Carve-Out, rules/dependency-management.md; jbaruch/agentic-context-registry#382).${notes:+$'\n'}${notes}"
         return 0
       fi
       # An update must never create an unignored runtime lock. check-ignore
@@ -341,7 +341,7 @@ main() {
       case "$irc" in
         0) ;;
         1)
-          emit "Session-start status — acr: \`freshness: install\` makes \`.agents/registry.lock\` runtime state, but nothing ignores it here, so an update would create an unignored file; ACR dependencies were not updated. Let ACR write the matching ignore rule instead of hand-writing one (Runtime-Managed Manifest Carve-Out, rules/dependency-management.md; jbaruch/agentic-context-registry#382).${notes:+$'\n'}${notes}"
+          emit "Session-start status — acr: \`freshness: install\` makes \`.agents/registry.lock\` runtime state, but nothing ignores it here, so an update would create an unignored file; ACR dependencies were not updated. ACR writes that rule once a release contains jbaruch/agentic-context-registry#385; until then add \`.agents/registry.lock\` to \`.gitignore\` (Runtime-Managed Manifest Carve-Out, rules/dependency-management.md; jbaruch/agentic-context-registry#382).${notes:+$'\n'}${notes}"
           return 0 ;;
         *)
           emit "Session-start status — acr: \`git check-ignore\` failed (exit ${irc}) for \`.agents/registry.lock\`, so ACR dependencies were not updated; run \`git -C $(printf '%q' "$root") status\` to see why."

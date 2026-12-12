@@ -22,7 +22,7 @@
 #   9. Fetch fails (origin gone)      -> a "not updated" status, acr never called.
 #  10. Outside git, agents.yaml       -> installs (no checkout to sync).
 #  11. acr older than ACR_MIN_VERSION -> an upgrade status, acr never run.
-#  12. install policy, committed lock -> refused, untrack + ACR ignore guidance.
+#  12. install policy, committed lock -> refused, untrack + interim ignore guidance.
 #  13. Pinned jbaruch dependency      -> carve-out NOTE, update still runs.
 #  14. Portable mode (under tessl)    -> updates as natively.
 #  15. Fetch fails with a secret URL  -> exit code only, no URL in the status.
@@ -30,7 +30,7 @@
 #  17. jq only, no timeout utility    -> check and update run (bounded-fetch fallback).
 #  18. Neither python3 nor jq         -> no update, warning on stderr.
 #  19. origin's default renamed       -> checked against origin's live HEAD.
-#  20. install policy, lock unignored -> refused, ACR ignore guidance.
+#  20. install policy, lock unignored -> refused, interim ignore guidance.
 #  21. Zero fetch timeout             -> default bound, update runs.
 #  22. python3 present but failing    -> jq runs the pin check.
 #  23. Fetched ref behind origin's tip -> not updated.
@@ -233,14 +233,14 @@ main() {
     pass; else fail "old acr: expected an upgrade status and no run, got OUT=$OUT calls=$CALLS"; fi
 
   # 12. freshness: install with a committed lock -> not updated, untrack
-  #     guidance pointing at ACR's managed ignore, not a hand-written one.
+  #     guidance naming the interim .gitignore entry until ACR writes the rule.
   mk_project p12
   set_freshness install
   commit_lock
   run "$PROJECT" FAKE_OUT="Updated something"
   if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null && context | grep "git rm --cached" >/dev/null \
-    && context | grep "agentic-context-registry#382" >/dev/null && ! context | grep "gitignore \`.agents/\`" >/dev/null; then
-    pass; else fail "install, tracked lock: expected a refusal pointing at ACR's ignore rule, got OUT=$OUT calls=$CALLS"; fi
+    && context | grep "agentic-context-registry#385" >/dev/null && context | grep "add \`.agents/registry.lock\` to \`.gitignore\`" >/dev/null; then
+    pass; else fail "install, tracked lock: expected a refusal naming the interim ignore entry, got OUT=$OUT calls=$CALLS"; fi
 
   # 13. a pinned jbaruch dependency -> the carve-out NOTE, and the update still runs.
   mk_project p13
@@ -311,14 +311,14 @@ main() {
     pass; else fail "renamed default: expected a skip naming origin/develop, got OUT=$OUT calls=$CALLS"; fi
 
   # 20. freshness: install with no ignore rule for the lock -> not updated,
-  #     guidance pointing at ACR's managed ignore.
+  #     guidance naming the interim .gitignore entry until ACR writes the rule.
   mk_project p20
   set_freshness install
   drop_ignore
   run "$PROJECT" FAKE_OUT="Updated x"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "nothing ignores it" >/dev/null && context | grep "agentic-context-registry#382" >/dev/null \
-    && ! context | grep "Add \`.agents/\`" >/dev/null; then
-    pass; else fail "install, unignored lock: expected a refusal pointing at ACR's ignore rule, got OUT=$OUT calls=$CALLS"; fi
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "nothing ignores it" >/dev/null && context | grep "agentic-context-registry#385" >/dev/null \
+    && context | grep "add \`.agents/registry.lock\` to \`.gitignore\`" >/dev/null; then
+    pass; else fail "install, unignored lock: expected a refusal naming the interim ignore entry, got OUT=$OUT calls=$CALLS"; fi
 
   # 21. a zero fetch timeout never switches the bound off (the default applies).
   mk_project p21
