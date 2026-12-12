@@ -1,3 +1,7 @@
+## 0.10.82 — 2026-12-12
+
+- fix(release): key the ACR lock rule on freshness policy (#945)
+
 ## 0.10.81 — 2026-12-11
 
 - fix(release): update tessl and ACR dependencies by root descriptor (#944)
