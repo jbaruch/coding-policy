@@ -106,6 +106,10 @@
 #                             run drops its registration and keeps the
 #                             directory and its files; a locked husk and a
 #                             dry run keep the registration.
+# 105. Stale HEAD lock     -> a refs/remotes/origin/HEAD.lock a killed git
+#                             left blocks nothing while origin's default is
+#                             unchanged; once the default moves, the run is
+#                             exit 1 naming the lock, origin/HEAD unchanged.
 #  34. Recreated config   -> a branch.<name> section recreated after the
 #                             deletion is left untouched.
 #  35. Reachable, idle      -> a clean worktree whose HEAD an origin branch
@@ -1595,6 +1599,30 @@ SHIM
     && ! has_branch "$SHARED" feat/husk104 \
     && [[ "$(kept_reason "$husk_lock")" == locked ]] && listed "$SHARED" "$husk_lock" && has_branch "$SHARED" feat/husklock104; then
     pass; else fail "husk live run: rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 105. a lock a killed git left on origin/HEAD.
+  mk_repo onefive
+  add_wt "$SHARED" review/merged105 "$ROOT/onefive-merged"
+  : > "$SHARED/.git/refs/remotes/origin/HEAD.lock" || die "lock write failed"
+  run "$SHARED"
+  echo "105a. a stale origin/HEAD lock blocks nothing while origin's default is unchanged"
+  if (( RC == 0 )) && [[ "$(field default_branch)" == main ]] && [[ "$(removed_paths)" == "$ROOT/onefive-merged" ]] \
+    && [[ -e "$SHARED/.git/refs/remotes/origin/HEAD.lock" ]]; then
+    pass; else fail "rc=$RC out=$OUT err=$ERRTEXT"; fi
+  git -C "$SEED" push -q origin main:refs/heads/trunk || die "push trunk failed"
+  git -C "$BARE" symbolic-ref HEAD refs/heads/trunk || die "bare HEAD failed"
+  head_before="$(cat "$SHARED/.git/refs/remotes/origin/HEAD")" || die "read HEAD failed"
+  run "$SHARED"
+  echo "105b. once origin's default moves, the stale lock is exit 1 naming the lock, origin/HEAD unchanged"
+  if (( RC == 1 )) && [[ -z "$OUT" ]] && [[ "$ERRTEXT" == *"refs/remotes/origin/HEAD.lock stops rewriting origin/HEAD for origin's default 'trunk'"* ]] \
+    && [[ "$(cat "$SHARED/.git/refs/remotes/origin/HEAD")" == "$head_before" ]]; then
+    pass; else fail "rc=$RC out=$OUT err=$ERRTEXT"; fi
+  rm "$SHARED/.git/refs/remotes/origin/HEAD.lock" || die "lock removal failed"
+  run "$SHARED"
+  echo "105c. without the lock the moved default is written to origin/HEAD"
+  if (( RC == 0 )) && [[ "$(field default_branch)" == trunk ]] \
+    && [[ "$(git -C "$SHARED" symbolic-ref refs/remotes/origin/HEAD)" == refs/remotes/origin/trunk ]]; then
+    pass; else fail "rc=$RC out=$OUT err=$ERRTEXT"; fi
 
   # --- 14. usage / not a repo.
   run

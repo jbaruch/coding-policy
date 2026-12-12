@@ -111,7 +111,9 @@
 # killed (its pid no longer alive) is released at the start of the next live
 # run. A failed lock stops the prune; nothing is dropped. The prune is skipped
 # when any worktree could not be entered. Nothing here pushes to
-# origin; a dry run still fetches (without --prune), reads origin's default
+# origin; a live run rewrites origin/HEAD only when origin's HEAD names
+# another branch, so a lock a killed git left on it blocks nothing until the
+# default moves; a dry run still fetches (without --prune), reads origin's default
 # branch with `ls-remote --symref` instead of rewriting origin/HEAD, and skips
 # the metadata removals, so its decisions are current and .git is otherwise
 # untouched.
@@ -457,8 +459,46 @@ ref_exists() { # <shared> <ref>
   esac
 }
 
+# Point origin/HEAD at the branch origin's HEAD names now (`ls-remote
+# --symref`), rewriting it only when it names another one. A git killed while
+# rewriting origin/HEAD leaves refs/remotes/origin/HEAD.lock behind, and git
+# never removes that lock itself: an unconditional `set-head` would refuse
+# every later run although origin's default never moved. When a rewrite is
+# due and that lock stops it, the warning names the lock. Return 1 when
+# origin's HEAD cannot be read or origin/HEAD cannot be rewritten.
+refresh_origin_head() { # <shared>
+  local name current lock rc=0
+  if ! name="$(origin_head_name "$1")"; then
+    warn "$(cat "$ERRFILE") — cannot confirm origin's current default branch; fix access to origin, then re-run"
+    return 1
+  fi
+  current="$(git -C "$1" symbolic-ref --quiet refs/remotes/origin/HEAD 2>"$ERRFILE")" || rc=$?
+  case "$rc" in
+    0) if [[ "$current" == "refs/remotes/origin/${name}" ]]; then return 0; fi ;;
+    1) ;;  # absent, or not a symbolic ref: write it
+    *) warn "\`git symbolic-ref refs/remotes/origin/HEAD\` failed (exit ${rc}): $(tr '\n' ' ' < "$ERRFILE") — run it in ${1} to see why, then re-run"; return 1 ;;
+  esac
+  rc=0
+  git -C "$1" remote set-head origin --auto >/dev/null 2>"$ERRFILE" || rc=$?
+  if (( rc == 0 )); then
+    return 0
+  fi
+  if ! lock="$(git -C "$1" rev-parse --git-path refs/remotes/origin/HEAD.lock 2>"$ERRFILE")"; then
+    warn "\`git remote set-head origin --auto\` exited ${rc}, then \`git rev-parse --git-path\` failed: $(tr '\n' ' ' < "$ERRFILE") — run both in ${1} to see why, then re-run"
+    return 1
+  fi
+  [[ "$lock" == /* ]] || lock="${1}/${lock}"
+  if [[ -e "$lock" ]]; then
+    warn "${lock} stops rewriting origin/HEAD for origin's default '${name}': a git killed while writing origin/HEAD leaves this lock and git never removes it — when no git process is running in ${1}, remove it, then re-run"
+    return 1
+  fi
+  network_failure "$rc" "$1" remote set-head origin --auto
+  warn "$(cat "$ERRFILE") — cannot confirm origin's current default branch; fix access to origin, then re-run"
+  return 1
+}
+
 # Echo origin's default branch name, or return 1 when none can be confirmed.
-# A live run has just rewritten origin/HEAD from the remote; a dry run reads
+# A live run has just pointed origin/HEAD at the remote's; a dry run reads
 # the remote's HEAD with `ls-remote --symref` instead, rewriting nothing.
 default_branch_of() { # <shared> <dry-run 0|1>
   local db="" rc=0
@@ -1407,11 +1447,7 @@ main() {
     warn "$(cat "$ERRFILE") — check connectivity; refusing to judge merged-ness from stale refs"
     return 1
   fi
-  local src=0
-  if (( ! dry )); then git -C "$shared" remote set-head origin --auto >/dev/null 2>"$ERRFILE" || src=$?; fi
-  if (( src != 0 )); then
-    network_failure "$src" "$shared" remote set-head origin --auto
-    warn "$(cat "$ERRFILE") — cannot confirm origin's current default branch; fix access to origin, then re-run"
+  if (( ! dry )) && ! refresh_origin_head "$shared"; then
     return 1
   fi
   if ! read_origin_tips "$shared"; then
