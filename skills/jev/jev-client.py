@@ -116,6 +116,24 @@ def _unit(p) -> float | None:
     return float(p)
 
 
+def _strict_json(value, where: str) -> None:
+    """Refuse anything json.dumps would coerce or reject: only string object
+    keys, lists (never tuples), strings, booleans, None, ints and finite floats."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError(f"{where} has a non-string object key {key!r}")
+            _strict_json(item, where)
+    elif isinstance(value, list):
+        for item in value:
+            _strict_json(item, where)
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{where} holds a non-finite number")
+    elif value is not None and not isinstance(value, (str, bool, int)):
+        raise ValueError(f"{where} holds a non-JSON value of type {type(value).__name__}")
+
+
 def _check_questions(questions: dict) -> None:
     """Refuse a malformed question set before anything is sent."""
     if not isinstance(questions, dict) or not questions:
@@ -207,6 +225,8 @@ def ask(
     if not isinstance(state, dict):
         raise ValueError("state must be a JSON object")
     _check_questions(questions)
+    _strict_json(state, "the state")
+    _strict_json(questions, "the questions")
     request = {"state": state, "model": model, "questions": questions}
     headers = {"Content-Type": "application/json"}
     if images:

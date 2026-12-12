@@ -212,6 +212,9 @@ class RequestShapeTest(Base):
             "bytes in state": lambda: jev.nouls({"blob": b"x"}, {"a": "A?"}, model=MODEL, transport=t),
             "non-JSON object description": lambda: jev.choice({}, "r", "?", {"a": {"x": float("inf")}}, model=MODEL, transport=t),
             "list description": lambda: jev.choice({}, "r", "?", {"a": ["x"]}, model=MODEL, transport=t),
+            "colliding nested keys": lambda: jev.choice({}, "r", "?", {"a": {"pool": {1: "cpu", "1": "gpu"}}}, model=MODEL, transport=t),
+            "tuple in description": lambda: jev.choice({}, "r", "?", {"a": {"x": (1, 2)}}, model=MODEL, transport=t),
+            "non-string key in state": lambda: jev.nouls({1: "x"}, {"a": "A?"}, model=MODEL, transport=t),
             "NaN in state": lambda: jev.nouls({"x": float("nan")}, {"a": "A?"}, model=MODEL, transport=t),
         }
         for name, call in bad.items():
