@@ -31,7 +31,7 @@
 ## Runtime-Managed Manifest Carve-Out
 
 - Narrow exception for runtime-managed manifests
-- Applies when a tool produces the resolved-version state at runtime and gitignores it, in either shape:
+- Applies when a tool produces the resolved-version state at runtime and that state is gitignored (the ignore rule may come from the tool, onboarding, or the project), in either shape:
   - the tool rewrites the manifest in place
   - the manifest holds a stable floating specifier and the tool resolves it into a separate gitignored resolved state
 - Preconditions are binding: read `skills/onboard-repo/references/dependency-carve-outs.md` Runtime-Managed Manifest Carve-Out before relying on it
