@@ -43,6 +43,18 @@
 - A reversible gate is a recorded obligation that a recorded clear removes
 - Classification approval waives no unrelated required gate and authorizes no third-party communication, data deletion or merge
 
+### Question Quality
+
+- Reviewers check these on every new or changed classifier question, its inputs and its thresholds
+- A multi-way decision is one choice question over the real option set, never a chain of yes/no questions
+- The "not enough evidence" option names its route: the reasoning model, the main agent or the operator
+- Low-confidence, invalid and unavailable answers are recorded and take that route, never a silent default
+- Each option description states real criteria: the work it fits, observable signals, short examples and exclusions, not a one-line label
+- Inputs carry the evidence a person would decide from, such as a referenced skill resolved to its description, the tools involved, full text up to a stated bound, and surrounding context, not a thin snippet
+- Fix option descriptions and inputs before moving a cutoff, and never tune a cutoff to manufacture picks
+- Document each cutoff's rationale beside its constant
+- Example failure: inputs of only prompt, schedule type and a script flag, with one-line option texts, made the classifier pick only the cheapest model or "unsure" across 23 real scheduled tasks (jbaruch/nanoclaw#1940)
+
 ## The Regex Trap
 
 - Parse known producer fields with bounded, documented assumptions. Reject input outside the known field shape.
