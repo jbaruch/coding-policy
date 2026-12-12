@@ -1,3 +1,7 @@
+## 0.10.85 — 2026-12-12
+
+- feat(jev): ship a standard Jev client and question skill (#950)
+
 ## 0.10.84 — 2026-12-12
 
 - docs(policy): teach and audit classifier question quality (#948)
