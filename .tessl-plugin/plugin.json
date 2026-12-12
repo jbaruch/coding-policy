@@ -8,7 +8,8 @@
     "skills/onboard-repo",
     "skills/adopt-fork-pr",
     "skills/migrate-to-plugin",
-    "skills/coding-contracts"
+    "skills/coding-contracts",
+    "skills/jev"
   ],
   "rules": [
     "rules/commit-conventions.md",

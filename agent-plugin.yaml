@@ -146,6 +146,8 @@ artifacts:
       path: skills/migrate-to-plugin
     - id: coding-contracts
       path: skills/coding-contracts
+    - id: jev
+      path: skills/jev
   hooks:
     - id: coding-session-start
       event: session-start
