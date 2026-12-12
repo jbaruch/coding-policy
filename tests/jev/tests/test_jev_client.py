@@ -34,6 +34,16 @@ def load():
 
 jev = load()
 
+PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy")
+
+
+def offline_env():
+    """An environment whose every proxy variable points at a refusing local port, so a CLI test can never reach TypeSafe."""
+    env = {k: v for k, v in os.environ.items() if k not in PROXY_VARS and k != "TYPESAFE_API_KEY"}
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        env[name] = "http://127.0.0.1:9"
+    return env
+
 
 class Transport:
     """Replays `(status, body)` replies in order and records each request."""
@@ -190,6 +200,8 @@ class RequestShapeTest(Base):
             "blank instructions": lambda: jev.nouls({}, {"a": " "}, model=MODEL, transport=t),
             "images without choice": lambda: jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t, images={"i": ("png", b"x")}),
             "bad image format": lambda: jev.choice({}, "r", "?", ROUTE, model=MODEL, transport=t, images={"i": ("gif", b"x")}),
+            "bytes in state": lambda: jev.nouls({"blob": b"x"}, {"a": "A?"}, model=MODEL, transport=t),
+            "NaN in state": lambda: jev.nouls({"x": float("nan")}, {"a": "A?"}, model=MODEL, transport=t),
         }
         for name, call in bad.items():
             with self.subTest(name), self.assertRaises(ValueError):
@@ -208,14 +220,14 @@ class RequestShapeTest(Base):
 
 class CliTest(unittest.TestCase):
     def run_cli(self, *args):
-        env = {k: v for k, v in os.environ.items() if k != jev.KEY_ENV}
-        env["HTTPS_PROXY"] = "http://127.0.0.1:9"
-        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=60)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=offline_env(), timeout=60)
 
     def test_usage_errors_exit_2(self):
         for args in (["--model", MODEL, "--state", "[", "--question", "a=A?"],
                      ["--model", MODEL, "--state", "{}", "--question", "noequals"],
-                     ["--model", MODEL, "--state", "{}", "--question", "a=A?", "--question", "b=B?", "--criteria", "{}"]):
+                     ["--model", MODEL, "--state", "{}", "--question", "a=A?", "--question", "b=B?", "--criteria", "{}"],
+                     ["--model", MODEL, "--state", "{}", "--question", "a=A?", "--criteria", "null"],
+                     ["--model", " ", "--state", "{}", "--question", "a=A?"]):
             with self.subTest(args):
                 self.assertEqual(self.run_cli(*args).returncode, 2)
 

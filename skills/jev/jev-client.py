@@ -224,7 +224,10 @@ def ask(
     via = "directly" if key else "through the key-injecting gateway"
     if key:
         headers["Authorization"] = "Bearer " + key
-    body = json.dumps(request, ensure_ascii=False).encode("utf-8")
+    try:
+        body = json.dumps(request, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"the request is not strict JSON ({type(exc).__name__})") from None
     send = transport or urllib_transport
     try:
         status, data = send(ENDPOINT, body, headers, timeout)
@@ -295,14 +298,16 @@ def main(argv: list[str]) -> int:
             criteria = json.loads(args.criteria)
         except json.JSONDecodeError as exc:
             parser.error(f"--criteria is not JSON: {exc}")
+        if not isinstance(criteria, dict) or not criteria:
+            parser.error("--criteria takes a non-empty JSON object of option -> description")
         if len(questions) != 1:
             parser.error("--criteria takes exactly one --question")
     try:
-        if criteria is None:
+        if args.criteria is None:
             out = {"model": args.model, "nouls": nouls(state, questions, model=args.model)}
         else:
             ((qid, text),) = questions.items()
-            out = {"model": args.model, "choice": choice(state, qid, text, criteria, model=args.model)}
+            out = {"model": args.model, "choice": choice(state, qid, text, criteria or {}, model=args.model)}
     except ValueError as exc:
         parser.error(str(exc))
     except JevUnavailable as exc:
