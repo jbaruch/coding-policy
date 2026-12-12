@@ -42,6 +42,8 @@
 #  29. outdated policy, lock moved     -> updates, commit-on-its-own note.
 #  30. none policy, lock unchanged     -> updates silently.
 #  31. no policy, lock unignored       -> updates (committable pin).
+#  32. quoted freshness key            -> read as install, refused.
+#  33. grep cannot read agents.yaml    -> no update, diagnostic status.
 #
 # Run: bash hooks/tests/test_check_acr_latest.sh
 set -uo pipefail
@@ -269,7 +271,7 @@ main() {
   mk_project p17
   local tools="$TMP/jq-tools" t real
   mkdir -p "$tools" || die "cannot create $tools"
-  for t in bash git jq env mktemp cat rm; do
+  for t in bash git grep jq env mktemp cat rm; do
     real="$(command -v "$t")" || die "$t required for these tests"
     ln -sf "$real" "$tools/$t" || die "cannot link $t"
   done
@@ -285,7 +287,7 @@ main() {
   mk_project p18
   local bare="$TMP/bare-tools"
   mkdir -p "$bare" || die "cannot create $bare"
-  for t in bash git env mktemp cat rm; do
+  for t in bash git grep env mktemp cat rm; do
     real="$(command -v "$t")" || die "$t required for these tests"
     ln -sf "$real" "$bare/$t" || die "cannot link $t"
   done
@@ -420,6 +422,30 @@ main() {
   if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
     && ! context | grep "not updated" >/dev/null; then
     pass; else fail "no policy, unignored lock: expected an update, got OUT=$OUT calls=$CALLS"; fi
+
+  # 32. a quoted freshness key still reads as install -> refused.
+  mk_project p32
+  printf '"freshness": "install"\n' >> "$PROJECT/agents.yaml" || die "cannot write freshness"
+  git -C "$PROJECT" commit -q -am "quoted freshness" || die "commit failed"
+  git -C "$PROJECT" push -q origin main || die "push failed"
+  commit_lock
+  run "$PROJECT" FAKE_OUT="Updated x"
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null; then
+    pass; else fail "quoted key: expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
+
+  # 33. agents.yaml unreadable by grep -> no update, a diagnostic status.
+  mk_project p33
+  local nogrep="$TMP/nogrep-tools"
+  mkdir -p "$nogrep" || die "cannot create $nogrep"
+  for t in bash git python3 env mktemp cat rm; do
+    real="$(command -v "$t")" || die "$t required for these tests"
+    ln -sf "$real" "$nogrep/$t" || die "cannot link $t"
+  done
+  OUT="$(cd "$PROJECT" && env PATH="$nogrep" ACR_BIN="$TMP/acr" FAKE_CALLS="$TMP/calls" FAKE_OUT="Updated x" \
+    "$nogrep/bash" "$SCRIPT" </dev/null 2>"$TMP/err")"; RC=$?; read_calls
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "reading the \`freshness\` policy from agents.yaml failed" >/dev/null; then
+    pass; else fail "grep failure: expected no update and a diagnostic, got OUT=$OUT calls=$CALLS err=$(cat "$TMP/err")"; fi
+  rm -f "$TMP/calls" || die "cannot reset calls"
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} failed, ${PASS} passed"; exit 1; fi

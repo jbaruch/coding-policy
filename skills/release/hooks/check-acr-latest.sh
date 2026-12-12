@@ -307,10 +307,18 @@ main() {
   # jbaruch/agentic-context-registry#382). `freshness: install` makes the lock
   # runtime state, never committed. `outdated`, `none` or no value (ACR's
   # stored default is `outdated`) makes it the reviewed pin, committed.
-  local install=0
-  if grep -Eq "^freshness:[[:space:]]*[\"']?install[\"']?[[:space:]]*(#.*)?$" "${root}/agents.yaml"; then
-    install=1
-  fi
+  # ACR writes the key as a plain top-level `freshness: <policy>` line; a
+  # quoted key is accepted too. grep exits 1 for no match (not `install`);
+  # anything above is a read failure, and the policy is never guessed.
+  local install=0 grc=0
+  grep -Eq "^[\"']?freshness[\"']?:[[:space:]]*[\"']?install[\"']?[[:space:]]*(#.*)?$" "${root}/agents.yaml" || grc=$?
+  case "$grc" in
+    0) install=1 ;;
+    1) ;;
+    *)
+      emit "Session-start status — acr: reading the \`freshness\` policy from agents.yaml failed (grep exit ${grc}), so ACR dependencies were not updated; check that $(printf '%q' "${root}/agents.yaml") is readable and grep is on PATH."
+      return 0 ;;
+  esac
 
   if (( in_git )); then
     if (( install )); then
