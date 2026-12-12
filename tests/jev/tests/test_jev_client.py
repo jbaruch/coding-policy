@@ -222,6 +222,14 @@ class RequestShapeTest(Base):
                 call()
         self.assertEqual(t.requests, [])
 
+    def test_self_referential_state_is_refused_before_sending(self):
+        state: dict = {}
+        state["self"] = state
+        t = Transport()
+        with self.assertRaises(ValueError):
+            jev.nouls(state, {"a": "A?"}, model=MODEL, transport=t)
+        self.assertEqual(t.requests, [])
+
     def test_images_and_long_context_headers(self):
         t = Transport((200, reply({"r": choice_answer()})), (200, reply({"a": {"type": "noul", "noul": 0}})))
         jev.choice({"img": "photo"}, "r", "Size?", ROUTE, model=MODEL, transport=t, images={"photo": ("png", b"\x89PNG")})

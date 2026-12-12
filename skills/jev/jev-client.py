@@ -225,8 +225,11 @@ def ask(
     if not isinstance(state, dict):
         raise ValueError("state must be a JSON object")
     _check_questions(questions)
-    _strict_json(state, "the state")
-    _strict_json(questions, "the questions")
+    try:
+        _strict_json(state, "the state")
+        _strict_json(questions, "the questions")
+    except RecursionError:
+        raise ValueError("the request is nested too deeply or refers to itself") from None
     request = {"state": state, "model": model, "questions": questions}
     headers = {"Content-Type": "application/json"}
     if images:
