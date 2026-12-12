@@ -41,8 +41,13 @@ When this changes an existing question, its options, inputs, model or cutoff, re
 python3 <jev-skill-dir>/jev-replay.py --old old.json --new new.json --cases cases.jsonl
 ```
 
-- Input: two question files (`{"model", "question"}`, plus a `cutoff` for a noul) and JSON Lines cases (`{"id", "state"}`). `<jev-skill-dir>` is the skill directory resolved in Step 3, or `skills/jev` in a clone of coding-policy.
-- Output: JSON with every `flips` entry and every `unavailable` case. Exit 0 when the replay ran; 2 on an input error.
-- Review every flip, and record the review in the PR. A new question carries no replay; finish here.
+- Input: two version files and a JSON Lines cases file. `<jev-skill-dir>` is the skill directory resolved in Step 3, or `skills/jev` in a clone of coding-policy.
+  - Each version file holds `{"model", "question"}`, plus the caller's `cutoff` for a noul or optional `min_confidence` for a choice.
+  - Each case is `{"id", "state"}`, or `{"id", "old_state", "new_state"}` when the input shape changes.
+- Output: JSON with every `flips` entry (each side's routed outcome) and every `unavailable` case.
+- Exit codes: 0 when every case was compared, 1 when any answer was unavailable, 2 on an input error.
+- On exit 1, stop: the replay is incomplete, so rerun it later before going live.
+- On exit 0, review every flip and record the review in the PR.
+- A new question carries no replay; finish here.
 
 Finish here.

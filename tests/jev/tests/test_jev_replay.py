@@ -26,15 +26,31 @@ def load():
 
 replay_mod = load()
 
+PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy")
 
-def version(model="m-old", qtype="choice", cutoff=None):
+
+def offline_env():
+    """An environment whose every proxy variable points at a refusing local port, so a CLI test can never reach TypeSafe."""
+    env = {k: v for k, v in os.environ.items() if k not in PROXY_VARS and k != "TYPESAFE_API_KEY"}
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        env[name] = "http://127.0.0.1:9"
+    return env
+
+
+def version(model="m-old", qtype="choice", cutoff=None, min_confidence=None):
     q: dict = {"type": qtype, "instructions": "Which model?"}
     if qtype == "choice":
         q["criteria"] = OPTIONS
     doc = {"model": model, "question": q}
     if cutoff is not None:
         doc["cutoff"] = cutoff
+    if min_confidence is not None:
+        doc["min_confidence"] = min_confidence
     return doc
+
+
+def cases_of(*ids):
+    return [{"id": c, "old": {"case": c}, "new": {"case": c}} for c in ids]
 
 
 class Scripted:
@@ -51,15 +67,16 @@ class Scripted:
         if isinstance(value, float):
             answer = {"type": "noul", "noul": value}
         else:
-            answer = {"type": "choice", "choice": value, "confidence": 0.9,
-                      "probabilities": {o: (0.9 if o == value else 0.05) for o in OPTIONS}}
+            pick, confidence = value if isinstance(value, tuple) else (value, 0.9)
+            answer = {"type": "choice", "choice": pick, "confidence": confidence,
+                      "probabilities": {o: (0.9 if o == pick else 0.05) for o in OPTIONS}}
         return 200, json.dumps({"model": req["model"], "answers": {"q": answer}}).encode()
 
 
 class ReplayTest(unittest.TestCase):
     def test_flips_and_outages_are_reported_not_dropped(self):
         old, new = version("m-old"), version("m-new")
-        cases = [{"id": c, "state": {"case": c}} for c in ("same", "flip", "down")]
+        cases = cases_of("same", "flip", "down")
         transport = Scripted({
             ("m-old", "same"): "haiku", ("m-new", "same"): "haiku",
             ("m-old", "flip"): "haiku", ("m-new", "flip"): "opus",
@@ -73,10 +90,21 @@ class ReplayTest(unittest.TestCase):
 
     def test_noul_flip_uses_each_sides_cutoff(self):
         old, new = version("m-old", "noul", 0.5), version("m-new", "noul", 0.7)
-        cases = [{"id": "c", "state": {"case": "c"}}]
-        out = replay_mod.replay(old, new, cases, Scripted({("m-old", "c"): 0.6, ("m-new", "c"): 0.6}))
-        self.assertEqual(out["flips"][0]["old"], {"p": 0.6, "yes": True})
-        self.assertEqual(out["flips"][0]["new"], {"p": 0.6, "yes": False})
+        out = replay_mod.replay(old, new, cases_of("c"), Scripted({("m-old", "c"): 0.6, ("m-new", "c"): 0.6}))
+        self.assertEqual(out["flips"][0]["old"], {"p": 0.6, "routed": "yes"})
+        self.assertEqual(out["flips"][0]["new"], {"p": 0.6, "routed": "no"})
+
+    def test_a_new_confidence_floor_flips_the_routed_outcome(self):
+        old, new = version("m", min_confidence=0.5), version("m", min_confidence=0.8)
+        out = replay_mod.replay(old, new, cases_of("c"), Scripted({("m", "c"): ("opus", 0.7)}))
+        self.assertEqual([f["new"]["routed"] for f in out["flips"]], ["low_confidence"])
+        self.assertEqual(out["flips"][0]["old"]["routed"], "opus")
+
+    def test_each_version_gets_its_own_input(self):
+        old, new = version("m"), version("m")
+        cases = [{"id": "c", "old": {"case": "thin"}, "new": {"case": "rich"}}]
+        out = replay_mod.replay(old, new, cases, Scripted({("m", "thin"): "haiku", ("m", "rich"): "opus"}))
+        self.assertEqual([(f["old"]["routed"], f["new"]["routed"]) for f in out["flips"]], [("haiku", "opus")])
 
 
 class CliTest(unittest.TestCase):
@@ -91,9 +119,7 @@ class CliTest(unittest.TestCase):
         return str(p)
 
     def run_cli(self, *args):
-        env = {k: v for k, v in os.environ.items() if k != "TYPESAFE_API_KEY"}
-        env["HTTPS_PROXY"] = "http://127.0.0.1:9"
-        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=120)
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=offline_env(), timeout=120)
 
     def test_input_errors_exit_2(self):
         good = self.write("good.json", json.dumps(version()))
@@ -101,7 +127,8 @@ class CliTest(unittest.TestCase):
         no_cutoff = self.write("nocut.json", json.dumps(version(qtype="noul")))
         cases = self.write("cases.jsonl", json.dumps({"id": "a", "state": {}}) + "\n")
         bad_cases = self.write("bad.jsonl", '{"id": 1}\n')
-        for args in ((good, noul, cases), (no_cutoff, no_cutoff, cases), (good, good, bad_cases)):
+        blank_model = self.write("blank.json", json.dumps(version(model=" ")))
+        for args in ((good, noul, cases), (no_cutoff, no_cutoff, cases), (good, good, bad_cases), (good, blank_model, cases)):
             with self.subTest(args):
                 result = self.run_cli("--old", args[0], "--new", args[1], "--cases", args[2])
                 self.assertEqual(result.returncode, 2)
@@ -111,7 +138,8 @@ class CliTest(unittest.TestCase):
         good = self.write("good.json", json.dumps(version()))
         cases = self.write("cases.jsonl", "\n".join(json.dumps({"id": c, "state": {}}) for c in "ab") + "\n")
         result = self.run_cli("--old", good, "--new", good, "--cases", cases, "--limit", "1")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("incomplete", result.stderr)
         out = json.loads(result.stdout)
         self.assertEqual((out["cases"], out["compared"], out["flips"]), (1, 0, []))
         self.assertEqual({u["side"] for u in out["unavailable"]}, {"old", "new"})

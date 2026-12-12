@@ -7,26 +7,31 @@ two live requests per case, one per version, through skills/jev/jev-client.py,
 so it costs TypeSafe calls; nothing is retried.
 
 Inputs:
-  --old FILE, --new FILE  one question each, as JSON:
+  --old FILE, --new FILE  one question version each, as JSON:
       {"model": "...", "question": {"type": "choice", "instructions": "...",
-       "criteria": {option: description}}}
-    or a noul question {"type": "noul", "instructions": "..."} plus a
-    top-level "cutoff" in [0, 1]: P(yes) >= cutoff reads as "yes".
-    Both files ask the same type. The model may differ, to replay a model change.
-  --cases FILE  JSON Lines, one recorded case per line: {"id": "...", "state": {...}}.
-    The state is the full input the live caller sends for that case.
+       "criteria": {option: description}}, "min_confidence": 0.6}
+    or a noul question {"type": "noul", "instructions": "..."} with a
+    "cutoff" in [0, 1]: P(yes) >= cutoff reads as "yes".
+    "min_confidence" (choice only, optional, in [0, 1]) is the caller's
+    low-confidence route: a pick below it routes as "low_confidence".
+    Both files ask the same type. Model, question, cutoff and confidence floor
+    may all differ: the replay compares what each version would route.
+  --cases FILE  JSON Lines, one recorded case per line: {"id", "state"} when both
+    versions take the same input, or {"id", "old_state", "new_state"} when the
+    input shape changes. Each state is the full input that version's caller sends.
   --limit N     replay only the first N cases (default: all).
 
 Stdout, one JSON object:
   {"cases": N, "compared": M, "flips": [...], "unavailable": [...]}
-  Each flip: {"case", "old": {...}, "new": {...}} with each side's answer
-  (`choice`, `confidence`, `probabilities` for a choice; `p` and `yes` for a
-  noul). Each unavailable entry: {"case", "side": "old"|"new", "error"}: a
-  case Jev could not answer is listed, never dropped or counted as agreement.
+  Each flip: {"case", "old": {...}, "new": {...}} with each side's answer and
+  its routed outcome under that version's cutoff or confidence floor. Each
+  unavailable entry: {"case", "side": "old"|"new", "error"}: a case Jev could
+  not answer is listed, never dropped or counted as agreement.
 
-Exit 0 when the replay ran (flips and unavailable cases are reported in the
-JSON, for a person to review); 2 on a usage or input error, with the cause on
-stderr.
+Exit 0 when every case was compared (flips are reported for a person to
+review); 1 when any case was unavailable, so the replay is incomplete and must
+be rerun before going live (the JSON report is still printed); 2 on a usage or
+input error, with the cause on stderr.
 """
 
 from __future__ import annotations
@@ -57,8 +62,11 @@ def load_version(path: str) -> dict:
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ValueError(f"{path}: cannot read a JSON question file ({type(exc).__name__})") from None
-    if not isinstance(doc, dict) or not isinstance(doc.get("model"), str) or not isinstance(doc.get("question"), dict):
+    if not isinstance(doc, dict) or not isinstance(doc.get("question"), dict):
         raise ValueError(f"{path}: needs a \"model\" string and a \"question\" object")
+    model = doc.get("model")
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError(f"{path}: \"model\" must be a nonempty string")
     question = doc["question"]
     jev._check_questions({QID: question})
     if question["type"] == "noul":
@@ -66,6 +74,11 @@ def load_version(path: str) -> dict:
         if cutoff is None:
             raise ValueError(f"{path}: a noul question needs a \"cutoff\" in [0, 1]")
         doc["cutoff"] = cutoff
+    elif "min_confidence" in doc:
+        floor = jev._unit(doc["min_confidence"])
+        if floor is None:
+            raise ValueError(f"{path}: \"min_confidence\" must be in [0, 1]")
+        doc["min_confidence"] = floor
     return doc
 
 
@@ -82,9 +95,13 @@ def load_cases(path: str, limit: int | None) -> list:
             case = json.loads(line)
         except ValueError:
             raise ValueError(f"{path}:{number}: not JSON") from None
-        if not isinstance(case, dict) or not isinstance(case.get("id"), str) or not isinstance(case.get("state"), dict):
-            raise ValueError(f"{path}:{number}: needs an \"id\" string and a \"state\" object")
-        cases.append(case)
+        if not isinstance(case, dict) or not isinstance(case.get("id"), str):
+            raise ValueError(f"{path}:{number}: needs an \"id\" string")
+        shared = case.get("state")
+        old_state, new_state = case.get("old_state", shared), case.get("new_state", shared)
+        if not isinstance(old_state, dict) or not isinstance(new_state, dict):
+            raise ValueError(f"{path}:{number}: needs a \"state\" object, or \"old_state\" and \"new_state\" objects")
+        cases.append({"id": case["id"], "old": old_state, "new": new_state})
         if limit is not None and len(cases) >= limit:
             break
     if not cases:
@@ -93,14 +110,13 @@ def load_cases(path: str, limit: int | None) -> list:
 
 
 def answer(version: dict, state: dict, transport=None) -> dict:
+    """The version's answer plus the outcome its caller would route."""
     result = jev.ask(state, {QID: version["question"]}, model=version["model"], transport=transport)[QID]
     if version["question"]["type"] == "noul":
-        return {"p": result, "yes": result >= version["cutoff"]}
-    return result
-
-
-def verdict(version: dict, result: dict):
-    return result["yes"] if version["question"]["type"] == "noul" else result["choice"]
+        return {"p": result, "routed": "yes" if result >= version["cutoff"] else "no"}
+    floor = version.get("min_confidence")
+    routed = "low_confidence" if floor is not None and result["confidence"] < floor else result["choice"]
+    return {**result, "routed": routed}
 
 
 def replay(old: dict, new: dict, cases: list, transport=None) -> dict:
@@ -109,13 +125,15 @@ def replay(old: dict, new: dict, cases: list, transport=None) -> dict:
         results = {}
         for side, version in (("old", old), ("new", new)):
             try:
-                results[side] = answer(version, case["state"], transport)
+                results[side] = answer(version, case[side], transport)
             except jev.JevUnavailable as exc:
                 unavailable.append({"case": case["id"], "side": side, "error": str(exc)})
+            except ValueError as exc:
+                raise ValueError(f"case {case['id']} ({side}): {exc}") from None
         if len(results) != 2:
             continue
         compared += 1
-        if verdict(old, results["old"]) != verdict(new, results["new"]):
+        if results["old"]["routed"] != results["new"]["routed"]:
             flips.append({"case": case["id"], "old": results["old"], "new": results["new"]})
     return {"cases": len(cases), "compared": compared, "flips": flips, "unavailable": unavailable}
 
@@ -133,12 +151,17 @@ def main(argv: list[str]) -> int:
         old, new = load_version(args.old), load_version(args.new)
         if old["question"]["type"] != new["question"]["type"]:
             raise ValueError("--old and --new must ask the same question type")
-        cases = load_cases(args.cases, args.limit)
+        report = replay(old, new, load_cases(args.cases, args.limit))
     except ValueError as exc:
         sys.stderr.write(f"jev-replay: {exc}\n")
         return 2
-    json.dump(replay(old, new, cases), sys.stdout)
+    json.dump(report, sys.stdout)
     sys.stdout.write("\n")
+    if report["unavailable"]:
+        sys.stderr.write(
+            f"jev-replay: {len(report['unavailable'])} answer(s) unavailable; the replay is incomplete, rerun it before going live\n"
+        )
+        return 1
     return 0
 
 

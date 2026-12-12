@@ -7,7 +7,7 @@
 | Script | Input → successful output |
 | --- | --- |
 | `jev-client.py` | library: `ask(state, questions, *, model, ...)` → id → P(yes) or `{"choice", "probabilities", "confidence"}`; `nouls` and `choice` shortcuts. CLI: `--model --state --question [--criteria]` → one JSON object |
-| `jev-replay.py` | `--old`, `--new` question files and `--cases` JSON Lines → JSON `{"cases", "compared", "flips", "unavailable"}` |
+| `jev-replay.py` | `--old`, `--new` version files (model, question, cutoff or confidence floor) and `--cases` JSON Lines (shared or per-version state) → JSON `{"cases", "compared", "flips", "unavailable"}`; exit 1 when any answer was unavailable |
 
 Each script's docstring is canonical for its arguments, auth, outputs and exit codes.
 
