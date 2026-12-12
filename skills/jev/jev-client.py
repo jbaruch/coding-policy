@@ -300,6 +300,8 @@ def main(argv: list[str]) -> int:
         qid, sep, text = item.partition("=")
         if not sep or not qid or not text:
             parser.error(f"--question takes ID=INSTRUCTIONS, got {item!r}")
+        if qid in questions:
+            parser.error(f"--question id {qid!r} is given more than once")
         questions[qid] = text
     criteria = None
     if args.criteria is not None:
