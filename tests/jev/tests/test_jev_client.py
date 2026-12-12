@@ -200,6 +200,8 @@ class RequestShapeTest(Base):
             "blank instructions": lambda: jev.nouls({}, {"a": " "}, model=MODEL, transport=t),
             "images without choice": lambda: jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t, images={"i": ("png", b"x")}),
             "bad image format": lambda: jev.choice({}, "r", "?", ROUTE, model=MODEL, transport=t, images={"i": ("gif", b"x")}),
+            "image entry not a pair": lambda: jev.choice({}, "r", "?", ROUTE, model=MODEL, transport=t, images={"i": None}),
+            "images not a mapping": lambda: jev.choice({}, "r", "?", ROUTE, model=MODEL, transport=t, images=[("png", b"x")]),
             "bytes in state": lambda: jev.nouls({"blob": b"x"}, {"a": "A?"}, model=MODEL, transport=t),
             "NaN in state": lambda: jev.nouls({"x": float("nan")}, {"a": "A?"}, model=MODEL, transport=t),
         }

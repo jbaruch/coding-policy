@@ -207,10 +207,19 @@ def ask(
     if images:
         if not any(q["type"] == "choice" for q in questions.values()):
             raise ValueError("images ride only on a request with a choice question")
+        if not isinstance(images, dict):
+            raise ValueError("images must map each reference string to (format, bytes)")
         assets = {}
-        for reference, (fmt, data) in images.items():
-            if fmt not in IMAGE_FORMATS or not isinstance(data, (bytes, bytearray)):
+        for reference, entry in images.items():
+            if (
+                not isinstance(reference, str)
+                or not isinstance(entry, tuple)
+                or len(entry) != 2
+                or entry[0] not in IMAGE_FORMATS
+                or not isinstance(entry[1], (bytes, bytearray))
+            ):
                 raise ValueError(f"image {reference!r} must be (png|jpg, bytes)")
+            fmt, data = entry
             assets[reference] = {
                 "type": "image",
                 "format": fmt,
