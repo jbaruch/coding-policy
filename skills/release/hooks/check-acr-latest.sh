@@ -362,8 +362,8 @@ main() {
   q_acr="$(printf '%q' "$acr")"; q_root="$(printf '%q' "$root")"
   # Under `outdated`/`none` the lock (and any committed generated file) is
   # a reviewed pin: the tree was clean before the update, so any change now is
-  # the update's, and it needs its own commit. Run on success and on a failed
-  # realize alike, since the update may already have moved the lock.
+  # the update's, and it needs its own commit. Run on every outcome, since a
+  # failed update or realize may already have moved the lock.
   note_committed_changes() {
     (( in_git && ! install )) || return 0
     local changed src=0
@@ -381,6 +381,7 @@ main() {
   out="$(redact "$out")"
   if (( rc != 0 )); then
     warn "acr update failed (exit ${rc}) — run \`${q_acr} update --project ${q_root}\` to see why"
+    note_committed_changes
     emit "Session-start status — acr: updating ACR dependencies failed (exit ${rc}):"$'\n'"${out}"$'\n'"Run \`${q_acr} update --project ${q_root}\` to diagnose it.${notes:+$'\n'}${notes}"
     return 0
   fi

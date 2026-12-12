@@ -45,6 +45,7 @@
 #  32. quoted freshness key            -> read as install, refused.
 #  33. grep cannot read agents.yaml    -> no update, diagnostic status.
 #  34. outdated, lock moved, realize fails -> failure status keeps the commit note.
+#  35. outdated, lock moved, update fails  -> failure status keeps the commit note.
 #
 # Run: bash hooks/tests/test_check_acr_latest.sh
 set -uo pipefail
@@ -456,6 +457,15 @@ main() {
   run "$PROJECT" FAKE_TOUCH="$PROJECT/.agents/registry.lock" FAKE_OUT="github:jbaruch/coding-policy v1 -> v2" FAKE_REALIZE_OUT="realize: interrupted" FAKE_REALIZE_RC=1
   if [[ $RC -eq 0 ]] && context | grep "Writing the agent files failed" >/dev/null && context | grep "commit the change on its own" >/dev/null; then
     pass; else fail "outdated, realize fails: expected the commit note with the failure, got OUT=$OUT calls=$CALLS"; fi
+
+  # 35. outdated, the update moves the committed lock, then itself fails ->
+  #     the failure status still carries the commit-on-its-own note.
+  mk_project p35
+  set_freshness outdated
+  commit_lock
+  run "$PROJECT" FAKE_TOUCH="$PROJECT/.agents/registry.lock" FAKE_OUT="partial" FAKE_RC=1
+  if [[ $RC -eq 0 ]] && context | grep "updating ACR dependencies failed" >/dev/null && context | grep "commit the change on its own" >/dev/null; then
+    pass; else fail "outdated, update fails: expected the commit note with the failure, got OUT=$OUT calls=$CALLS"; fi
 
   echo "─────────────────────────────────────────────"
   if (( FAIL > 0 )); then echo "FAILED: ${FAIL} failed, ${PASS} passed"; exit 1; fi
