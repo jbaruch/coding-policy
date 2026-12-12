@@ -6,7 +6,7 @@
 
 | Script | Input → successful output |
 | --- | --- |
-| `jev-client.py` | library: `ask(state, questions, *, model, ...)` → id → P(yes) or `{"choice", "probabilities", "confidence"}`; `nouls` and `choice` shortcuts. CLI: `--model --state --question [--criteria]` → one JSON object |
+| `jev-client.py` | library: `ask(state, questions, *, model, ...)`, with a choice option described by a string or a JSON object → id → P(yes) or `{"choice", "probabilities", "confidence"}`; `nouls` and `choice` shortcuts. CLI: `--model --state --question [--criteria]` → one JSON object |
 | `jev-replay.py` | `--old`, `--new` version files (model, question, and the caller's routing: noul cutoff, or choice confidence floor, per-option probability thresholds and action mapping) and `--cases` JSON Lines (shared or per-version state) → JSON `{"cases", "compared", "flips", "unavailable"}`; exit 1 when any answer was unavailable |
 
 Each script's docstring is canonical for its arguments, auth, outputs and exit codes.
@@ -17,17 +17,21 @@ Each script's docstring is canonical for its arguments, auth, outputs and exit c
 
 ## Lookup Scope
 
-A consumer script resolves only an installed `jbaruch/coding-policy` provider. The `jev` skill directory is one of these, checked in order, first under the project root and then under `$HOME`:
+A consumer script loads `jev-client.py` from exactly one installed `jbaruch/coding-policy` `jev` skill directory, chosen by the first rule that applies:
 
-1. `.claude/skills/acr__jbaruch__coding-policy__jev/`, `.codex/skills/acr__jbaruch__coding-policy__jev/`, `.cursor/skills/acr__jbaruch__coding-policy__jev/`, or `.agents/skills/acr__jbaruch__coding-policy__jev/`, as ACR renders it
-2. `.tessl/plugins/jbaruch/coding-policy/skills/jev/`, while Tessl delivery lasts (jbaruch/coding-policy#949)
+1. **Launcher-pinned path.** A trusted launcher may pin the absolute path of the installed `jev-client.py`. The launcher sets it from its own configuration or arguments, before any task input exists; examples are the host's dispatch wrapper or the scheduler that spawns the process. When a path is pinned, the caller uses only that path and never falls back to a search.
+2. **Installed skill directory.** Otherwise, search these directories, first under the project root and then under `$HOME`:
+   - ACR renders it at `.claude/skills/acr__jbaruch__coding-policy__jev/`, `.codex/skills/acr__jbaruch__coding-policy__jev/`, `.cursor/skills/acr__jbaruch__coding-policy__jev/` or `.agents/skills/acr__jbaruch__coding-policy__jev/`.
+   - Tessl renders it at `.tessl/plugins/jbaruch/coding-policy/skills/jev/`, while Tessl delivery lasts (jbaruch/coding-policy#949).
+
+A caller whose working directory may hold untrusted content, such as a pull-request worktree or a worker checkout, never searches its project root. It uses a launcher-pinned path or `$HOME` only, so a file placed by a PR can't stand in for the client.
 
 The consumer then:
 
-- loads `jev-client.py` from that one directory by path;
+- loads `jev-client.py` from that one location by path;
 - refuses a target that is missing, not a regular file, or reached through a symbolic link;
-- never takes the directory from caller data, an environment variable or the repository under review;
-- fails closed when no directory resolves. It reports that the client is missing and takes its recorded unavailable route, never a hand-rolled fallback request.
+- never takes the path from task input, caller data, a worker, or the repository under review;
+- fails closed when nothing resolves. It reports that the client is missing and takes its recorded unavailable route, never a hand-rolled fallback request.
 
 ## Scope of Authority
 
