@@ -1,3 +1,7 @@
+## 0.10.87 — 2026-12-12
+
+- fix(jev): accept object options and launcher-pinned lookup (#952)
+
 ## 0.10.86 — 2026-12-12
 
 - fix(jev): refuse a repeated question id in the CLI (#951)
