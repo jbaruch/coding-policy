@@ -40,6 +40,13 @@ The only exceptions to the reasoning route. Each applies only to an outage: the 
 - The answer changes only cost, never whether the work runs or what it does
 - The default tier is operator-approved and recorded beside the question constant
 
+### Default-Silence Route
+
+- For a classifier that decides whether a chat message reaches the agent (a relevance or silence gate)
+- The fallback is the chat's documented, operator-approved default-silence rule, cited beside the question constant
+- In a trigger-required chat other than the operator's main chat, it delivers only direct address, including a configured active trigger-pattern match
+- The operator's main chat never drops an operator message, and an untriggered chat delivers everything
+
 ## Cutoffs
 
 - Fix option descriptions and inputs before moving a cutoff, and never tune a cutoff to manufacture picks
