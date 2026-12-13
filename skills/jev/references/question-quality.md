@@ -27,6 +27,7 @@ The binding checks for every bounded-classifier question (`rules/script-delegati
 - An explicit "unsure" option names which reasoning round it enters (`skills/coding-contracts/references/script-delegation.md` Bounded Classification): the reasoning model, the main agent or the operator
 - Low-confidence and invalid answers take the same route, recorded, never silently defaulted
 - An unavailable classifier has a defined, recorded fallback that is never silent and never drops work
+- That fallback is the reasoning route, except under Cost-Tier Outage Default in `skills/coding-contracts/references/script-delegation.md`
 - Never cache an outage verdict as a real answer
 
 ## Cutoffs
