@@ -1,29 +1,53 @@
 #!/usr/bin/env bash
-# Usage: resolve-bookkeeping-stamp.sh <source-sha> <bound-publish-run-id>
-# Run in a Git checkout. Accepts a bound jbaruch/coding-policy publish.yml run
-# for main (push or workflow_dispatch).
+# Usage: resolve-bookkeeping-stamp.sh <owner> <repo> <source-sha> <bound-publish-run-id>
+# Run in a Git checkout. Accepts a bound <owner>/<repo>
+# .github/workflows/publish.yml run for main (push or workflow_dispatch).
+# Recognizes two publisher layouts by job and step name:
+#   - coding-policy's own publish.yml: job `publish`,
+#     step `Stamp CHANGELOG and publish next patch`
+#   - a consumer calling the fleet publish-plugin.yml from job `publish`:
+#     job `publish / publish`, step `Publish`
 # Reads the stamp-producing publish job's attempt log, including after an
-# ACR-only retry, and fetches origin's main. It does not confirm the publisher
-# or watch Tests.
+# ACR-only retry, and fetches <owner>/<repo> main. Only lines inside that
+# step's reported time window count. It does not confirm the publisher or
+# watch Tests.
 # Exit 0 emits {"outcome":"pushed"|"noop","source_commit":"<sha>"}.
-# Pushed means the logged stamp is a single-parent child of the source and on
-# fetched main, even if the push command reported failure. An explicit no-op
-# keeps the original source SHA, which must still be reachable from main.
+# Pushed means the logged commit is a single-parent child of the source and on
+# fetched main, even if the push command reported failure. In the fleet layout
+# its sole parent may instead be the fleet CHANGELOG stamp: a single-parent
+# child of the source that changes only CHANGELOG.md. An explicit no-op keeps
+# the original source SHA, which must still be reachable from main.
 # Exit 1 means the evidence is unavailable, ambiguous or inconsistent.
 # Exit 2 means invalid arguments. Non-zero exits produce no JSON.
 set -euo pipefail
+
+LAYOUTS='{"publish":"Stamp CHANGELOG and publish next patch","publish / publish":"Publish"}'
+FLEET_JOB='publish / publish'
+STEP_TIME='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 
 fail() {
   echo "resolve-bookkeeping-stamp: $1" >&2
   exit 1
 }
 
+# Print the sole parent of $1. Print nothing for a missing or merge commit.
+sole_parent() {
+  local parents
+  if ! parents=$(git --no-replace-objects rev-list --parents -n 1 "$1" 2>/dev/null); then
+    return 0
+  fi
+  if [[ "$parents" =~ ^$1\ ([0-9a-f]{40})$ ]]; then
+    echo "${BASH_REMATCH[1]}"
+  fi
+}
+
 main() {
-  if [[ $# != 2 || ! "$1" =~ ^[0-9a-f]{40}$ || ! "$2" =~ ^[1-9][0-9]*$ ]]; then
-    echo "usage: $0 <full-source-sha> <bound-publish-run-id>" >&2
+  if [[ $# != 4 || ! "$1" =~ ^[A-Za-z0-9_.-]+$ || ! "$2" =~ ^[A-Za-z0-9_.-]+$ ||
+    ! "$3" =~ ^[0-9a-f]{40}$ || ! "$4" =~ ^[1-9][0-9]*$ ]]; then
+    echo "usage: $0 <owner> <repo> <full-source-sha> <bound-publish-run-id>" >&2
     return 2
   fi
-  local source_sha="$1" run_id="$2" repo=jbaruch/coding-policy
+  local repo="$1/$2" source_sha="$3" run_id="$4"
   local run_path="repos/$repo/actions/runs/$run_id" run latest_attempt
   local binding="$run_id"$'\t.github/workflows/publish.yml\tmain\t'"$source_sha"$'\t'
   run=$(gh api --hostname github.com "$run_path" --jq '[.id,.path,.head_branch,.head_sha,.event,.run_attempt] | @tsv') ||
@@ -34,16 +58,21 @@ main() {
     fail "run $run_id does not match publish.yml on main at $source_sha with a valid attempt; check the bound publisher run"
   fi
 
-  local step='Stamp CHANGELOG and publish next patch'
-  local attempt job id job_binding job_id="" publish_attempt="" log
+  local attempt job id job_binding name conclusion started completed
+  local job_id="" job_name="" step="" from="" to="" publish_attempt="" log
   for ((attempt = 1; attempt <= latest_attempt; attempt++)); do
     # The attempt-scoped endpoint binds jobs even if run_attempt is absent.
+    # Missing or incomplete stamp metadata becomes "-" so no TSV field is empty.
     job=$(gh api --hostname github.com --paginate "$run_path/attempts/$attempt/jobs" --jq "
-      .jobs | if length == 0 then error(\"empty attempt job list\") else .[] end
-      | select(.name == \"publish\")
-      | [.steps[]? | select(.name == \"$step\")] as \$stamp
-      | [.id,.run_id,.head_sha,(if has(\"run_attempt\") then .run_attempt else $attempt end),.status,
-         (if (\$stamp | length) == 1 and \$stamp[0].status == \"completed\" then \$stamp[0].conclusion else null end)]
+      $LAYOUTS as \$layouts
+      | .jobs | if length == 0 then error(\"empty attempt job list\") else .[] end
+      | select(\$layouts[.name] != null)
+      | \$layouts[.name] as \$step
+      | [.steps[]? | select(.name == \$step)] as \$stamp
+      | [.id,.run_id,.head_sha,(if has(\"run_attempt\") then .run_attempt else $attempt end),.status,.name]
+        + ((if (\$stamp | length) == 1 and \$stamp[0].status == \"completed\"
+            then [\$stamp[0].conclusion, \$stamp[0].started_at, \$stamp[0].completed_at] else [] end
+            | map(. // \"-\")) + [\"-\",\"-\",\"-\"] | .[0:3])
       | @tsv") ||
       fail "cannot list publish jobs for run $run_id attempt $attempt; inspect that attempt and restore Actions read access"
     # A retry can contain only ACR. The initial attempt must have a publisher.
@@ -55,35 +84,47 @@ main() {
     if [[ ! "$id" =~ ^[1-9][0-9]*$ || "$job" != "$job_binding"* || "$job" == *$'\n'* ]]; then
       fail "run $run_id attempt $attempt has no unique source-bound completed publish job; inspect that attempt's job list"
     fi
-    case "${job#"$job_binding"}" in
+    IFS=$'\t' read -r name conclusion started completed <<< "${job#"$job_binding"}"
+    case "$conclusion" in
       skipped) continue ;;
       success|failure|cancelled) ;;
       *) fail "run $run_id attempt $attempt job $id has no conclusive stamp step metadata; inspect its steps before retrying" ;;
     esac
+    if [[ ! "$started" =~ $STEP_TIME || ! "$completed" =~ $STEP_TIME ]]; then
+      fail "run $run_id attempt $attempt job $id has no conclusive stamp step metadata; inspect its steps before retrying"
+    fi
     if [[ -n "$job_id" ]]; then
       fail "run $run_id attempts $publish_attempt and $attempt both have a publish job with an unskipped stamp step; inspect both attempts"
     fi
     job_id=$id
+    job_name=$name
+    step=$(jq -nr --arg name "$name" "${LAYOUTS}[\$name]")
+    from=${started%Z}
+    to=${completed%Z}
     publish_attempt=$attempt
   done
   if [[ -z "$job_id" ]]; then
     fail "run $run_id has no publish job that ran the stamp step; inspect the bound run before retrying"
   fi
 
-  # Select both the archive and the job. Keep the step prefix so diagnostics
-  # from other steps cannot prove a stamp or no-op.
+  # Select both the archive and the job. Bind each line to the stamp step so
+  # diagnostics from other steps cannot prove a stamp or no-op. Reusable
+  # workflow jobs log every line as UNKNOWN STEP; the step's time window binds
+  # those lines.
   if ! log=$(gh run view --repo "github.com/$repo" --attempt "$publish_attempt" --job "$job_id" --log |
-    awk -F '\t' -v step="$step" '$1 == "publish" && $2 == step {
-      sub(/^[0-9][0-9][0-9][0-9]-[^ ]+ /, "", $3)
-      sub(/\r$/, "", $3)
-      if ($3 ~ /^smart-publish: (pushing bookkeeping commit |manifest already at )/) print $3
-    }'); then
+    awk -F '\t' -v job="$job_name" -v step="$step" -v from="$from" -v to="$to" '
+      $1 == job && ($2 == step || $2 == "UNKNOWN STEP") {
+        at = substr($3, 1, 19)
+        if (!sub(/^[0-9][0-9][0-9][0-9]-[^ ]+ /, "", $3) || at < from || at > to) next
+        sub(/\r$/, "", $3)
+        if ($3 ~ /^smart-publish: (pushing bookkeeping commit |manifest already at )/) print $3
+      }'); then
     fail "cannot read the log for run $run_id attempt $publish_attempt job $job_id; restore access to that archive before retrying"
   fi
 
   local push_line='^smart-publish: pushing bookkeeping commit ([0-9a-f]{40}) to main\.$'
   local noop_line='^smart-publish: manifest already at [0-9]+\.[0-9]+\.[0-9]+, nothing to commit back\.$'
-  local outcome commit parents
+  local outcome commit parent
   if [[ "$log" =~ $push_line ]]; then
     outcome=pushed
     commit=${BASH_REMATCH[1]}
@@ -98,9 +139,11 @@ main() {
     fail "cannot fetch $repo main; check the Git checkout and remote read access, then retry"
   fi
   if [[ "$outcome" == pushed ]]; then
-    if ! parents=$(git --no-replace-objects rev-list --parents -n 1 "$commit" 2>/dev/null) ||
-      [[ "$parents" != "$commit $source_sha" ]]; then
-      fail "stamp $commit must have sole parent $source_sha; inspect the selected publish attempt and local history"
+    parent=$(sole_parent "$commit")
+    if [[ "$parent" != "$source_sha" ]] && [[ "$job_name" != "$FLEET_JOB" || -z "$parent" ||
+      "$(sole_parent "$parent")" != "$source_sha" ||
+      "$(git --no-replace-objects diff-tree --no-commit-id --name-only -r "$parent")" != CHANGELOG.md ]]; then
+      fail "stamp $commit must have sole parent $source_sha, or in the fleet layout a CHANGELOG-only stamp on it; inspect the selected publish attempt and local history"
     fi
   fi
   if ! git --no-replace-objects merge-base --is-ancestor "$commit" FETCH_HEAD; then

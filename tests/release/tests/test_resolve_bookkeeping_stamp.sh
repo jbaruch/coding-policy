@@ -17,18 +17,19 @@ export GIT_AUTHOR_DATE='2025-01-01T00:00:00Z' GIT_COMMITTER_DATE='2025-01-01T00:
 export GIT_ALLOW_PROTOCOL=file
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 RUN=142
+export OWNER=jbaruch REPO=coding-policy
 
 gh() (
   cd "$BOOKKEEPING_FIXTURE"
-  local route=repos/jbaruch/coding-policy/actions/runs/142
+  local route=repos/$OWNER/$REPO/actions/runs/142
   case "$*" in
     "api --hostname github.com $route --jq "*) jq -r "$6" run.json ;;
     "api --hostname github.com --paginate $route/attempts/"*"/jobs --jq "*)
       local attempt=${5#"$route/attempts/"}
       jq -r "$7" "jobs-${attempt%/jobs}.json"
       ;;
-    "run view --repo github.com/jbaruch/coding-policy --attempt 1 --job 573 --log"|\
-    "run view --repo github.com/jbaruch/coding-policy --attempt 2 --job 675 --log")
+    "run view --repo github.com/$OWNER/$REPO --attempt 1 --job 573 --log"|\
+    "run view --repo github.com/$OWNER/$REPO --attempt 2 --job 675 --log")
       cat "job-$8.log"
       exit "${LOG_EXIT:-0}"
       ;;
@@ -44,7 +45,7 @@ setup() {
   git init --bare --quiet -b main remote.git
   git init --quiet -b main work
   cd work
-  git config "url.file://$BOOKKEEPING_FIXTURE/remote.git.insteadOf" https://github.com/jbaruch/coding-policy.git
+  git config "url.file://$BOOKKEEPING_FIXTURE/remote.git.insteadOf" "https://github.com/$OWNER/$REPO.git"
   git -c user.name=fixture -c user.email=fixture@example.invalid commit --quiet --allow-empty -m source
   SOURCE=$(git rev-parse HEAD)
   git push --quiet ../remote.git HEAD:main
@@ -58,17 +59,31 @@ JSON
   {"id":573,"name":"publish","run_id":142,"head_sha":"$SOURCE","run_attempt":1,
    "status":"completed","conclusion":"success","steps":[
      {"name":"Run unit tests","status":"completed","conclusion":"success"},
-     {"name":"Stamp CHANGELOG and publish next patch","status":"completed","conclusion":"success"}]},
+     {"name":"Stamp CHANGELOG and publish next patch","status":"completed","conclusion":"success",
+      "started_at":"2025-01-01T00:00:00Z","completed_at":"2025-01-01T00:00:01Z"}]},
   {"id":574,"name":"acr","run_id":142,"head_sha":"$SOURCE","run_attempt":1,"status":"completed","conclusion":"success"}]}
 JSON
   : > ../job-573.log
 }
 
 log_line() {
-  printf 'publish\t%s\t2025-01-01T00:00:00.0000000Z %s\n' "$1" "$2" >> ../job-573.log
+  printf '%s\t%s\t%s %s\n' "${LOG_JOB:-publish}" "$1" "${LOG_AT:-2025-01-01T00:00:00.0000000Z}" "$2" >> ../job-573.log
 }
 
-stamp_line() { log_line 'Stamp CHANGELOG and publish next patch' "smart-publish: pushing bookkeeping commit $1 to main."; }
+# The fleet publish-plugin.yml called from job `publish`: GitHub logs every
+# line as UNKNOWN STEP, and a separate CHANGELOG stamp may precede the bump.
+fleet_layout() {
+  edit_fixture jobs-1 '.jobs[0] |= (.name = "publish / publish" | .steps[1].name = "Publish")'
+  export LOG_JOB='publish / publish'
+}
+
+changelog_commit() {
+  echo "$1" >> "$2"
+  git add "$2"
+  git -c user.name=fixture -c user.email=fixture@example.invalid commit --quiet -m "$1"
+}
+
+stamp_line() { log_line "${LOG_STEP:-Stamp CHANGELOG and publish next patch}" "smart-publish: pushing bookkeeping commit $1 to main."; }
 noop_line() { log_line 'Stamp CHANGELOG and publish next patch' 'smart-publish: manifest already at 0.1.1, nothing to commit back.'; }
 push_main() { git push --quiet ../remote.git HEAD:main; }
 
@@ -88,13 +103,13 @@ publish_retry() {
 
 expect_result() {
   local result
-  result=$(bash "$SCRIPT" "$SOURCE" "$RUN")
+  result=$(bash "$SCRIPT" "$OWNER" "$REPO" "$SOURCE" "$RUN")
   jq -e --arg outcome "$1" --arg source "$2" '. == {outcome:$outcome,source_commit:$source}' <<< "$result" >/dev/null
 }
 
 expect_refusal() {
   local result rc=0
-  result=$(bash "$SCRIPT" "$SOURCE" "$RUN" 2>../err) || rc=$?
+  result=$(bash "$SCRIPT" "$OWNER" "$REPO" "$SOURCE" "$RUN" 2>../err) || rc=$?
   if [[ "$rc" != 1 || -n "$result" || "$(cat ../err)" != *"$1"* ]]; then
     echo "expected exit 1, no JSON and diagnostic containing '$1'; got exit $rc, stdout '$result'" >&2
     cat ../err >&2
@@ -104,8 +119,12 @@ expect_refusal() {
 
 for scenario in pushed lost_reply noop acr_retry publish_then_acr_retry unavailable_run unavailable_log wrong_run absent_job \
   ambiguous_job wrong_attempt wrong_job_source unclear_earlier_attempt two_publish_attempts skipped_stamp \
-  missing_marker ambiguous_stamps conflicting_noop wrong_ref wrong_parent unlanded fetch_failure; do
+  missing_marker outside_step_window ambiguous_stamps conflicting_noop wrong_ref wrong_parent unlanded fetch_failure \
+  fleet_pushed fleet_changelog_stamp fleet_other_parent own_layout_changelog_parent; do
   (
+    if [[ "$scenario" == fleet_* ]]; then
+      REPO=consumer-plugin
+    fi
     setup "$scenario"
     case "$scenario" in
       pushed)
@@ -166,7 +185,11 @@ for scenario in pushed lost_reply noop acr_retry publish_then_acr_retry unavaila
         edit_fixture jobs-1 '.jobs[0].steps[1].conclusion = "skipped"'
         expect_refusal 'no publish job that ran the stamp step'
         ;;
-      missing_marker) log_line 'UNKNOWN STEP' 'smart-publish: manifest already at 0.1.1, nothing to commit back.'; expect_refusal 'no unique bookkeeping result' ;;
+      missing_marker) log_line 'Run unit tests' 'smart-publish: manifest already at 0.1.1, nothing to commit back.'; expect_refusal 'no unique bookkeeping result' ;;
+      outside_step_window)
+        LOG_AT=2025-01-01T00:00:02.0000000Z log_line 'UNKNOWN STEP' 'smart-publish: manifest already at 0.1.1, nothing to commit back.'
+        expect_refusal 'no unique bookkeeping result'
+        ;;
       ambiguous_stamps) stamp_line "$STAMP"; stamp_line "$SOURCE"; expect_refusal 'no unique bookkeeping result' ;;
       conflicting_noop) stamp_line "$STAMP"; noop_line; expect_refusal 'no unique bookkeeping result' ;;
       wrong_ref) log_line 'Stamp CHANGELOG and publish next patch' "smart-publish: pushing bookkeeping commit $STAMP to other."; expect_refusal 'no unique bookkeeping result' ;;
@@ -182,6 +205,39 @@ for scenario in pushed lost_reply noop acr_retry publish_then_acr_retry unavaila
         expect_refusal 'not proven on fetched jbaruch/coding-policy main'
         ;;
       fetch_failure) noop_line; mv ../remote.git ../unavailable.git; expect_refusal 'cannot fetch jbaruch/coding-policy main' ;;
+      fleet_pushed)
+        fleet_layout
+        LOG_STEP='UNKNOWN STEP' stamp_line "$STAMP"
+        push_main
+        expect_result pushed "$STAMP"
+        ;;
+      fleet_changelog_stamp)
+        # tripit-api run 47984738416: merge, CHANGELOG stamp, then the bump.
+        fleet_layout
+        git reset --quiet --hard "$SOURCE"
+        changelog_commit stamp CHANGELOG.md
+        changelog_commit bump plugin.json
+        LOG_STEP='UNKNOWN STEP' stamp_line "$(git rev-parse HEAD)"
+        push_main
+        expect_result pushed "$(git rev-parse HEAD)"
+        ;;
+      fleet_other_parent)
+        fleet_layout
+        git reset --quiet --hard "$SOURCE"
+        changelog_commit other README.md
+        changelog_commit bump plugin.json
+        LOG_STEP='UNKNOWN STEP' stamp_line "$(git rev-parse HEAD)"
+        push_main
+        expect_refusal 'must have sole parent'
+        ;;
+      own_layout_changelog_parent)
+        git reset --quiet --hard "$SOURCE"
+        changelog_commit stamp CHANGELOG.md
+        changelog_commit bump plugin.json
+        stamp_line "$(git rev-parse HEAD)"
+        push_main
+        expect_refusal 'must have sole parent'
+        ;;
     esac
     echo "  pass: $scenario"
   )
