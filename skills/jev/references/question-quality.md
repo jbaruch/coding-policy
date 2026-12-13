@@ -27,8 +27,18 @@ The binding checks for every bounded-classifier question (`rules/script-delegati
 - An explicit "unsure" option names which reasoning round it enters (`skills/coding-contracts/references/script-delegation.md` Bounded Classification): the reasoning model, the main agent or the operator
 - Low-confidence and invalid answers take the same route, recorded, never silently defaulted
 - An unavailable classifier has a defined, recorded fallback that is never silent and never drops work
-- That fallback is the reasoning route, except under Cost-Tier Outage Default in `skills/coding-contracts/references/script-delegation.md`
+- That fallback is the reasoning route, except under Outage Fallbacks below
 - Never cache an outage verdict as a real answer
+
+## Outage Fallbacks
+
+The only exceptions to the reasoning route. Each applies only to an outage: the standard client's `JevUnavailable` with `outage` true (network failure or timeout, HTTP 429 or 5xx). Every other `JevUnavailable`, and unsure, invalid, out-of-list and low-confidence answers, still take the reasoning path. Every fallback records its reason, such as `tier_default_jev_unavailable`.
+
+### Cost-Tier Default
+
+- For a classifier whose only effect is choosing the cost or model tier of work that runs either way
+- The answer changes only cost, never whether the work runs or what it does
+- The default tier is operator-approved and recorded beside the question constant
 
 ## Cutoffs
 
