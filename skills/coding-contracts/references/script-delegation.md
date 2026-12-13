@@ -31,21 +31,7 @@
 
 - The answer is one of a fixed list, and picking the right one takes reading meaning rather than computing a value
 - The question's input carries everything the answer depends on
-- One of the allowed answers is "not enough evidence to tell"
-- When it answers that, the question goes to the reasoning round instead
-- An unavailable classifier or an answer outside the list takes the same path, never a retry into another answer (the only exceptions are the outage fallbacks in `skills/jev/references/question-quality.md` Outage Fallbacks)
-- Standing operator approval names the question/model versions, score field, thresholds and answer-to-action mapping
-- For new approvals, cite the approving issue and question version beside the question constant
-- Existing operator rulings in linked PRs or issues remain valid when they cover the same bounds
-- Within that approval, route directly: skip reasoning, mark handled or message the operator's own chat without per-item model review
-- A script applies thresholds to the approved probability or API confidence field
-- Unapproved labels may add reversible gates; they never remove gates, approve, accept or skip checks
-- A reversible gate is a recorded obligation that a recorded clear removes
-- Classification approval waives no unrelated required gate and authorizes no third-party communication, data deletion or merge
-
-### Question Quality
-
-- Every bounded classifier meets `skills/jev/references/question-quality.md`: writers before writing a question, reviewers on every new or changed question, input, option set, fallback and threshold
+- `skills/jev/references/question-quality.md` owns the rest: the required unsure answer and its route, outages, standing approval, direct routing and thresholds
 - Python classifiers call TypeSafe (Jev) through the shipped `skills/jev/jev-client.py`, never a hand-rolled client; its lookup contract is `skills/jev/references/client-contract.md`
 
 ## The Regex Trap

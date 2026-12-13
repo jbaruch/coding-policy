@@ -9,13 +9,13 @@ Process steps in order. Do not skip ahead.
 
 ## Step 1 — Read the Question Quality Checks
 
-Read `skills/jev/references/question-quality.md` in full. Every step below must meet it: inputs, option descriptions, option set, unsure and unavailable routes, cutoffs, replay and audit. Proceed immediately to Step 2.
+Read `skills/jev/references/question-quality.md` in full. Every step below must meet it: inputs, option descriptions, option set, unsure and unavailable routes, outage fallbacks, standing approval, cutoffs, replay and audit. Proceed immediately to Step 2.
 
 ## Step 2 — Write the Question
 
 Write one question over the real decision space. If it is a choice, include an explicit unsure option and name its route. Write each option description as a real criterion, and build the input state from the evidence a person would decide from.
 
-Keep the question text, criteria and cutoffs as versioned constants in the calling script. Document each cutoff's rationale beside it, and cite the approval for its bounds (`rules/script-delegation.md` Bounded Classification). Proceed immediately to Step 3.
+Keep the question text, criteria and cutoffs as versioned constants in the calling script. Document each cutoff's rationale beside it, and cite the approval for its bounds (`skills/jev/references/question-quality.md` Standing Approval). Proceed immediately to Step 3.
 
 ## Step 3 — Call the Standard Client
 

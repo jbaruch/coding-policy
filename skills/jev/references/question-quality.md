@@ -1,8 +1,8 @@
 # Jev Question Quality
 
-The binding checks for every bounded-classifier question (`rules/script-delegation.md` Bounded Classification). Writers meet them before a question ships; reviewers check them on every new or changed question, input, option set, fallback and threshold, and audit existing integrations against them.
+The binding contract for every bounded classifier (`rules/script-delegation.md`). Writers meet it before a question ships; reviewers check them on every new or changed question, input, option set, fallback and threshold, and audit existing integrations against it.
 
-- A question written or reviewed only "as written" does not meet them
+- A question written or reviewed only "as written" does not meet it
 
 ## Inputs
 
@@ -24,7 +24,9 @@ The binding checks for every bounded-classifier question (`rules/script-delegati
 
 ## Unsure and Unavailable
 
-- An explicit "unsure" option names which reasoning round it enters (`skills/coding-contracts/references/script-delegation.md` Bounded Classification): the reasoning model, the main agent or the operator
+- One allowed answer is an explicit "unsure" ("not enough evidence to tell")
+- It names which reasoning round it enters: the reasoning model, the main agent or the operator
+- An answer outside the list takes the same route, never a retry into another answer
 - Low-confidence and invalid answers take the same route, recorded, never silently defaulted
 - An unavailable classifier has a defined, recorded fallback that is never silent and never drops work, except as Default-Silence Route permits
 - That fallback is the reasoning route, except as Outage Fallbacks below permits
@@ -36,26 +38,35 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
 
 ### Cost-Tier Default
 
-- Narrow exception to the reasoning route for a classifier whose only effect is choosing the cost or model tier of work that runs either way
+- Narrow exception for a classifier whose only effect is choosing the cost or model tier of work that runs either way. It replaces the reasoning route.
 - Applies only on an outage
 - Preconditions are binding:
   1. The answer changes only cost, never whether the work runs or what it does
   2. The default tier is operator-approved and recorded beside the question constant
   3. Each fallback records its reason, such as `tier_default_jev_unavailable`
-- Every other `JevUnavailable`, and unsure, invalid, out-of-list and low-confidence answers, take the reasoning route
-- Every other classifier follows Unsure and Unavailable unchanged
+- Every other answer, non-outage failure and classifier follows Unsure and Unavailable unchanged
 
 ### Default-Silence Route
 
-- Narrow exception to the reasoning route and the no-drop obligation for a classifier that decides whether a chat message reaches the agent (a relevance or silence gate)
+- Narrow exception for a classifier that decides whether a chat message reaches the agent (a relevance or silence gate). It replaces the reasoning route and the no-drop obligation.
 - Applies only on an outage
 - Preconditions are binding:
   1. The fallback is the chat's documented, operator-approved default-silence rule, cited beside the question constant
   2. In a trigger-required chat other than the operator's main chat, it delivers only direct address, including a configured active trigger-pattern match; it may withhold other messages
   3. The operator's main chat never drops an operator message, and an untriggered chat delivers everything
   4. Each fallback records its reason
-- Every other `JevUnavailable`, and unsure, invalid, out-of-list and low-confidence answers, go to the agent
-- Every other classifier follows Unsure and Unavailable unchanged
+- Every other answer, non-outage failure and classifier follows Unsure and Unavailable unchanged
+
+## Standing Approval
+
+- Standing operator approval names the question and model versions, score field, thresholds and answer-to-action mapping
+- For new approvals, cite the approving issue and question version beside the question constant
+- Existing operator rulings in linked PRs or issues remain valid when they cover the same bounds
+- Within that approval, route directly: skip reasoning, mark handled or message the operator's own chat without per-item model review
+- A script applies thresholds to the approved probability or API confidence field
+- Unapproved labels may add reversible gates; they never remove gates, approve, accept or skip checks
+- A reversible gate is a recorded obligation that a recorded clear removes
+- Classification approval waives no unrelated required gate and authorizes no third-party communication, data deletion or merge
 
 ## Cutoffs
 

@@ -13,7 +13,7 @@
 - A rule declaring neither is always loaded
 - A host that selects conditional rules answers whether each one matches the run at the cheapest tier able to answer:
   1. **Host script** — a deterministic predicate over the rule's frontmatter and run facts the host holds: agent tier, session kind, skills or capabilities present, paths the run touches
-  2. **Bounded classification** — a question within approved bounds per `rules/script-delegation.md` Bounded Classification
+  2. **Bounded classification** — a question within approved bounds per `skills/jev/references/question-quality.md` Standing Approval
   3. **Reasoning model** — the host loads the rule, in full or on demand, and the agent's model applies its declared scope
 - Tiers 1 and 2 each answer match, no match or undecided
 - The host loads a matching rule
@@ -34,7 +34,7 @@
 ## Bounded Classification Tier
 
 - The question asks whether the rule matches this run, from the rule's frontmatter and the run facts the host holds
-- A tier-2 no-match answer takes effect only within the standing approval `rules/script-delegation.md` Bounded Classification names
+- A tier-2 no-match answer takes effect only within the standing approval `skills/jev/references/question-quality.md` Standing Approval names
 - "Not enough evidence", an unavailable classifier and an answer outside the list each load the rule
 - A loaded rule's frontmatter reaches tier 3 unchanged
 
