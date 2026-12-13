@@ -46,12 +46,12 @@
 ### Cost-Tier Outage Default
 
 - Narrow exception for a classifier whose only effect is choosing the cost or model tier of work that runs either way
-- Applies only when the classifier is unavailable or times out
+- Applies only to an outage: the standard client's `JevUnavailable` with `outage` true (network failure or timeout, HTTP 429 or 5xx)
 - Preconditions are binding:
   1. The answer changes only cost, never whether the work runs or what it does
   2. The default tier is operator-approved and recorded beside the question constant
   3. Each fallback records a reason, such as `tier_default_jev_unavailable`
-- Unsure, invalid, out-of-list and low-confidence answers still take the reasoning path
+- Every other `JevUnavailable`, and unsure, invalid, out-of-list and low-confidence answers, still take the reasoning path
 - Every other classifier follows Bounded Classification unchanged
 
 ### Question Quality
