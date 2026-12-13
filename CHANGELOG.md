@@ -1,3 +1,7 @@
+## 0.10.90 — 2026-12-13
+
+- feat(jev): allow the default-silence route on a Jev outage (#955)
+
 ## 0.10.89 — 2026-12-13
 
 - feat(jev): allow a recorded tier default when a cost classifier is down (#954)
