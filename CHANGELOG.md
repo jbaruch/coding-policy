@@ -1,3 +1,9 @@
+## 0.10.94 — 2026-12-13
+
+- Update dependency @anthropic-ai/claude-code to v2.1.346 (#929)
+- Update dependency @openai/codex to v0.177.4 (#931)
+- Update dependency node to v26.15.0 (#940)
+
 ## 0.10.92 — 2026-12-13
 
 - fix(acr): adopt ACR 0.15's install default and lock ignore rule (#946)
