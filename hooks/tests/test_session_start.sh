@@ -209,7 +209,7 @@ FAKE
   cat > "$fakes/acr" <<'FAKE' || die "cannot write the fake acr"
 #!/usr/bin/env bash
 case "${1:-}" in
-  --version) printf '0.4.0 (abc123)\n' ;;
+  --version) printf '0.15.0 (abc123)\n' ;;
   list) printf '%s\n' '{"ok":true,"result":{"dependencies":[{"declaration":{"source":"github:jbaruch/coding-policy","requested":"latest"}}]}}' ;;
   update) printf 'github:jbaruch/coding-policy v1.0.0 -> v1.0.1\n' ;;
   realize) printf 'Applied 1 realization change(s) for claude-code.\n' ;;

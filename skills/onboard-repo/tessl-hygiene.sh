@@ -31,9 +31,14 @@ gitignore_block() {
 # (the manifest) is committed; everything below is per-developer / per-agent
 # output. AGENTS.md / CLAUDE.md / GEMINI.md are NOT ignored — tessl appends to
 # them and they don't churn. Shared dirs (.github, .vscode) keep everything else;
-# only tessl's own paths are listed.
+# only tessl's own paths are listed. `.agents/` contents are ignored but the
+# lock, ACR's lock-policy .gitignore and vendored trees stay re-includable, so
+# ACR's own rule decides the lock (Git cannot re-include under an excluded dir).
 .tessl/
-.agents/
+.agents/*
+!.agents/registry.lock
+!.agents/.gitignore
+!.agents/vendor/
 .mcp.json
 .claude/settings.json
 .claude/skills/tessl__*
