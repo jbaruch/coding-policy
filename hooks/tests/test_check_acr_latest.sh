@@ -47,6 +47,7 @@
 #  34. outdated, lock moved, realize fails -> failure status keeps the commit note.
 #  35. outdated, lock moved, update fails  -> failure status keeps the commit note.
 #  36. no policy, committed lock       -> install default, refused.
+#  37. empty or null freshness value  -> install default, refused.
 #
 # Run: bash hooks/tests/test_check_acr_latest.sh
 set -uo pipefail
@@ -65,7 +66,7 @@ mk_fake_acr() {
   cat > "$TMP/acr" <<'FAKE' || die "cannot write the fake acr"
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "${1:-}" == --version ]]; then printf '%s (abc123)\n' "${FAKE_VERSION:-0.4.0}"; exit 0; fi
+if [[ "${1:-}" == --version ]]; then printf '%s (abc123)\n' "${FAKE_VERSION:-0.15.0}"; exit 0; fi
 if [[ "${1:-}" == list ]]; then
   default='{"ok":true,"result":{"dependencies":[{"declaration":{"source":"github:jbaruch/coding-policy","requested":"latest"}}]}}'
   printf '%s\n' "${FAKE_LIST:-$default}"
@@ -229,8 +230,8 @@ main() {
 
   # 11. acr older than the hook's floor -> an upgrade status, never run.
   mk_project p11
-  run "$PROJECT" FAKE_VERSION=0.3.9 FAKE_OUT="Updated something"
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "acr 0.3.9 is older than" >/dev/null && context | grep "brew upgrade" >/dev/null; then
+  run "$PROJECT" FAKE_VERSION=0.14.9 FAKE_OUT="Updated something"
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "acr 0.14.9 is older than" >/dev/null && context | grep "brew upgrade" >/dev/null; then
     pass; else fail "old acr: expected an upgrade status and no run, got OUT=$OUT calls=$CALLS"; fi
 
   # 12. freshness: install with a committed lock -> not updated, untrack
@@ -431,6 +432,20 @@ main() {
   run "$PROJECT" FAKE_OUT="Updated x"
   if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null && context | grep "git rm --cached" >/dev/null; then
     pass; else fail "no policy, tracked lock: expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
+
+  # 37. an empty or null freshness value is ACR's default too -> refused.
+  local empty n=0
+  for empty in 'freshness:' 'freshness: ""' "freshness: ''" 'freshness: null' 'freshness: ~'; do
+    n=$((n + 1))
+    mk_project "p37_$n"
+    printf '%s\n' "$empty" >> "$PROJECT/agents.yaml" || die "cannot write freshness"
+    git -C "$PROJECT" commit -q -am "empty freshness" || die "commit failed"
+    git -C "$PROJECT" push -q origin main || die "push failed"
+    commit_lock
+    run "$PROJECT" FAKE_OUT="Updated x"
+    if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null; then
+      pass; else fail "empty freshness ($empty): expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
+  done
 
   # 32. a quoted freshness key still reads as install -> refused.
   mk_project p32

@@ -85,12 +85,13 @@ FETCH_TIMEOUT_SEC="${ACR_LATEST_FETCH_TIMEOUT:-10}"
 [[ "$FETCH_TIMEOUT_SEC" =~ ^[1-9][0-9]*$ ]] || FETCH_TIMEOUT_SEC=10
 
 #: Oldest acr whose `update --project` and `realize --project` contract this
-#: hook relies on: 0.4.0 is the first `acr update` that prints a
-#: `SOURCE OLD -> NEW` or `SOURCE VERSION unchanged` row per dependency.
+#: hook relies on: 0.15.0 is the first whose unset freshness means `install`
+#: (#388) and whose `acr init` writes the lock ignore rule (#385); the
+#: per-dependency `SOURCE OLD -> NEW` rows date from 0.4.0.
 #: Renewal: re-check at every acr minor release, and raise it whenever the
 #: update or realize flags, exit codes or output this hook reads change; an
 #: older acr is reported and never run.
-ACR_MIN_VERSION="0.4.0"
+ACR_MIN_VERSION="0.15.0"
 
 # 0 when <have> is at least <want> (dotted numeric), 1 when older, 2 when
 # <have> is not a dotted version.
@@ -304,8 +305,8 @@ main() {
 
   # Which lockfile rule applies is keyed by the project's freshness policy
   # (rules/dependency-management.md Runtime-Managed Manifest Carve-Out;
-  # jbaruch/agentic-context-registry#382). `install`, or no value (ACR's
-  # default since jbaruch/agentic-context-registry#388), makes the lock
+  # jbaruch/agentic-context-registry#382). `install`, or no value (absent,
+  # empty, `""` or null: ACR's default since 0.15.0, #388), makes the lock
   # runtime state, never committed. `outdated` or `none` makes it the
   # reviewed pin, committed.
   # ACR writes the key as a plain top-level `freshness: <policy>` line; a
@@ -316,7 +317,7 @@ main() {
   if (( grc == 1 )); then
     install=1
   elif (( grc == 0 )); then
-    grep -Eq "${key}[[:space:]]*[\"']?install[\"']?[[:space:]]*(#.*)?$" "${root}/agents.yaml" || grc=$?
+    grep -Eq "${key}[[:space:]]*([\"']?install[\"']?|\"\"|''|null|~)?[[:space:]]*(#.*)?$" "${root}/agents.yaml" || grc=$?
     (( grc == 0 )) && install=1
   fi
   if (( grc > 1 )); then
