@@ -275,8 +275,10 @@ def ask(
     send = transport or urllib_transport
     try:
         status, data = send(ENDPOINT, body, headers, timeout)
-    except (OSError, ValueError, http.client.HTTPException) as exc:
+    except OSError as exc:
         raise JevUnavailable(f"cannot reach TypeSafe {via} ({type(exc).__name__})", outage=True) from None
+    except (ValueError, http.client.HTTPException) as exc:
+        raise JevUnavailable(f"TypeSafe gave no usable reply {via} ({type(exc).__name__})") from None
     if status == 401:
         hint = (
             f"check that {KEY_ENV} holds a valid key"
@@ -294,7 +296,7 @@ def ask(
             detail = failure.get("detail") if isinstance(failure, dict) else None
             if isinstance(detail, dict) and detail.get("error_type") == "max_tokens_exceeded":
                 reason += " (max_tokens_exceeded). Reduce the submitted context before a later request."
-        raise JevUnavailable(reason, http_status=status, outage=status == 429 or status >= 500)
+        raise JevUnavailable(reason, http_status=status, outage=status == 429 or 500 <= status < 600)
     if len(data) > MAX_RESPONSE_BYTES:
         raise JevUnavailable(f"TypeSafe's answer exceeded {MAX_RESPONSE_BYTES} bytes")
     try:
