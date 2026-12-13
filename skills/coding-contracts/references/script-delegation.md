@@ -33,7 +33,7 @@
 - The question's input carries everything the answer depends on
 - One of the allowed answers is "not enough evidence to tell"
 - When it answers that, the question goes to the reasoning round instead
-- An unavailable classifier or an answer outside the list takes the same path, never a retry into another answer
+- An unavailable classifier or an answer outside the list takes the same path, never a retry into another answer (Cost-Tier Outage Default below is the one exception)
 - Standing operator approval names the question/model versions, score field, thresholds and answer-to-action mapping
 - For new approvals, cite the approving issue and question version beside the question constant
 - Existing operator rulings in linked PRs or issues remain valid when they cover the same bounds
@@ -42,6 +42,17 @@
 - Unapproved labels may add reversible gates; they never remove gates, approve, accept or skip checks
 - A reversible gate is a recorded obligation that a recorded clear removes
 - Classification approval waives no unrelated required gate and authorizes no third-party communication, data deletion or merge
+
+### Cost-Tier Outage Default
+
+- Narrow exception for a classifier whose only effect is choosing the cost or model tier of work that runs either way
+- Applies only to an outage: the standard client's `JevUnavailable` with `outage` true (network failure or timeout, HTTP 429 or 5xx)
+- Preconditions are binding:
+  1. The answer changes only cost, never whether the work runs or what it does
+  2. The default tier is operator-approved and recorded beside the question constant
+  3. Each fallback records a reason, such as `tier_default_jev_unavailable`
+- Every other `JevUnavailable`, and unsure, invalid, out-of-list and low-confidence answers, still take the reasoning path
+- Every other classifier follows Bounded Classification unchanged
 
 ### Question Quality
 

@@ -164,6 +164,26 @@ class FailureTest(Base):
         with self.assertRaises(jev.JevUnavailable):
             jev.nouls({}, {"a": "A?"}, model=MODEL, transport=big)
 
+    def test_outage_flag_marks_only_no_answer_failures(self):
+        cases = {
+            "network": (Transport(OSError("down")), True),
+            "timeout": (Transport(TimeoutError("slow")), True),
+            "rate limit": (Transport((429, b"")), True),
+            "server error": (Transport((503, b"")), True),
+            "transport ValueError": (Transport(ValueError("bad url")), False),
+            "malformed reply": (Transport(jev.http.client.BadStatusLine("x")), False),
+            "non-HTTP status": (Transport((600, b"")), False),
+            "bad request": (Transport((400, b"")), False),
+            "refused": (Transport((401, b"")), False),
+            "redirect": (Transport((302, b"")), False),
+            "oversized": (Transport((200, b" " * (jev.MAX_RESPONSE_BYTES + 1))), False),
+            "off contract": (Transport((200, reply({}))), False),
+        }
+        for name, (t, outage) in cases.items():
+            with self.subTest(name), self.assertRaises(jev.JevUnavailable) as caught:
+                jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+            self.assertIs(caught.exception.outage, outage)
+
     def test_native_redirect_is_not_followed(self):
         class Opener:
             def open(self, request, *, timeout):

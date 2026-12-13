@@ -24,6 +24,9 @@ outside the contract. Its message names the cause and never carries the
 request, the response body or the key, any of which can echo private state.
 A caller routes `JevUnavailable` to its recorded fallback, never to a retry or
 a silent default answer (skills/jev/references/question-quality.md).
+`outage` is true only when Jev could not answer at all: a network failure or
+timeout, a rate limit (429) or a server error (5xx). Every other failure,
+including any answer that came back unusable, has `outage` false.
 
 Images (`choice` only, TypeSafe's beta image input) go as base64 PNG or JPEG
 `assets` keyed by the reference string the state uses, behind the
@@ -74,11 +77,15 @@ Transport = Callable[[str, bytes, dict, float], "tuple[int, bytes]"]
 
 
 class JevUnavailable(Exception):
-    """Jev gave no usable answer. The message and HTTP status are safe to log."""
+    """Jev gave no usable answer. The message, HTTP status and outage flag are safe to log.
 
-    def __init__(self, message: str, *, http_status: int | None = None):
+    `outage` is true only for a network failure or timeout, a 429 or a 5xx.
+    """
+
+    def __init__(self, message: str, *, http_status: int | None = None, outage: bool = False):
         super().__init__(message)
         self.http_status = http_status
+        self.outage = outage
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -268,8 +275,10 @@ def ask(
     send = transport or urllib_transport
     try:
         status, data = send(ENDPOINT, body, headers, timeout)
-    except (OSError, ValueError, http.client.HTTPException) as exc:
-        raise JevUnavailable(f"cannot reach TypeSafe {via} ({type(exc).__name__})") from None
+    except OSError as exc:
+        raise JevUnavailable(f"cannot reach TypeSafe {via} ({type(exc).__name__})", outage=True) from None
+    except (ValueError, http.client.HTTPException) as exc:
+        raise JevUnavailable(f"TypeSafe gave no usable reply {via} ({type(exc).__name__})") from None
     if status == 401:
         hint = (
             f"check that {KEY_ENV} holds a valid key"
@@ -287,7 +296,7 @@ def ask(
             detail = failure.get("detail") if isinstance(failure, dict) else None
             if isinstance(detail, dict) and detail.get("error_type") == "max_tokens_exceeded":
                 reason += " (max_tokens_exceeded). Reduce the submitted context before a later request."
-        raise JevUnavailable(reason, http_status=status)
+        raise JevUnavailable(reason, http_status=status, outage=status == 429 or 500 <= status < 600)
     if len(data) > MAX_RESPONSE_BYTES:
         raise JevUnavailable(f"TypeSafe's answer exceeded {MAX_RESPONSE_BYTES} bytes")
     try:

@@ -12,6 +12,7 @@
 Each script's docstring is canonical for its arguments, auth, outputs and exit codes.
 
 - `jev-client.py` raises `JevUnavailable` for every unusable answer: network failure, non-200 status, oversized body, redirect, or an answer outside the contract. Its message is safe to log.
+- `JevUnavailable.outage` is true only when Jev could not answer at all: a network failure or timeout, HTTP 429 or a 5xx. It is false for every other failure, including an answer that came back unusable.
 - `ValueError` means the call was malformed and nothing was sent.
 - The client never retries. It never returns a default answer.
 
