@@ -40,7 +40,7 @@ Readback of an existing central fleet publication follows
 and confirmation. Keep the captured baseline and actual consumer merge SHA.
 The commands below retain the ordinary consumer-push and tag publication modes.
 
-For push-triggered publication, bind resolution to the workflow, the exact commit, the `push` event and the ref that fired it, never to "latest on main". This repository's deliberate manifest-only release follows the walkthrough below. The lookup polls until the run is listed, past the publish workflow's enqueue latency.
+For push-triggered publication, bind resolution to the workflow, the exact commit, the `push` event and the ref that fired it, never to "latest on main". The coding-policy-only deliberate manifest-only release follows the walkthrough below. The lookup polls until the run is listed, past the publish workflow's enqueue latency.
 
 Each channel uses its actual publisher run. Separate workflows have separate ids. A merge-triggered workflow containing both publication jobs uses one id for both independent confirmation helpers; it still owes both sets of artifact evidence.
 
@@ -82,7 +82,7 @@ Record the emitted `database_id` as `<tag-run-id>` and watch it:
 gh run watch <tag-run-id>
 ```
 
-**Merge-triggered dual publisher** — resolve the workflow with the reviewed merge SHA, `push` event and default-branch ref, using the same command as the Tessl merge-triggered case. It creates `v<explicit-manifest-version>` itself. Record that id for both channels, watch it once, and independently verify the Tessl registry/moderation and the exact GitHub tag/assets. The ACR owner receives the triggering source SHA and refuses source outside the fetched default history. A Tessl-only run never substitutes for an ACR publisher run.
+**Merge-triggered dual publisher** — resolve the workflow with the reviewed merge SHA, `push` event and default-branch ref, using the same command as the Tessl merge-triggered case. It creates `v<version>` itself: the explicit manifest version for an `as-is` publisher, or the published version on the bump commit for an auto-bump publisher. Record that id for both channels, watch it once, and independently verify the Tessl registry/moderation and the exact GitHub tag/assets. The ACR owner receives the triggering source SHA and refuses source outside the fetched default history. A Tessl-only run never substitutes for an ACR publisher run.
 
 Omit `--exit-status` from the push-triggered publisher watch. Read the run conclusion through each channel's confirmation helper — `confirm-tessl-landed.sh` for Tessl, `verify-github-release.sh` for a tag publication.
 
@@ -129,9 +129,16 @@ Exit 0 = both conjuncts hold. Exit 1 = a definitive no — an unconfirmed releas
 
 **Both, separate workflows.** Set one version explicitly in every channel's manifest in the PR and confirm the Tessl publisher preserves it without auto-bumping (Step 3). Record `<pre>` before merging. Merge, fast-forward `main`, push the tag. Resolve TWO runs — `<tessl-run-id>` from the merge SHA, `<tag-run-id>` from the tag — and watch both. Run `confirm-tessl-landed.sh` and `verify-moderation-cleared.sh` against the Tessl channel, and `verify-github-release.sh` against `<tag-run-id>`. Report both confirmations. Neither channel's result stands in for the other's.
 
-**Both, merge-triggered jobs (this repository).** Leave both manifest versions unchanged in the PR. Capture `<pre>` before merge. Resolve and watch `publish.yml` for the reviewed merge SHA and the `main` push. Use that SHA as `<source-sha>` and apply the dual-release confirmations below with the bound run ID.
+**Both, merge-triggered jobs.** Name the versioning model from Step 3. Capture `<pre>` before merge. Merge, then resolve and watch the publish workflow run for the reviewed merge SHA, the `push` event and the default branch. Use that SHA as `<source-sha>` and apply the dual-release confirmations below with the bound run ID.
 
-**Deliberate manifest-only release (this repository).** Capture `<pre>` and record the current HEAD of `main` as `<source-sha>` (`gh api repos/<owner>/<repo>/git/refs/heads/main --jq '.object.sha'`), then run `gh workflow run publish.yml --ref main`. Resolve the dispatch run with the existing resolver's explicit event argument.
+**Both, fleet auto-bump with `sync-acr-manifest: true`** (the `publish-plugin.yml` default). The consumer's `.github/workflows/publish.yml` calls `publish-plugin.yml` from job `publish` and runs an `acr` job after it. Leave both manifest versions unchanged in the PR. The Tessl publisher bumps the patch, mirrors it into `agent-plugin.yaml` and pushes that bump commit as main's tip. It is a single-parent child of the merge, or of the publisher's CHANGELOG stamp commit on the merge when `stamp-changelog: true`. The `acr` job tags `v<version>` on the bump commit. Follow the merge-triggered walkthrough above. Confirm all of:
+
+- Tessl landed and moderation cleared for `<current>`
+- `resolve-bookkeeping-stamp.sh` returns `pushed` with the bump commit as `<release-sha>`
+- the `v<current>` tag SHA equals `<release-sha>`
+- the GitHub release at `v<current>` is published with retrievable assets
+
+**Deliberate manifest-only release (coding-policy only).** Capture `<pre>` and record the current HEAD of `main` as `<source-sha>` (`gh api repos/<owner>/<repo>/git/refs/heads/main --jq '.object.sha'`), then run `gh workflow run publish.yml --ref main`. Resolve the dispatch run with the existing resolver's explicit event argument.
 
 ```bash
 KS=.tessl/plugins/jbaruch/coding-policy/skills/release/; [ -d "$KS" ] || KS="$HOME/$KS"; [ -d "$KS" ] || case "$(git config --get remote.origin.url)" in git@github.com:jbaruch/coding-policy|git@github.com:jbaruch/coding-policy.git|https://github.com/jbaruch/coding-policy|https://github.com/jbaruch/coding-policy.git|ssh://git@github.com/jbaruch/coding-policy|ssh://git@github.com/jbaruch/coding-policy.git) KS=skills/release/ ;; *) echo "coding-policy skill not found: run tessl install jbaruch/coding-policy" >&2; exit 1 ;; esac
@@ -148,29 +155,33 @@ gh run watch --repo <owner>/<repo> --exit-status <dispatch-run-id>
 
 A successful watch proceeds to the dual-release confirmations with the selected run ID and captured `<source-sha>`. A non-zero watch leaves delivery unconfirmed. Follow partial publication recovery if the publisher fails or observation is interrupted.
 
-### Dual-release confirmations (this repository)
+### Dual-release confirmations
 
-From the publisher's checkout, resolve bookkeeping using the original source SHA and bound publisher run ID. The helper reads the stamp-producing publish job's log and fetches `main` from `jbaruch/coding-policy`, including after a publish or ACR-only retry.
+An `as-is` publisher pushes no bookkeeping. Use `<source-sha>` as `<release-sha>` and skip to the channel checks.
+
+For an auto-bump publisher, resolve bookkeeping from a Git checkout using the original source SHA and bound publisher run ID. The helper reads the stamp-producing publish job's log and fetches `main` from `<owner>/<repo>`, including after a publish or ACR-only retry.
 
 ```bash
 KS=.tessl/plugins/jbaruch/coding-policy/skills/release/; [ -d "$KS" ] || KS="$HOME/$KS"; [ -d "$KS" ] || case "$(git config --get remote.origin.url)" in git@github.com:jbaruch/coding-policy|git@github.com:jbaruch/coding-policy.git|https://github.com/jbaruch/coding-policy|https://github.com/jbaruch/coding-policy.git|ssh://git@github.com/jbaruch/coding-policy|ssh://git@github.com/jbaruch/coding-policy.git) KS=skills/release/ ;; *) echo "coding-policy skill not found: run tessl install jbaruch/coding-policy" >&2; exit 1 ;; esac
-bash "$KS/resolve-bookkeeping-stamp.sh" <source-sha> <bound-run-id>
+bash "$KS/resolve-bookkeeping-stamp.sh" <owner> <repo> <source-sha> <bound-run-id>
 ```
 
-For the first delivery, if an older installed skill shadows the reviewed helper, run `bash skills/release/resolve-bookkeeping-stamp.sh <source-sha> <bound-run-id>` from the reviewed publisher checkout.
+For the first delivery, if an older installed skill shadows the reviewed helper, run `bash skills/release/resolve-bookkeeping-stamp.sh <owner> <repo> <source-sha> <bound-run-id>` from the reviewed publisher checkout.
 
-Exit 0 returns JSON with `outcome` and `source_commit`. Record `source_commit` as `<release-sha>` for the ACR tag check. `pushed` identifies the verified bookkeeping commit. `noop` identifies the original source when the publisher explicitly recorded no bookkeeping change. A non-zero exit stops confirmation, including when the selected job archive is unavailable. The header of `skills/release/resolve-bookkeeping-stamp.sh` owns the evidence and exit contract.
+Exit 0 returns JSON with `outcome` and `source_commit`. Record `source_commit` as `<release-sha>` for the ACR tag check. `pushed` identifies the verified bookkeeping commit. `noop` identifies the original source when the publisher explicitly recorded no bookkeeping change. A non-zero exit stops confirmation, including when the selected job archive is unavailable. The header of `skills/release/resolve-bookkeeping-stamp.sh` owns the supported publisher layouts and the evidence and exit contract.
 
-For `pushed`, pass `<owner> <repo> <release-sha> tests.yml main` to `resolve-publish-run.sh` as above. Watch the emitted `database_id` with `gh run watch <id> --repo <owner>/<repo> --exit-status`. For `noop`, report that no bookkeeping push occurred and proceed to the channel checks.
+coding-policy only: for `pushed`, pass `<owner> <repo> <release-sha> tests.yml main` to `resolve-publish-run.sh` as above. Watch the emitted `database_id` with `gh run watch <id> --repo <owner>/<repo> --exit-status`.
 
-Run `confirm-tessl-landed.sh` with the baseline and bound publisher run ID to obtain `<current>`. Confirm moderation with `verify-moderation-cleared.sh` for that version. Require `gh api repos/<owner>/<repo>/git/refs/tags/v<current> --jq '.object.sha'` to match `<release-sha>`. Confirm the published tag and retrievable assets with `verify-github-release.sh` for `v<current>` and the same publisher run ID. Report both channel results and the bookkeeping Tests result when a stamp was pushed. Final confirmation requires both channels and successful Tests for a pushed stamp.
+For `noop`, report that no bookkeeping push occurred and proceed to the channel checks.
+
+Run `confirm-tessl-landed.sh` with the baseline and bound publisher run ID to obtain `<current>`. Confirm moderation with `verify-moderation-cleared.sh` for that version. Require `gh api repos/<owner>/<repo>/git/refs/tags/v<current> --jq '.object.sha'` to match `<release-sha>`. Confirm the published tag and retrievable assets with `verify-github-release.sh` for `v<current>` and the same publisher run ID. Report both channel results and, in coding-policy, the bookkeeping Tests result when a stamp was pushed. Final confirmation requires both channels. In coding-policy it also requires successful Tests for a pushed stamp.
 
 ## Partial publication recovery
 
-Resume an interrupted publisher watch on the same bound run ID. Before any publication retry, reconcile an unknown bookkeeping push with `resolve-bookkeeping-stamp.sh` as above. A refusal leaves bookkeeping unconfirmed. Watch Tests for a verified stamp even when the publisher stays red after a lost push reply. Resume a failed or interrupted Tests observation on the same run ID or resolve it again from the verified stamp, without rerunning the publisher. Inspect a failed Tests run's logs and keep delivery unconfirmed until Tests succeeds. A successful recovery watch confirms only Tests.
+Resume an interrupted publisher watch on the same bound run ID. Before any publication retry, reconcile an unknown bookkeeping push with `resolve-bookkeeping-stamp.sh` as above. A refusal leaves bookkeeping unconfirmed. coding-policy only: watch Tests for a verified stamp even when the publisher stays red after a lost push reply. Resume a failed or interrupted Tests observation on the same run ID or resolve it again from the verified stamp, without rerunning the publisher. Inspect a failed Tests run's logs and keep delivery unconfirmed until Tests succeeds. A successful recovery watch confirms only Tests.
 
 For a first Tessl publication, `registry-baseline.sh` prints `unpublished` only after an authenticated absent-plugin response or an empty versions array. Preserve that literal as `<pre>`; `confirm-tessl-landed.sh` requires a successful bound run and a real published version. Empty output, authentication failures and unreadable responses remain errors. Never substitute a guessed `0.0.0` baseline.
 
-When Tessl succeeds and the downstream ACR job fails, preserve the original baseline, source SHA and bookkeeping result for this repository. Use `gh run rerun <run-id> --failed` to retry only the failed job; its successful Tessl prerequisite remains completed. Do not dispatch a new full publish or rerun the successful Tessl job against an already-published version. Watch the same run to a terminal result, then recheck each channel's artifacts independently. Existing matching tags are reused; another commit at that version is a refusal, never a force-push. An unknown external effect remains unconfirmed until readback proves it.
+When Tessl succeeds and the downstream ACR job fails, preserve the original baseline, source SHA and bookkeeping result. Use `gh run rerun <run-id> --failed` to retry only the failed job; its successful Tessl prerequisite remains completed. Do not dispatch a new full publish or rerun the successful Tessl job against an already-published version. Watch the same run to a terminal result, then recheck each channel's artifacts independently. Existing matching tags are reused; another commit at that version is a refusal, never a force-push. An unknown external effect remains unconfirmed until readback proves it.
 
-If Tessl lands but the bookkeeping push is rejected, the job stays red and ACR does not run. Run `bash skills/release/registry-has-version.sh jbaruch coding-policy <attempted-version>` and require `exists: true` before treating that artifact as published. Restore `STAMP_DEPLOY_KEY` write access using `.env.example` if that caused the rejection; a concurrent main advance instead requires a fresh source checkout. Follow the release contract's follow-up-commit recovery, which starts a fresh publish from the registry's latest version. Never force-push over a concurrent merge or replay the old local bookkeeping commit. Verify the new run's registry advance, moderation and exact ACR tag/assets through the helpers above. The next publish allocates another patch; it does not repair the earlier immutable artifact in place.
+If Tessl lands but the bookkeeping push is rejected, the job stays red and ACR does not run. Resolve `KS` as above and run `bash "$KS/registry-has-version.sh" <workspace> <plugin> <attempted-version>` and require `exists: true` before treating that artifact as published. coding-policy only: restore `STAMP_DEPLOY_KEY` write access using `.env.example` if that caused the rejection. A concurrent main advance instead requires a fresh source checkout. Follow the release contract's follow-up-commit recovery, which starts a fresh publish from the registry's latest version. Never force-push over a concurrent merge or replay the old local bookkeeping commit. Verify the new run's registry advance, moderation and exact ACR tag/assets through the helpers above. The next publish allocates another patch; it does not repair the earlier immutable artifact in place.
