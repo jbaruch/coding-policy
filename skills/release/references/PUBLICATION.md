@@ -131,10 +131,10 @@ Exit 0 = both conjuncts hold. Exit 1 = a definitive no — an unconfirmed releas
 
 **Both, merge-triggered jobs.** Name the versioning model from Step 3. Capture `<pre>` before merge. Merge, then resolve and watch the publish workflow run for the reviewed merge SHA, the `push` event and the default branch. Use that SHA as `<source-sha>` and apply the dual-release confirmations below with the bound run ID.
 
-**Both, fleet auto-bump with `sync-acr-manifest: true`** (the `publish-plugin.yml` default). The consumer's `.github/workflows/publish.yml` calls `publish-plugin.yml` from job `publish` and runs an `acr` job after it. Leave both manifest versions unchanged in the PR. The Tessl publisher bumps the patch, mirrors it into `agent-plugin.yaml` and pushes that bump commit as main's tip. It is a single-parent child of the merge, or of the publisher's CHANGELOG stamp commit on the merge when `stamp-changelog: true`. The `acr` job tags `v<version>` on the bump commit. Follow the merge-triggered walkthrough above. Confirm all of:
+**Both, fleet auto-bump with `sync-acr-manifest: true`** (the `publish-plugin.yml` default). The consumer's `.github/workflows/publish.yml` calls `publish-plugin.yml` from job `publish` and runs an `acr` job after it. Leave both manifest versions unchanged in the PR. The Tessl publisher bumps the patch, mirrors it into `agent-plugin.yaml` and pushes that bump commit as main's tip. It is a single-parent child of the merge, or of the publisher's CHANGELOG stamp commit on the merge when `stamp-changelog: true`. The `acr` job tags `v<version>` on main's tip: the bump commit, or without a bump the merge or its CHANGELOG stamp. Follow the merge-triggered walkthrough above. Confirm all of:
 
 - Tessl landed and moderation cleared for `<current>`
-- `resolve-bookkeeping-stamp.sh` returns `pushed` with the bump commit as `<release-sha>`
+- `resolve-bookkeeping-stamp.sh` exits 0 with `pushed` or `noop`; record its `source_commit` as `<release-sha>`. A `noop` occurs when the PR pre-set both manifests to the target version, as for a first publication or a minor or major release
 - the `v<current>` tag SHA equals `<release-sha>`
 - the GitHub release at `v<current>` is published with retrievable assets
 
@@ -168,11 +168,11 @@ bash "$KS/resolve-bookkeeping-stamp.sh" <owner> <repo> <source-sha> <bound-run-i
 
 For the first delivery, if an older installed skill shadows the reviewed helper, run `bash skills/release/resolve-bookkeeping-stamp.sh <owner> <repo> <source-sha> <bound-run-id>` from the reviewed publisher checkout.
 
-Exit 0 returns JSON with `outcome` and `source_commit`. Record `source_commit` as `<release-sha>` for the ACR tag check. `pushed` identifies the verified bookkeeping commit. `noop` identifies the original source when the publisher explicitly recorded no bookkeeping change. A non-zero exit stops confirmation, including when the selected job archive is unavailable. The header of `skills/release/resolve-bookkeeping-stamp.sh` owns the supported publisher layouts and the evidence and exit contract.
+Exit 0 returns JSON with `outcome` and `source_commit`. Record `source_commit` as `<release-sha>` for the ACR tag check. `pushed` identifies the verified bookkeeping commit. `noop` identifies the release commit when the publisher explicitly recorded no version bump: the original source, or in the fleet layout a verified CHANGELOG-only stamp on it. A non-zero exit stops confirmation, including when the selected job archive is unavailable. The header of `skills/release/resolve-bookkeeping-stamp.sh` owns the supported publisher layouts and the evidence and exit contract.
 
 coding-policy only: for `pushed`, pass `<owner> <repo> <release-sha> tests.yml main` to `resolve-publish-run.sh` as above. Watch the emitted `database_id` with `gh run watch <id> --repo <owner>/<repo> --exit-status`.
 
-For `noop`, report that no bookkeeping push occurred and proceed to the channel checks.
+For `noop`, report that no version bump was pushed and proceed to the channel checks.
 
 Run `confirm-tessl-landed.sh` with the baseline and bound publisher run ID to obtain `<current>`. Confirm moderation with `verify-moderation-cleared.sh` for that version. Require `gh api repos/<owner>/<repo>/git/refs/tags/v<current> --jq '.object.sha'` to match `<release-sha>`. Confirm the published tag and retrievable assets with `verify-github-release.sh` for `v<current>` and the same publisher run ID. Report both channel results and, in coding-policy, the bookkeeping Tests result when a stamp was pushed. Final confirmation requires both channels. In coding-policy it also requires successful Tests for a pushed stamp.
 

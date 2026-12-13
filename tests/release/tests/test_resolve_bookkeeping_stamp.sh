@@ -24,6 +24,7 @@ gh() (
   local route=repos/$OWNER/$REPO/actions/runs/142
   case "$*" in
     "api --hostname github.com $route --jq "*) jq -r "$6" run.json ;;
+    "api --hostname github.com repos/$OWNER/$REPO/actions/jobs/573 --jq "*) jq '.jobs[0]' jobs-1.json | jq -r "$6" ;;
     "api --hostname github.com --paginate $route/attempts/"*"/jobs --jq "*)
       local attempt=${5#"$route/attempts/"}
       jq -r "$7" "jobs-${attempt%/jobs}.json"
@@ -73,8 +74,19 @@ log_line() {
 # The fleet publish-plugin.yml called from job `publish`: GitHub logs every
 # line as UNKNOWN STEP, and a separate CHANGELOG stamp may precede the bump.
 fleet_layout() {
-  edit_fixture jobs-1 '.jobs[0] |= (.name = "publish / publish" | .steps[1].name = "Publish")'
-  export LOG_JOB='publish / publish'
+  edit_fixture jobs-1 '.jobs[0] |= (.name = "publish / publish" | .steps[1].name = "Publish" |
+    .steps = [.steps[0], {name:"Stamp CHANGELOG with the version being published",status:"completed",
+      conclusion:"skipped",started_at:"2025-01-01T00:00:00Z",completed_at:"2025-01-01T00:00:01Z"}, .steps[1]])'
+  export LOG_JOB='publish / publish' LOG_STEP='UNKNOWN STEP'
+}
+
+# The fleet stamp step pushed a CHANGELOG-only child of the source.
+fleet_changelog_pushed() {
+  edit_fixture jobs-1 '.jobs[0].steps[1].conclusion = "success"'
+  git reset --quiet --hard "$SOURCE"
+  changelog_commit stamp CHANGELOG.md
+  log_line 'UNKNOWN STEP' "[main $(git rev-parse --short HEAD)] Stamp CHANGELOG for the published version"
+  log_line 'UNKNOWN STEP' '{"outcome": "pushed", "ref": "main"}'
 }
 
 changelog_commit() {
@@ -84,7 +96,7 @@ changelog_commit() {
 }
 
 stamp_line() { log_line "${LOG_STEP:-Stamp CHANGELOG and publish next patch}" "smart-publish: pushing bookkeeping commit $1 to main."; }
-noop_line() { log_line 'Stamp CHANGELOG and publish next patch' 'smart-publish: manifest already at 0.1.1, nothing to commit back.'; }
+noop_line() { log_line "${LOG_STEP:-Stamp CHANGELOG and publish next patch}" 'smart-publish: manifest already at 0.1.1, nothing to commit back.'; }
 push_main() { git push --quiet ../remote.git HEAD:main; }
 
 edit_fixture() {
@@ -120,7 +132,8 @@ expect_refusal() {
 for scenario in pushed lost_reply noop acr_retry publish_then_acr_retry unavailable_run unavailable_log wrong_run absent_job \
   ambiguous_job wrong_attempt wrong_job_source unclear_earlier_attempt two_publish_attempts skipped_stamp \
   missing_marker outside_step_window ambiguous_stamps conflicting_noop wrong_ref wrong_parent unlanded fetch_failure \
-  fleet_pushed fleet_changelog_stamp fleet_other_parent own_layout_changelog_parent; do
+  fleet_pushed fleet_changelog_stamp fleet_other_parent own_layout_changelog_parent \
+  fleet_noop_changelog_stamp fleet_noop_without_stamp fleet_noop_non_changelog_stamp; do
   (
     if [[ "$scenario" == fleet_* ]]; then
       REPO=consumer-plugin
@@ -207,7 +220,7 @@ for scenario in pushed lost_reply noop acr_retry publish_then_acr_retry unavaila
       fetch_failure) noop_line; mv ../remote.git ../unavailable.git; expect_refusal 'cannot fetch jbaruch/coding-policy main' ;;
       fleet_pushed)
         fleet_layout
-        LOG_STEP='UNKNOWN STEP' stamp_line "$STAMP"
+        stamp_line "$STAMP"
         push_main
         expect_result pushed "$STAMP"
         ;;
@@ -217,7 +230,7 @@ for scenario in pushed lost_reply noop acr_retry publish_then_acr_retry unavaila
         git reset --quiet --hard "$SOURCE"
         changelog_commit stamp CHANGELOG.md
         changelog_commit bump plugin.json
-        LOG_STEP='UNKNOWN STEP' stamp_line "$(git rev-parse HEAD)"
+        stamp_line "$(git rev-parse HEAD)"
         push_main
         expect_result pushed "$(git rev-parse HEAD)"
         ;;
@@ -226,9 +239,35 @@ for scenario in pushed lost_reply noop acr_retry publish_then_acr_retry unavaila
         git reset --quiet --hard "$SOURCE"
         changelog_commit other README.md
         changelog_commit bump plugin.json
-        LOG_STEP='UNKNOWN STEP' stamp_line "$(git rev-parse HEAD)"
+        stamp_line "$(git rev-parse HEAD)"
         push_main
         expect_refusal 'must have sole parent'
+        ;;
+      fleet_noop_changelog_stamp)
+        # A pre-set manifest: the fleet stamp step pushes, smart-publish no-ops.
+        fleet_layout
+        fleet_changelog_pushed
+        noop_line
+        push_main
+        expect_result noop "$(git rev-parse HEAD)"
+        ;;
+      fleet_noop_without_stamp)
+        fleet_layout
+        noop_line
+        expect_result noop "$SOURCE"
+        ;;
+      fleet_noop_non_changelog_stamp)
+        fleet_layout
+        fleet_changelog_pushed
+        changelog_commit other README.md
+        git reset --quiet --soft HEAD~2
+        git -c user.name=fixture -c user.email=fixture@example.invalid commit --quiet -m stamp
+        : > ../job-573.log
+        log_line 'UNKNOWN STEP' "[main $(git rev-parse --short HEAD)] Stamp CHANGELOG for the published version"
+        log_line 'UNKNOWN STEP' '{"outcome": "pushed", "ref": "main"}'
+        noop_line
+        push_main
+        expect_refusal 'must be a unique CHANGELOG-only child'
         ;;
       own_layout_changelog_parent)
         git reset --quiet --hard "$SOURCE"

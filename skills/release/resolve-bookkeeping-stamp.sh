@@ -16,13 +16,16 @@
 # fetched main, even if the push command reported failure. In the fleet layout
 # its sole parent may instead be the fleet CHANGELOG stamp: a single-parent
 # child of the source that changes only CHANGELOG.md. An explicit no-op keeps
-# the original source SHA, which must still be reachable from main.
+# the original source SHA, which must still be reachable from main. A fleet
+# no-op whose step `Stamp CHANGELOG with the version being published` logged a
+# pushed stamp reports that CHANGELOG-only child of the source instead.
 # Exit 1 means the evidence is unavailable, ambiguous or inconsistent.
 # Exit 2 means invalid arguments. Non-zero exits produce no JSON.
 set -euo pipefail
 
 LAYOUTS='{"publish":"Stamp CHANGELOG and publish next patch","publish / publish":"Publish"}'
 FLEET_JOB='publish / publish'
+FLEET_CHANGELOG_STEP='Stamp CHANGELOG with the version being published'
 STEP_TIME='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 
 fail() {
@@ -39,6 +42,59 @@ sole_parent() {
   if [[ "$parents" =~ ^$1\ ([0-9a-f]{40})$ ]]; then
     echo "${BASH_REMATCH[1]}"
   fi
+}
+
+# Print the messages of job $1's lines in step $2 within [$3, $4] that match
+# the ERE $5. Reads gh run view --log output on stdin.
+step_lines() {
+  KEEP="$5" awk -F '\t' -v job="$1" -v step="$2" -v from="$3" -v to="$4" '
+    BEGIN { keep = ENVIRON["KEEP"] }
+    $1 == job && ($2 == step || $2 == "UNKNOWN STEP") {
+      at = substr($3, 1, 19)
+      if (!sub(/^[0-9][0-9][0-9][0-9]-[^ ]+ /, "", $3) || at < from || at > to) next
+      sub(/\r$/, "", $3)
+      if ($3 ~ keep) print $3
+    }'
+}
+
+# Succeed when $1 is a single-parent child of $2 that changes only CHANGELOG.md.
+changelog_child() {
+  [[ "$(sole_parent "$1")" == "$2" &&
+    "$(git --no-replace-objects diff-tree --no-commit-id --name-only -r "$1")" == CHANGELOG.md ]]
+}
+
+# For a fleet no-op, print the abbreviated SHA of the CHANGELOG stamp that the
+# fleet stamp step logged as pushed, or nothing when it pushed none. Reads the
+# job log on stdin. Fails when that step's evidence is unclear.
+fleet_changelog_stamp() {
+  local repo="$1" job_id="$2" raw meta conclusion started completed outcome commit_line
+  raw=$(cat)
+  meta=$(gh api --hostname github.com "repos/$repo/actions/jobs/$job_id" --jq "
+    [.steps[]? | select(.name == \"$FLEET_CHANGELOG_STEP\")]
+    | if length == 0 then \"absent\" elif length > 1 then \"ambiguous\"
+      else .[0] | [.conclusion // \"-\", .started_at // \"-\", .completed_at // \"-\"] | @tsv end") ||
+    fail "cannot read job $job_id steps; restore Actions read access and retry"
+  case "$meta" in
+    absent|skipped$'\t'*) return 0 ;;
+    success$'\t'*) ;;
+    *) fail "job $job_id has no conclusive CHANGELOG stamp step; inspect that step before retrying" ;;
+  esac
+  IFS=$'\t' read -r conclusion started completed <<< "$meta"
+  if [[ "$conclusion" != success || ! "$started" =~ $STEP_TIME || ! "$completed" =~ $STEP_TIME ]]; then
+    fail "job $job_id has no conclusive CHANGELOG stamp step; inspect that step before retrying"
+  fi
+  outcome=$(step_lines "$FLEET_JOB" "$FLEET_CHANGELOG_STEP" "${started%Z}" "${completed%Z}" '^\{"outcome": ' <<< "$raw")
+  case "$outcome" in
+    '{"outcome": "noop"}') return 0 ;;
+    '{"outcome": "pushed", "ref": "main"}') ;;
+    *) fail "job $job_id has no unique CHANGELOG stamp outcome; inspect that step log" ;;
+  esac
+  commit_line=$(step_lines "$FLEET_JOB" "$FLEET_CHANGELOG_STEP" "${started%Z}" "${completed%Z}" \
+    '^\[main [0-9a-f]+\] Stamp CHANGELOG for the published version$' <<< "$raw")
+  if [[ ! "$commit_line" =~ ^\[main\ ([0-9a-f]{7,40})\]\ Stamp\ CHANGELOG\ for\ the\ published\ version$ ]]; then
+    fail "job $job_id has no unique CHANGELOG stamp commit; inspect that step log"
+  fi
+  echo "${BASH_REMATCH[1]}"
 }
 
 main() {
@@ -107,30 +163,28 @@ main() {
     fail "run $run_id has no publish job that ran the stamp step; inspect the bound run before retrying"
   fi
 
-  # Select both the archive and the job. Bind each line to the stamp step so
+  # Select both the archive and the job. Bind each line to its step so
   # diagnostics from other steps cannot prove a stamp or no-op. Reusable
   # workflow jobs log every line as UNKNOWN STEP; the step's time window binds
   # those lines.
-  if ! log=$(gh run view --repo "github.com/$repo" --attempt "$publish_attempt" --job "$job_id" --log |
-    awk -F '\t' -v job="$job_name" -v step="$step" -v from="$from" -v to="$to" '
-      $1 == job && ($2 == step || $2 == "UNKNOWN STEP") {
-        at = substr($3, 1, 19)
-        if (!sub(/^[0-9][0-9][0-9][0-9]-[^ ]+ /, "", $3) || at < from || at > to) next
-        sub(/\r$/, "", $3)
-        if ($3 ~ /^smart-publish: (pushing bookkeeping commit |manifest already at )/) print $3
-      }'); then
+  local raw
+  if ! raw=$(gh run view --repo "github.com/$repo" --attempt "$publish_attempt" --job "$job_id" --log); then
     fail "cannot read the log for run $run_id attempt $publish_attempt job $job_id; restore access to that archive before retrying"
   fi
+  log=$(step_lines "$job_name" "$step" "$from" "$to" '^smart-publish: (pushing bookkeeping commit |manifest already at )' <<< "$raw")
 
   local push_line='^smart-publish: pushing bookkeeping commit ([0-9a-f]{40}) to main\.$'
   local noop_line='^smart-publish: manifest already at [0-9]+\.[0-9]+\.[0-9]+, nothing to commit back\.$'
-  local outcome commit parent
+  local outcome commit parent fleet_stamp=""
   if [[ "$log" =~ $push_line ]]; then
     outcome=pushed
     commit=${BASH_REMATCH[1]}
   elif [[ "$log" =~ $noop_line ]]; then
     outcome=noop
     commit=$source_sha
+    if [[ "$job_name" == "$FLEET_JOB" ]] && ! fleet_stamp=$(fleet_changelog_stamp "$repo" "$job_id" <<< "$raw"); then
+      exit 1
+    fi
   else
     fail "run $run_id attempt $publish_attempt job $job_id has no unique bookkeeping result; inspect that publish step log"
   fi
@@ -140,10 +194,14 @@ main() {
   fi
   if [[ "$outcome" == pushed ]]; then
     parent=$(sole_parent "$commit")
-    if [[ "$parent" != "$source_sha" ]] && [[ "$job_name" != "$FLEET_JOB" || -z "$parent" ||
-      "$(sole_parent "$parent")" != "$source_sha" ||
-      "$(git --no-replace-objects diff-tree --no-commit-id --name-only -r "$parent")" != CHANGELOG.md ]]; then
+    if [[ "$parent" != "$source_sha" ]] &&
+      { [[ "$job_name" != "$FLEET_JOB" || -z "$parent" ]] || ! changelog_child "$parent" "$source_sha"; }; then
       fail "stamp $commit must have sole parent $source_sha, or in the fleet layout a CHANGELOG-only stamp on it; inspect the selected publish attempt and local history"
+    fi
+  elif [[ -n "$fleet_stamp" ]]; then
+    if ! commit=$(git --no-replace-objects rev-parse --verify --quiet "$fleet_stamp^{commit}") ||
+      ! changelog_child "$commit" "$source_sha"; then
+      fail "fleet CHANGELOG stamp $fleet_stamp must be a unique CHANGELOG-only child of $source_sha; inspect the stamp step log and local history"
     fi
   fi
   if ! git --no-replace-objects merge-base --is-ancestor "$commit" FETCH_HEAD; then
