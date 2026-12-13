@@ -1,3 +1,7 @@
+## 0.10.89 — 2026-12-13
+
+- feat(jev): allow a recorded tier default when a cost classifier is down (#954)
+
 ## 0.10.88 — 2026-12-12
 
 - fix(release): rewrite origin/HEAD only when origin's default moved (#953)
