@@ -1,3 +1,7 @@
+## 0.10.95 — 2026-12-13
+
+- fix(release): confirm dual-channel releases in consumer repos (#957)
+
 ## 0.10.94 — 2026-12-13
 
 - Update dependency @anthropic-ai/claude-code to v2.1.346 (#929)
