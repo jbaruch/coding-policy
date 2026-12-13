@@ -1,3 +1,7 @@
+## 0.10.92 — 2026-12-13
+
+- fix(acr): adopt ACR 0.15's install default and lock ignore rule (#946)
+
 ## 0.10.91 — 2026-12-13
 
 - refactor(jev): move the bounded-classification contract into the jev skill (#956)
