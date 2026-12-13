@@ -1,3 +1,7 @@
+## 0.10.91 — 2026-12-13
+
+- refactor(jev): move the bounded-classification contract into the jev skill (#956)
+
 ## 0.10.90 — 2026-12-13
 
 - feat(jev): allow the default-silence route on a Jev outage (#955)
