@@ -322,26 +322,30 @@ main() {
     (( grc == 0 )) && install=1
   fi
   # `track_realized: true` commits the lock under every freshness policy; it
-  # carries the hash `acr verify` checks in a clone. ACR writes it as a plain
-  # top-level boolean line. A present key with any other value is reported,
-  # never guessed.
+  # carries the hash `acr verify` checks in a clone. One read of the key's
+  # lines; a present key with any value other than one plain boolean is
+  # reported, never guessed.
   if (( install && grc <= 1 )); then
-    local tkey='^["'"'"']?track_realized["'"'"']?:' tval='[[:space:]]*(#.*)?$'
-    grc=0
-    grep -Eq "${tkey}" "${root}/agents.yaml" || grc=$?
-    if (( grc == 0 )); then
-      if grep -Eq "${tkey}[[:space:]]*(true|True|TRUE)${tval}" "${root}/agents.yaml"; then
-        install=0
-      elif ! grep -Eq "${tkey}[[:space:]]*(false|False|FALSE)${tval}" "${root}/agents.yaml"; then
-        emit "Session-start status — acr: agents.yaml sets \`track_realized\` to a value this hook cannot read as true or false, so ACR dependencies were not updated; write it as \`track_realized: true\` or \`track_realized: false\` on its own top-level line."
-        return 0
-      fi
-    elif (( grc == 1 )); then
-      grc=0
-    fi
+    local tline tval trc=0
+    tline="$(grep -E '^["'"'"']?track_realized["'"'"']?[[:space:]]*:' "${root}/agents.yaml")" || trc=$?
+    case "$trc" in
+      0)
+        tval="${tline#*:}"; tval="${tval%%#*}"
+        tval="${tval#"${tval%%[![:space:]]*}"}"; tval="${tval%"${tval##*[![:space:]]}"}"
+        case "$tval" in
+          true|True|TRUE) install=0 ;;
+          false|False|FALSE) ;;
+          *)
+            emit "Session-start status — acr: agents.yaml sets \`track_realized\` to a value this hook cannot read as true or false, so ACR dependencies were not updated; write it as \`track_realized: true\` or \`track_realized: false\` on its own top-level line."
+            return 0 ;;
+        esac
+        grc=0 ;;
+      1) grc=0 ;;
+      *) grc=$trc ;;
+    esac
   fi
   if (( grc > 1 )); then
-    emit "Session-start status — acr: reading the \`freshness\` policy from agents.yaml failed (grep exit ${grc}), so ACR dependencies were not updated; check that $(printf '%q' "${root}/agents.yaml") is readable and grep is on PATH."
+    emit "Session-start status — acr: reading the lock policy (\`freshness\`, \`track_realized\`) from agents.yaml failed (grep exit ${grc}), so ACR dependencies were not updated; check that $(printf '%q' "${root}/agents.yaml") is readable and grep is on PATH."
     return 0
   fi
 
