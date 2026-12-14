@@ -480,7 +480,7 @@ main() {
 
   # 40. a track_realized value that is neither true nor false -> reported.
   local bad n40=0
-  for bad in 'track_realized: yes' 'track_realized: "true"' 'track_realized:' 'track_realized : yes' 'track_realized: true'$'\n''track_realized: false'; do
+  for bad in 'track_realized: yes' 'track_realized: "true"' 'track_realized:' 'track_realized : yes' 'track_realized: true'$'\n''track_realized: false' 'track_realized: true # verify'$'\n''track_realized: false'; do
     n40=$((n40 + 1))
     mk_project "p40_$n40"
     printf '%s\n' "$bad" >> "$PROJECT/agents.yaml" || die "cannot write track_realized"

@@ -330,7 +330,9 @@ main() {
     tline="$(grep -E '^["'"'"']?track_realized["'"'"']?[[:space:]]*:' "${root}/agents.yaml")" || trc=$?
     case "$trc" in
       0)
-        tval="${tline#*:}"; tval="${tval%%#*}"
+        tval="${tline#*:}"
+        [[ "$tline" == *$'\n'* ]] && tval="duplicate key"
+        tval="${tval%%#*}"
         tval="${tval#"${tval%%[![:space:]]*}"}"; tval="${tval%"${tval##*[![:space:]]}"}"
         case "$tval" in
           true|True|TRUE) install=0 ;;
