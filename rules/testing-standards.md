@@ -8,7 +8,7 @@ alwaysApply: true
 
 - Read the named sections of `skills/coding-contracts/references/testing-standards.md` before acting.
 - Adding shipped modules or deciding coverage → `Scope` and `Coverage`.
-- Authoring, changing or reviewing tests → `Assertions`, `Determinism`, `Fixtures` and `Independence`.
+- Authoring, changing, deleting or reviewing tests → `Assertions`, `Merit`, `Vacuous Tests`, `Mutation Proof`, `Determinism`, `Fixtures`, `Independence` and `Cost`.
 - Diagnosing flaky tests → `Determinism` and `Independence`.
 - Relying on an instrument-tree exemption → `Scope`.
 - Relying on another testing exception → its named carve-out.
