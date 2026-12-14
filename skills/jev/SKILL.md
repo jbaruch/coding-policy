@@ -28,7 +28,7 @@ answers = jev.ask(state, {"route": {"type": "choice", "instructions": TEXT, "cri
 - Input: a JSON-object state, question objects, and the caller's model. There is no default model.
 - Auth comes from the environment: `TYPESAFE_API_KEY`, or a gateway that injects the key.
 - Output: per question id, a P(yes) for a noul, or `{"choice", "probabilities", "confidence"}` for a choice.
-- Handle every `JevUnavailable` and every unsure or low-confidence answer by recording it and taking the named route. Never retry into another answer, never fall back to a default pick (except an Outage Fallback in `skills/jev/references/question-quality.md`), and never cache an outage as a verdict.
+- Handle every `JevUnavailable` and every unsure or low-confidence answer by recording it and taking the named route. Never retry into another answer, never fall back to a default pick, and never cache an outage as a verdict. The only exceptions are a Staged Evidence re-ask and an Outage Fallback in `skills/jev/references/question-quality.md`.
 - In tests, pass a `transport` that replays recorded answers. Never call Jev live.
 
 Proceed immediately to Step 4.
@@ -45,6 +45,7 @@ python3 <jev-skill-dir>/jev-replay.py --old old.json --new new.json --cases case
   - Each version file holds `{"model", "question"}` plus the caller's approved routing: `cutoff` for a noul, or for a choice optional `min_confidence`, per-option `min_probability`, and the `actions` each option maps to.
   - Replay defaults to the standard window. Set `"long_context": "auto"` to match the client default. See `skills/jev/references/client-contract.md` for all modes.
   - Each case is `{"id", "state"}`, or `{"id", "old_state", "new_state"}` when the input shape changes.
+  - For a Staged Evidence re-ask, use the same question in both files and replay recorded unsure-band cases. Set `old_state` to core evidence when introducing staging or to the previous deciding inputs when changing a re-ask. Set `new_state` to the proposed deciding inputs.
 - Output: JSON with every `flips` entry and every `unavailable` case. For mixed noul and choice versions, a flip means the routed actions differ. When both versions ask choice questions, a raw choice change also counts.
 - Exit codes: 0 when every case was compared, 1 when any answer was unavailable, 2 on an input error.
 - On exit 1, stop: the replay is incomplete, so rerun it later before going live.
