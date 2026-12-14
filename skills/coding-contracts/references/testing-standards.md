@@ -35,6 +35,50 @@
 - Test what the code does, not how it does it
 - If an internal refactor breaks your tests, the tests were testing the wrong thing
 
+## Merit
+
+- Applies when adding a test, reviewing one, or judging one for deletion
+- Each test protects against a plausible bug no other test catches
+- Merit question: if this test were deleted, could a real, plausible bug ship undetected by the remaining tests?
+- Asserting real behavior does NOT establish merit on its own
+- Redundant unless it alone catches a plausible bug:
+  - another variant of an already-covered refusal or error path
+  - a wording or golden-byte pin with no documented contract
+  - a test of a private helper the public path already exercises
+  - a test of test fakes, helpers or harnesses
+  - a unit test and an end-to-end test of the same path
+- Table-driven tests carry one row per distinct production branch, not one per input variant
+- A fixture contains the exact input that separates the correct code from the plausible bug it guards: the matched literal, prefix or boundary value
+
+## Vacuous Tests
+
+- A test that passes whether or not the behavior works is a defect
+- Every assertion must be reachable and able to fail
+- Vacuous patterns:
+  - asserting a fake's counter that nothing increments
+  - a fake that never invokes the callback, so a fallback path runs instead
+  - a stress or concurrency test that passes with zero successful operations
+  - a merged table where an earlier row's failure masks a later check
+
+## Mutation Proof
+
+- Prove a coverage claim by mutation: break the cited production branch and show the claimed test fails
+- Delete or consolidate a test only when a named surviving test fails under a mutation of the branch the deleted test covered
+- "Covered elsewhere" without that mutation result does NOT qualify
+- An audit verdict does NOT qualify on its own
+- A restored or added regression test must fail under the mutation of the bug it guards
+- When a reviewer names a mutation, prove the test against that mutation. A different mutation does NOT qualify
+- An independent reviewer of a test deletion reproduces the mutation for each deletion claim
+- Revert every mutation. Never commit one
+
+## Cost
+
+- Use the smallest fixture that crosses the boundary under test
+- Keep a large N only where N itself is the boundary under test
+- Build an expensive immutable artifact, such as a CLI binary, once per test process
+- No production code whose only consumer is tests
+- Prefer a plain parity or table check over static-analysis or meta-test machinery
+
 ## Determinism
 
 - Tests must be deterministic — no self-generated random test data (narrow exception: Seeded Property-Based Test Carve-Out below)

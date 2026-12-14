@@ -76,7 +76,7 @@ Tessl imports. Combined native-session acceptance lives in
 | Git | [commit-conventions](rules/commit-conventions.md) | Imperative mood, one change per commit, PR hygiene |
 | Git | [sync-before-work](rules/sync-before-work.md) | Fetch and branch from the fresh remote default |
 | Policy | [required-read](rules/required-read.md) | Read the named sections or entire reference explicitly in its owning plugin. Missing content stops the affected action. |
-| Testing | [testing-standards](rules/testing-standards.md) | Outcome-based, deterministic, no binary fixtures |
+| Testing | [testing-standards](rules/testing-standards.md) | Outcome-based, deterministic, no binary fixtures, merit bar, mutation-proven deletions |
 | Errors | [error-handling](rules/error-handling.md) | Specific exceptions (with outer-boundary process-contract carve-out), actionable messages, structured logging |
 | Deps | [dependency-management](rules/dependency-management.md) | Stdlib-first, pinned versions kept fresh via a renewal mechanism, lock files |
 | Files | [file-hygiene](rules/file-hygiene.md) | Proper .gitignore, no generated files committed |
