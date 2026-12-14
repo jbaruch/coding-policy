@@ -1,3 +1,7 @@
+## 0.10.101 — 2026-12-14
+
+- feat(release): accept a committed ACR lock under track_realized (#963)
+
 ## 0.10.100 — 2026-12-14
 
 - chore(deps): pin ACR to v0.17.0 in CI (#962)
