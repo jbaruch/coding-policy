@@ -149,7 +149,7 @@ jobs:
         with:
           repository: jbaruch/agentic-context-registry
           # Renew with the ACR test and publish pin in a dedicated dependency change.
-          ref: 7ddd0254d2cb9a1e1a3c0558a7409f677e9d7ef4
+          ref: 0934b5fdea6492d0a30d459f61ab7ee4a15cce5d
           path: .test-dependencies/acr
           persist-credentials: false
       - name: Build the pinned ACR reviewer CLI
