@@ -11,8 +11,8 @@
 
 Each script's docstring is canonical for its arguments, auth, outputs and exit codes.
 
-- For text calls and replay versions, omitted `long_context`, Python `None` or JSON `null` selects by request size. See `skills/jev/jev-client.py` for `STANDARD_REQUEST_BYTES`, `STANDARD_QUESTION_BYTES`, `MIN_BYTES_PER_TOKEN` and `_needs_long_context`.
-- True forces long context. False forces the standard window. Set `"long_context": false` before replaying older standard-window baselines that omitted the field.
+- For text calls to `jev.ask`, omit `long_context` or pass `None` to select by request size. Pass `True` to force long context or `False` for the standard window. See `skills/jev/jev-client.py` for `STANDARD_REQUEST_BYTES`, `STANDARD_QUESTION_BYTES`, `MIN_BYTES_PER_TOKEN` and `_needs_long_context`.
+- In replay version files, omitted `long_context` and `false` preserve the standard window. Use `true` to force long context or `"auto"` for automatic selection.
 - Window selection alone is a transport decision. The approved question and its gates stay unchanged (`skills/jev/references/question-quality.md`, Context Window).
 - On HTTP 400 `max_tokens_exceeded`, route `JevUnavailable` with `outage=False` to the recorded fallback.
 - Versions can ask different question types. Replay compares routed actions for every pair and also compares raw picks when both questions are choice.
