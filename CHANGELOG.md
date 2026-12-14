@@ -1,3 +1,7 @@
+## 0.10.98 — 2026-12-14
+
+- fix(testing): require reviewer-run or discriminator-checked mutation proof (#961)
+
 ## 0.10.97 — 2026-12-14
 
 - feat(testing): add test merit bar and mutation-proven deletions (#960)
