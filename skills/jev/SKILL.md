@@ -28,7 +28,7 @@ answers = jev.ask(state, {"route": {"type": "choice", "instructions": TEXT, "cri
 - Input: a JSON-object state, question objects, and the caller's model. There is no default model.
 - Auth comes from the environment: `TYPESAFE_API_KEY`, or a gateway that injects the key.
 - Output: per question id, a P(yes) for a noul, or `{"choice", "probabilities", "confidence"}` for a choice.
-- Handle every `JevUnavailable` and every unsure or low-confidence answer by recording it and taking the named route. Never retry into another answer, never fall back to a default pick (except an Outage Fallback in `skills/jev/references/question-quality.md`), and never cache an outage as a verdict.
+- Handle every `JevUnavailable` and every unsure or low-confidence answer by recording it and taking the named route. Never retry into another answer, never fall back to a default pick, and never cache an outage as a verdict. The only exceptions are a Staged Evidence re-ask and an Outage Fallback in `skills/jev/references/question-quality.md`.
 - In tests, pass a `transport` that replays recorded answers. Never call Jev live.
 
 Proceed immediately to Step 4.

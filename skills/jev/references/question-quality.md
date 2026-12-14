@@ -16,6 +16,16 @@ The binding contract for every bounded classifier (`rules/script-delegation.md`)
 - Resolve references, e.g., a `Skill(...)` call to that skill's description
 - Include the tools or actions involved, the full text up to a stated bound, the surrounding conversation or thread, and owner context where relevant
 - A thin snippet (author and text, title and location, source and notice, a prompt excerpt) fails this check
+- The answer that decides carries everything its decision depends on
+- Supporting evidence the decision does not need, e.g., cited files, is not required on every call
+
+### Staged Evidence
+
+- A caller may ask first on the core decision evidence
+- It re-asks only answers in its recorded unsure band, with the supporting evidence attached
+- A confident first answer stands
+- The second answer decides under the same bands
+- Unavailable and invalid answers are never re-asked; they follow Unsure and Unavailable
 
 ## Option Descriptions
 
@@ -34,6 +44,7 @@ The binding contract for every bounded classifier (`rules/script-delegation.md`)
 - It names which reasoning round it enters: the reasoning model, the main agent or the operator
 - An answer outside the list takes the same route, never a retry into another answer
 - Low-confidence and invalid answers take the same route, recorded, never silently defaulted
+- A Staged Evidence re-ask comes first; an answer still in the unsure band after it takes the route
 - An unavailable classifier has a defined, recorded fallback that is never silent and never drops work, except as Default-Silence Route permits
 - That fallback is the reasoning route, except as Outage Fallbacks below permits
 - Never cache an outage verdict as a real answer
@@ -82,6 +93,7 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
 ## Replay and Audit
 
 - Before a changed question goes live, replay the old and new versions on recorded real cases and review every flipped answer
+- Adding or changing a Staged Evidence re-ask is a changed question; replay the whole flow against the version it replaces
 - Existing integrations are audited against these checks, not only new ones
 - Classify each finding under `rules/review-severity.md`; fixing one outside the current task follows `rules/boy-scout.md` and the owning repository's authorization
 - Example failure: inputs of only prompt, schedule type and a script flag, with one-line option texts, made a model-tier picker choose only the cheapest model or "unsure" across 23 real scheduled tasks (jbaruch/nanoclaw#1940)
