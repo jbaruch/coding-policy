@@ -25,13 +25,14 @@ The full preconditions and authority-of-record detail of each `rules/dependency-
 - ACR's own lockfile rule decides, keyed by that policy (jbaruch/agentic-context-registry#382):
   - `freshness: install` or no value: `.agents/registry.lock` is runtime state every session rewrites. Commit neither it nor purely generated native files
   - `freshness: outdated` or `none`: the carve-out does not apply. The lock is the reviewed pin and is committed under Pinning
-  - `track_realized: true` (ACR 0.16.0 or later), under any policy: the carve-out does not apply. The lock is committed
+  - `track_realized: true`, under any policy: the carve-out does not apply. The lock is committed
 - ACR (0.15.0 or later) writes the ignore rule itself, as its lock-policy block in `.agents/.gitignore`; run `acr init` to apply it to an existing project, and commit `.agents/.gitignore`. Do not hand-write a rule for the lock
 - `github:jbaruch/*` dependencies use `requested: latest` under every freshness policy; outside `install` the committed lock pins what `latest` resolved to
 - Deterministic check: the plugin-shipped `skills/release/hooks/check-acr-latest.sh` `SessionStart` hook
 - The hook runs `acr update`, then `acr realize`, each session whenever `agents.yaml` exists
 - The hook flags any `github:jbaruch/*` dependency not at `latest`
 - Under `install` or no value without `track_realized: true`, the hook refuses to update while the lock is tracked or not ignored
+- The hook refuses to update when `track_realized` holds a value it cannot read as true or false
 - Under any other policy, the hook is the lock's renewal mechanism and reports changed committed files, whose diff gets its own commit
 - Dependencies from other owners pin normally and stay out of scope
 

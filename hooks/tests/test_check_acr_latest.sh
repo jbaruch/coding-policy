@@ -50,6 +50,7 @@
 #  37. empty or null freshness value  -> install default, refused.
 #  38. track_realized, committed lock -> updates under install, commit note.
 #  39. track_realized: false          -> install refusal unchanged.
+#  40. unreadable track_realized      -> not updated, diagnostic status.
 #
 # Run: bash hooks/tests/test_check_acr_latest.sh
 set -uo pipefail
@@ -474,6 +475,20 @@ main() {
   run "$PROJECT" FAKE_OUT="Updated x"
   if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null; then
     pass; else fail "track_realized false: expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
+
+  # 40. a track_realized value that is neither true nor false -> reported.
+  local bad n40=0
+  for bad in 'track_realized: yes' 'track_realized: "true"' 'track_realized:'; do
+    n40=$((n40 + 1))
+    mk_project "p40_$n40"
+    printf '%s\n' "$bad" >> "$PROJECT/agents.yaml" || die "cannot write track_realized"
+    git -C "$PROJECT" commit -q -am "odd track realized" || die "commit failed"
+    git -C "$PROJECT" push -q origin main || die "push failed"
+    commit_lock
+    run "$PROJECT" FAKE_OUT="Updated x"
+    if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "cannot read as true or false" >/dev/null; then
+      pass; else fail "track_realized ($bad): expected the unreadable-value status, got OUT=$OUT calls=$CALLS"; fi
+  done
 
   # 32. a quoted freshness key still reads as install -> refused.
   mk_project p32
