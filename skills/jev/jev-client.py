@@ -31,8 +31,9 @@ including any answer that came back unusable, has `outage` false.
 Images (`choice` only, TypeSafe's beta image input) go as base64 PNG or JPEG
 `assets` keyed by the reference string the state uses, behind the
 `TypeSafe-Danger-Zone-Images: true` header (https://docs.typesafe.ai/images).
-`long_context=True` adds `TypeSafe-Danger-Zone-Long-Context: true` to a text
-request.
+Text requests select long context automatically by serialized size.
+`long_context=True` forces `TypeSafe-Danger-Zone-Long-Context: true` even
+for small text requests.
 
 Every caller supplies its model; there is no default.
 
@@ -69,6 +70,11 @@ MAX_ERROR_BYTES = 4096
 KEY_ENV = "TYPESAFE_API_KEY"
 IMAGES_HEADER = "TypeSafe-Danger-Zone-Images"
 LONG_CONTEXT_HEADER = "TypeSafe-Danger-Zone-Long-Context"
+# Byte fallback can use one token per UTF-8 byte. An average would undercount
+# some inputs. Only TypeSafe knows whether the actual tokens exceed 262k.
+MIN_BYTES_PER_TOKEN = 1
+STANDARD_REQUEST_BYTES = 64_000 * MIN_BYTES_PER_TOKEN
+STANDARD_QUESTION_BYTES = 32_000 * MIN_BYTES_PER_TOKEN
 IMAGE_FORMATS = ("png", "jpg")
 OFF_CONTRACT = "TypeSafe answered outside its documented contract"
 
@@ -205,6 +211,19 @@ def _read_answers(response, questions: dict, model: str) -> dict:
     return out
 
 
+def _serialize(value: object) -> bytes:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def _needs_long_context(body: bytes, state: dict, questions: dict) -> bool:
+    if len(body) > STANDARD_REQUEST_BYTES:
+        return True
+    if len(body) <= STANDARD_QUESTION_BYTES:
+        return False
+    remaining = STANDARD_QUESTION_BYTES - len(_serialize(state))
+    return any(len(_serialize({qid: question})) > remaining for qid, question in questions.items())
+
+
 def ask(
     state: object,
     questions: dict,
@@ -262,14 +281,14 @@ def ask(
             }
         request["assets"] = assets
         headers[IMAGES_HEADER] = "true"
-    elif long_context:
-        headers[LONG_CONTEXT_HEADER] = "true"
     key = os.environ.get(KEY_ENV, "")
     via = "directly" if key else "through the key-injecting gateway"
     if key:
         headers["Authorization"] = "Bearer " + key
     try:
-        body = json.dumps(request, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        body = _serialize(request)
+        if not images and (long_context or _needs_long_context(body, state, questions)):
+            headers[LONG_CONTEXT_HEADER] = "true"
     except (TypeError, ValueError) as exc:
         raise ValueError(f"the request is not strict JSON ({type(exc).__name__})") from None
     send = transport or urllib_transport

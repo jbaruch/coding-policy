@@ -19,8 +19,8 @@ Inputs:
         threshold routes as "low_confidence";
       "actions" {option: action}: the action each option maps to (default:
         the option name).
-    Set "long_context": true in either version to use Jev's extended text
-    context for that version. The optional boolean defaults to false.
+    Each version selects text context by request size. Set "long_context":
+    true to force long context for that version. False or omitted keeps automatic selection.
     A flip is any case whose routed action differs. When both versions ask
     choice questions, a raw choice difference also counts as a flip.
   --cases FILE  JSON Lines, one recorded case per line: {"id", "state"} when both

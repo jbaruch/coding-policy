@@ -121,7 +121,10 @@ class ReplayTest(unittest.TestCase):
         enabled = version("m", long_context=True)
         replay_mod.replay(version("m"), enabled, cases_of("c"), transport)
         replay_mod.replay(enabled, version("m", long_context=False), cases_of("c"), transport)
-        self.assertEqual(headers_seen, [None, "true", "true", None])
+        cases = cases_of("c")
+        cases[0]["new"]["text"] = "x" * 32_001
+        replay_mod.replay(version("m"), version("m", long_context=False), cases, transport)
+        self.assertEqual(headers_seen, [None, "true", "true", None, None, "true"])
 
     def test_a_new_confidence_floor_flips_the_routed_outcome(self):
         old, new = version("m", min_confidence=0.5), version("m", min_confidence=0.8)

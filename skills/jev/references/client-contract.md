@@ -11,7 +11,11 @@
 
 Each script's docstring is canonical for its arguments, auth, outputs and exit codes.
 
-- Replay forwards `long_context` independently for each version and defaults it to false. Versions can ask different question types. Replay compares routed actions for every pair and also compares raw picks when both questions are choice.
+- For text requests, the client selects long context when serialized UTF-8 exceeds 64,000 bytes overall or 32,000 bytes for state plus any one keyed question. It budgets one byte per token.
+- `long_context=True` forces long context. False or omitted keeps automatic selection for each call and replay version.
+- Window selection alone is a transport decision. The approved question and its gates stay unchanged (`skills/jev/references/question-quality.md`, Context Window).
+- If TypeSafe rejects a request beyond 262,000 tokens with HTTP 400 `max_tokens_exceeded`, route `JevUnavailable` with `outage=False` to the recorded fallback.
+- Versions can ask different question types. Replay compares routed actions for every pair and also compares raw picks when both questions are choice.
 - `jev-client.py` raises `JevUnavailable` for every unusable answer: network failure, non-200 status, oversized body, redirect, or an answer outside the contract. Its message is safe to log.
 - `JevUnavailable.outage` is true only when Jev could not answer at all: a network failure or timeout, HTTP 429 or a 5xx. It is false for every other failure, including an answer that came back unusable.
 - `ValueError` means the call was malformed and nothing was sent.

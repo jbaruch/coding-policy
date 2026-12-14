@@ -152,7 +152,11 @@ class FailureTest(Base):
     def test_request_limit_names_only_the_known_code(self):
         t = Transport((400, b'{"detail":{"error_type":"max_tokens_exceeded","echo":"private state"}}'))
         with self.assertRaises(jev.JevUnavailable) as caught:
-            jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+            jev.nouls({"text": "!" * 262_001}, {"a": "A?"}, model=MODEL, transport=t)
+        self.assertEqual(len(t.requests), 1)
+        self.assertEqual(t.requests[0][2][jev.LONG_CONTEXT_HEADER], "true")
+        self.assertEqual(caught.exception.http_status, 400)
+        self.assertFalse(caught.exception.outage)
         self.assertIn("max_tokens_exceeded", str(caught.exception))
         self.assertNotIn("private", str(caught.exception))
 
@@ -249,6 +253,26 @@ class RequestShapeTest(Base):
         with self.assertRaises(ValueError):
             jev.nouls(state, {"a": "A?"}, model=MODEL, transport=t)
         self.assertEqual(t.requests, [])
+
+    def test_state_plus_one_question_utf8_boundary(self):
+        questions = {"a": {"type": "noul", "instructions": "A?"}}
+        overhead = len(json.dumps({"text": ""})) + len(json.dumps(questions))
+        for size in (31_999, 32_000, 32_001):
+            with self.subTest(size=size):
+                state = {"text": "é" * 10_000 + "x" * (size - overhead - 20_000)}
+                t = Transport((200, reply({"a": {"type": "noul", "noul": 0}})))
+                jev.ask(state, questions, model=MODEL, transport=t)
+                self.assertEqual(t.requests[0][2].get(jev.LONG_CONTEXT_HEADER), "true" if size > 32_000 else None)
+
+    def test_request_boundary_with_individually_small_questions(self):
+        questions = {qid: {"type": "noul", "instructions": "x" * 21_000} for qid in "abc"}
+        initial = len(json.dumps({"state": {}, "model": MODEL, "questions": questions}))
+        for size in (63_999, 64_000, 64_001):
+            with self.subTest(size=size):
+                questions["c"]["instructions"] = "x" * (21_000 + size - initial)
+                t = Transport((200, reply({qid: {"type": "noul", "noul": 0} for qid in questions})))
+                jev.ask({}, questions, model=MODEL, transport=t)
+                self.assertEqual(t.requests[0][2].get(jev.LONG_CONTEXT_HEADER), "true" if size > 64_000 else None)
 
     def test_images_and_long_context_headers(self):
         t = Transport((200, reply({"r": choice_answer()})), (200, reply({"a": {"type": "noul", "noul": 0}})))
