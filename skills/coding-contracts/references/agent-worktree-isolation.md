@@ -7,6 +7,16 @@
 - Isolation becomes mandatory the moment the task crosses into mutating tools: `Edit`, `Write`, side-effecting `Bash`, branch creation
 - Single-machine single-agent workflows may use worktrees but are not required to
 
+## Main Checkout
+
+- The session whose working directory is the main checkout owns it, with or without an orchestrator such as a Factory foreman
+- At session start and after each merge it lands, the owner fast-forwards the local default branch to the fetched origin default when the checkout is clean and on that branch
+- Otherwise the owner reports the checkout's branch and its uncommitted or unpushed state and leaves them in place. It never resets, stashes, switches or discards them on its own authority
+- The owner does not poll for merges by others. Session start and its own merges are enough
+- Upkeep does not wait for workers to finish. An orchestrator never assigns a worker the main checkout as its working directory
+- Other agents change the main checkout only through the safe fast-forward in `rules/sync-before-work.md` and the post-merge order under Cleanup
+- The owner's own task work follows When to Isolate
+
 ## How to Isolate
 
 - "Worktree" here means an additional working tree created via `git worktree add` — distinct from the base checkout, on its own branch, sharing the same `.git` object store

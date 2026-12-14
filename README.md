@@ -94,7 +94,7 @@ Tessl imports. Combined native-session acceptance lives in
 | Review | [reviewer-feedback-reading](rules/reviewer-feedback-reading.md) | Read all original review bodies and inline comments before disposing of feedback or merging. |
 | Review | [review-severity](rules/review-severity.md) | Require a supported path or binding contract for blockers about claimed states. Verify findings independently before acting. |
 | Design and review | [simplicity](rules/simplicity.md) | KISS and YAGNI — build only what today's problem needs; overengineering is forbidden, and machinery without a current caller or observed failure is a review finding; calibrate reviewers with matched inputs and useful outcomes |
-| Concurrency | [agent-worktree-isolation](rules/agent-worktree-isolation.md) | Mandatory git worktrees for concurrent agent work; cleanup; read-only exception |
+| Concurrency | [agent-worktree-isolation](rules/agent-worktree-isolation.md) | Mandatory git worktrees for concurrent agent work; main-checkout ownership; cleanup; read-only exception |
 | Discipline | [boy-scout](rules/boy-scout.md) | Fix coherent in-scope defects; record unrelated blocking risks once; advisories and maintenance create no delivery obligation |
 | Scope | [external-repo-contributions](rules/external-repo-contributions.md) | Default deny on issues, PRs, comments, reactions, and discussions in repos the operator does not own; explicit permission required per repo and action type |
 | Communication | [response-clarity](rules/response-clarity.md) | Lead with the answer or action. Give verifiable outcomes and plain errors. Confirm destructive actions. |

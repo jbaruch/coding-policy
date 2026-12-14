@@ -6,12 +6,12 @@ alwaysApply: true
 
 ## Required Read
 
-- Before concurrent repository inspection or writes, worktree or branch lifecycle operations, or cleanup reporting, or relying on any exception to this rule, read `skills/coding-contracts/references/agent-worktree-isolation.md` in full.
+- Before concurrent repository inspection or writes, main-checkout upkeep, worktree or branch lifecycle operations, or cleanup reporting, or relying on any exception to this rule, read `skills/coding-contracts/references/agent-worktree-isolation.md` in full.
 
 ## Boundary
 
 - Isolate writes that may run concurrently with another agent in a separate git worktree and task branch.
-- Main-checkout concurrent inspection stays read-only.
+- The main checkout's session keeps it current.
 - Preserve unrelated work.
 - Remove only this task's owned worktree through the binding cleanup order.
 - A review or scratch session's launcher removes its worktree when the session ends.
