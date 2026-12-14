@@ -1,3 +1,7 @@
+## 0.10.99 — 2026-12-14
+
+- Merge: CI green; both bots APPROVED at ba38469a; independent Factory final review at ba38469a: no defects. PR text fact-checked and corrected. Owner decision 2026-12-14: long-context selection is deterministic by request size. (#959)
+
 ## 0.10.98 — 2026-12-14
 
 - fix(testing): require reviewer-run or discriminator-checked mutation proof (#961)
