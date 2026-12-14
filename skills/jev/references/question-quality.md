@@ -93,7 +93,7 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
 ## Replay and Audit
 
 - Before a changed question goes live, replay the old and new versions on recorded real cases and review every flipped answer
-- Adding or changing a Staged Evidence re-ask changes inputs; replay the unsure-band cases with the core evidence as the old state and the supporting evidence attached as the new state
+- Replay recorded unsure-band cases when adding or changing a Staged Evidence re-ask. When introducing staging, compare core evidence with core plus supporting evidence. When changing a re-ask, compare the previous and proposed deciding inputs
 - Existing integrations are audited against these checks, not only new ones
 - Classify each finding under `rules/review-severity.md`; fixing one outside the current task follows `rules/boy-scout.md` and the owning repository's authorization
 - Example failure: inputs of only prompt, schedule type and a script flag, with one-line option texts, made a model-tier picker choose only the cheapest model or "unsure" across 23 real scheduled tasks (jbaruch/nanoclaw#1940)
