@@ -48,6 +48,11 @@
 #  35. outdated, lock moved, update fails  -> failure status keeps the commit note.
 #  36. no policy, committed lock       -> install default, refused.
 #  37. empty or null freshness value  -> install default, refused.
+#  38. track_realized, committed lock -> updates under install, commit note.
+#  39. track_realized: false          -> install refusal unchanged.
+#  40. unreadable track_realized      -> not updated, diagnostic status.
+#  41. spaced-colon track_realized    -> read as true.
+#  42. track_realized read fails      -> read-failure diagnostic.
 #
 # Run: bash hooks/tests/test_check_acr_latest.sh
 set -uo pipefail
@@ -447,6 +452,75 @@ main() {
       pass; else fail "empty freshness ($empty): expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
   done
 
+  # 38. track_realized: true commits the lock under install -> the update
+  #     runs, no untrack guidance, and a moved lock gets the commit note.
+  local tr n38=0
+  for tr in 'track_realized: true' 'freshness: install'$'\n''track_realized: true # verify'; do
+    n38=$((n38 + 1))
+    mk_project "p38_$n38"
+    printf '%s\n' "$tr" >> "$PROJECT/agents.yaml" || die "cannot write track_realized"
+    git -C "$PROJECT" commit -q -am "track realized" || die "commit failed"
+    git -C "$PROJECT" push -q origin main || die "push failed"
+    commit_lock
+    run "$PROJECT" FAKE_TOUCH="$PROJECT/.agents/registry.lock" FAKE_OUT="github:jbaruch/coding-policy v1 -> v2"
+    if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
+      && context | grep "commit the change on its own" >/dev/null && ! context | grep "git rm --cached" >/dev/null; then
+      pass; else fail "track_realized ($tr): expected the update and a commit note, got OUT=$OUT calls=$CALLS"; fi
+  done
+
+  # 39. track_realized: false keeps the install refusal.
+  mk_project p39
+  printf 'track_realized: false\n' >> "$PROJECT/agents.yaml" || die "cannot write track_realized"
+  git -C "$PROJECT" commit -q -am "track realized off" || die "commit failed"
+  git -C "$PROJECT" push -q origin main || die "push failed"
+  commit_lock
+  run "$PROJECT" FAKE_OUT="Updated x"
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null; then
+    pass; else fail "track_realized false: expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
+
+  # 40. a track_realized value that is neither true nor false -> reported.
+  local bad n40=0
+  for bad in 'track_realized: yes' 'track_realized: "true"' 'track_realized:' 'track_realized : yes' 'track_realized: true'$'\n''track_realized: false' 'track_realized: true # verify'$'\n''track_realized: false'; do
+    n40=$((n40 + 1))
+    mk_project "p40_$n40"
+    printf '%s\n' "$bad" >> "$PROJECT/agents.yaml" || die "cannot write track_realized"
+    git -C "$PROJECT" commit -q -am "odd track realized" || die "commit failed"
+    git -C "$PROJECT" push -q origin main || die "push failed"
+    commit_lock
+    run "$PROJECT" FAKE_OUT="Updated x"
+    if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "cannot read as true or false" >/dev/null; then
+      pass; else fail "track_realized ($bad): expected the unreadable-value status, got OUT=$OUT calls=$CALLS"; fi
+  done
+
+  # 41. a space before the colon is still the key -> true commits the lock.
+  mk_project p41
+  printf '"track_realized" : true\n' >> "$PROJECT/agents.yaml" || die "cannot write track_realized"
+  git -C "$PROJECT" commit -q -am "spaced track realized" || die "commit failed"
+  git -C "$PROJECT" push -q origin main || die "push failed"
+  commit_lock
+  run "$PROJECT" FAKE_OUT="Updated x"
+  if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
+    && ! context | grep "git rm --cached" >/dev/null; then
+    pass; else fail "spaced track_realized: expected the update, got OUT=$OUT calls=$CALLS"; fi
+
+  # 42. the track_realized read fails after freshness was read -> the
+  #     read-failure diagnostic, never an unreadable-value guess.
+  mk_project p42
+  commit_lock
+  local badgrep="$TMP/badgrep-tools"
+  mkdir -p "$badgrep" || die "cannot create $badgrep"
+  for t in bash git python3 env mktemp cat rm; do
+    real="$(command -v "$t")" || die "$t required for these tests"
+    ln -sf "$real" "$badgrep/$t" || die "cannot link $t"
+  done
+  printf '#!%s\ncase "$*" in *track_realized*) exit 2 ;; esac\nexec %q "$@"\n' "$(command -v bash)" "$(command -v grep)" > "$badgrep/grep" || die "cannot write grep"
+  chmod +x "$badgrep/grep" || die "cannot chmod grep"
+  rm -f "$TMP/calls" || die "cannot reset calls"
+  OUT="$(cd "$PROJECT" && env PATH="$badgrep" ACR_BIN="$TMP/acr" FAKE_CALLS="$TMP/calls" FAKE_OUT="Updated x" \
+    "$badgrep/bash" "$SCRIPT" </dev/null 2>"$TMP/err")"; RC=$?; read_calls
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "agents.yaml failed (grep exit 2)" >/dev/null; then
+    pass; else fail "track_realized read failure: expected the read-failure status, got OUT=$OUT calls=$CALLS"; fi
+
   # 32. a quoted freshness key still reads as install -> refused.
   mk_project p32
   printf '"freshness": "install"\n' >> "$PROJECT/agents.yaml" || die "cannot write freshness"
@@ -467,7 +541,7 @@ main() {
   done
   OUT="$(cd "$PROJECT" && env PATH="$nogrep" ACR_BIN="$TMP/acr" FAKE_CALLS="$TMP/calls" FAKE_OUT="Updated x" \
     "$nogrep/bash" "$SCRIPT" </dev/null 2>"$TMP/err")"; RC=$?; read_calls
-  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "reading the \`freshness\` policy from agents.yaml failed" >/dev/null; then
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "reading the lock policy (\`freshness\`, \`track_realized\`) from agents.yaml failed" >/dev/null; then
     pass; else fail "grep failure: expected no update and a diagnostic, got OUT=$OUT calls=$CALLS err=$(cat "$TMP/err")"; fi
   rm -f "$TMP/calls" || die "cannot reset calls"
 
