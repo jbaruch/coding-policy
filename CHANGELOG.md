@@ -1,3 +1,7 @@
+## 0.10.103 — 2026-12-14
+
+- feat(worktree-isolation): make the main checkout's session its owner (#965)
+
 ## 0.10.102 — 2026-12-14
 
 - Merge: CI green; both bots APPROVED at d746153e; independent Factory re-review and fact-check: no defects. Owner decision 2026-12-14: staged evidence for unsure Jev answers. (#964)
