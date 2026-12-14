@@ -11,7 +11,7 @@ alwaysApply: true
 ## Boundary
 
 - Isolate writes that may run concurrently with another agent in a separate git worktree and task branch.
-- The main checkout's session keeps it current. Other agents only read it.
+- The main checkout's session keeps it current.
 - Preserve unrelated work.
 - Remove only this task's owned worktree through the binding cleanup order.
 - A review or scratch session's launcher removes its worktree when the session ends.

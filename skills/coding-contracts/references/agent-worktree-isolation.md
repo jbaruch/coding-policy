@@ -13,8 +13,8 @@
 - At session start and after each merge it lands, the owner fast-forwards the local default branch to the fetched origin default when the checkout is clean and on that branch
 - Otherwise the owner reports the checkout's branch and its uncommitted or unpushed state and leaves them in place. It never resets, stashes, switches or discards them on its own authority
 - The owner does not poll for merges by others. Session start and its own merges are enough
-- Upkeep does not wait for workers to finish. Workers run in their own worktrees and never take the main checkout as their working directory
-- Every other agent only reads the main checkout
+- Upkeep does not wait for workers to finish. An orchestrator never assigns a worker the main checkout as its working directory
+- Other agents change the main checkout only through the safe fast-forward in `rules/sync-before-work.md` and the post-merge order under Cleanup
 - The owner's own task work follows When to Isolate
 
 ## How to Isolate
