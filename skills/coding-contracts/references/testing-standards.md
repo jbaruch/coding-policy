@@ -58,7 +58,7 @@
   - asserting a fake's counter that nothing increments
   - a fake that never invokes the callback, so a fallback path runs instead
   - a stress or concurrency test that passes with zero successful operations
-  - a merged table where an earlier row's failure masks a later check
+  - a table row whose expected early failure leaves a later check unreachable
 
 ## Mutation Proof
 
@@ -70,7 +70,9 @@
 - A restored or added regression test must fail under the mutation of the bug it guards
 - When a reviewer names a mutation, prove the test against that mutation. A different mutation does NOT qualify
 - Record each mutation and the test that failed under it in the PR
-- An independent reviewer checks the recorded mutation evidence for each deletion claim
+- A reviewer lane that can execute code reproduces at least one mutation per deletion claim with a non-mutating mechanism, such as a build overlay
+- A lane that cannot execute code checks that each recorded mutation breaks the exact discriminator the deleted test asserted
+- A recorded mutation that fails some test without breaking that discriminator does NOT qualify
 - Revert every mutation. Never commit one
 
 ## Cost
