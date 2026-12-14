@@ -6,9 +6,9 @@ The binding contract for every bounded classifier (`rules/script-delegation.md`)
 
 ## Context Window
 
-- The client selects the context window deterministically by request size (`skills/jev/references/client-contract.md`)
+- Text requests default to automatic selection by size. See `skills/jev/references/client-contract.md` for window overrides and the constants and `_needs_long_context` in `skills/jev/jev-client.py` for selection logic.
 - Window selection alone leaves an approved question unchanged and does not reopen Inputs, Option Descriptions, Option Set, Unsure and Unavailable or Standing Approval
-- Beyond the long window, route `JevUnavailable` with `outage=False` to the caller’s recorded fallback
+- On `max_tokens_exceeded`, route `JevUnavailable` with `outage=False` to the caller’s recorded fallback
 
 ## Inputs
 

@@ -224,6 +224,7 @@ class RequestShapeTest(Base):
     def test_malformed_calls_raise_before_sending(self):
         t = Transport()
         bad = {
+            "invalid context mode": lambda: jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t, long_context="false"),
             "no model": lambda: jev.nouls({}, {"a": "A?"}, model=" ", transport=t),
             "no questions": lambda: jev.ask({}, {}, model=MODEL, transport=t),
             "state not object": lambda: jev.nouls([], {"a": "A?"}, model=MODEL, transport=t),
@@ -273,6 +274,13 @@ class RequestShapeTest(Base):
                 t = Transport((200, reply({qid: {"type": "noul", "noul": 0} for qid in questions})))
                 jev.ask({}, questions, model=MODEL, transport=t)
                 self.assertEqual(t.requests[0][2].get(jev.LONG_CONTEXT_HEADER), "true" if size > 64_000 else None)
+
+    def test_large_text_can_force_the_standard_window(self):
+        for mode, expected in ((None, "true"), (False, None)):
+            with self.subTest(mode=mode):
+                t = Transport((200, reply({"a": {"type": "noul", "noul": 0}})))
+                jev.nouls({"text": "x" * 65_000}, {"a": "A?"}, model=MODEL, transport=t, long_context=mode)
+                self.assertEqual(t.requests[0][2].get(jev.LONG_CONTEXT_HEADER), expected)
 
     def test_images_and_long_context_headers(self):
         t = Transport((200, reply({"r": choice_answer()})), (200, reply({"a": {"type": "noul", "noul": 0}})))

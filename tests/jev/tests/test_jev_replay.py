@@ -121,10 +121,7 @@ class ReplayTest(unittest.TestCase):
         enabled = version("m", long_context=True)
         replay_mod.replay(version("m"), enabled, cases_of("c"), transport)
         replay_mod.replay(enabled, version("m", long_context=False), cases_of("c"), transport)
-        cases = cases_of("c")
-        cases[0]["new"]["text"] = "x" * 32_001
-        replay_mod.replay(version("m"), version("m", long_context=False), cases, transport)
-        self.assertEqual(headers_seen, [None, "true", "true", None, None, "true"])
+        self.assertEqual(headers_seen, [None, "true", "true", None])
 
     def test_a_new_confidence_floor_flips_the_routed_outcome(self):
         old, new = version("m", min_confidence=0.5), version("m", min_confidence=0.8)
@@ -188,7 +185,23 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("jev-replay:", result.stderr)
 
-    def test_non_boolean_long_context_exits_2(self):
+    def test_large_standard_baseline_against_automatic_window(self):
+        old = replay_mod.load_version(self.write("old.json", json.dumps(version("m", long_context=False))))
+        state = {"case": "c", "text": "x" * 65_000}
+        send = Scripted({("m", "c"): "haiku"})
+
+        def transport(url, body, headers, timeout):
+            headers_seen.append(headers.get("TypeSafe-Danger-Zone-Long-Context"))
+            return send(url, body, headers, timeout)
+
+        for candidate in (version("m"), version("m", long_context=None)):
+            with self.subTest(candidate=candidate):
+                headers_seen = []
+                new = replay_mod.load_version(self.write("new.json", json.dumps(candidate)))
+                replay_mod.replay(old, new, [{"id": "c", "old": state, "new": state}], transport)
+                self.assertEqual(headers_seen, [None, "true"])
+
+    def test_invalid_long_context_exits_2(self):
         good = self.write("good.json", json.dumps(version()))
         bad = self.write("bad.json", json.dumps(version(long_context="true")))
         cases = self.write("cases.jsonl", '{"id": "a", "state": {}}\n')

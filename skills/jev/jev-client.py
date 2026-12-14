@@ -31,9 +31,8 @@ including any answer that came back unusable, has `outage` false.
 Images (`choice` only, TypeSafe's beta image input) go as base64 PNG or JPEG
 `assets` keyed by the reference string the state uses, behind the
 `TypeSafe-Danger-Zone-Images: true` header (https://docs.typesafe.ai/images).
-Text requests select long context automatically by serialized size.
-`long_context=True` forces `TypeSafe-Danger-Zone-Long-Context: true` even
-for small text requests.
+For text requests, omitted or None selects the window by serialized size.
+Set long_context=True to force long context or False to force standard.
 
 Every caller supplies its model; there is no default.
 
@@ -232,7 +231,7 @@ def ask(
     transport: Transport | None = None,
     timeout: float = TIMEOUT_SECONDS,
     images: dict | None = None,
-    long_context: bool = False,
+    long_context: bool | None = None,
 ) -> dict:
     """Ask `questions` (id -> `{"type": "noul", "instructions"}` or
     `{"type": "choice", "instructions", "criteria": {option: description}}`)
@@ -250,6 +249,8 @@ def ask(
         raise ValueError("model must be a nonempty string")
     if not isinstance(state, dict):
         raise ValueError("state must be a JSON object")
+    if long_context is not None and not isinstance(long_context, bool):
+        raise ValueError("long_context must be a boolean or None")
     _check_questions(questions)
     try:
         _strict_json(state, "the state")
@@ -287,8 +288,11 @@ def ask(
         headers["Authorization"] = "Bearer " + key
     try:
         body = _serialize(request)
-        if not images and (long_context or _needs_long_context(body, state, questions)):
-            headers[LONG_CONTEXT_HEADER] = "true"
+        if not images:
+            if long_context is None:
+                long_context = _needs_long_context(body, state, questions)
+            if long_context:
+                headers[LONG_CONTEXT_HEADER] = "true"
     except (TypeError, ValueError) as exc:
         raise ValueError(f"the request is not strict JSON ({type(exc).__name__})") from None
     send = transport or urllib_transport
