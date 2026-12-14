@@ -19,8 +19,8 @@ Inputs:
         threshold routes as "low_confidence";
       "actions" {option: action}: the action each option maps to (default:
         the option name).
-    Set "long_context": true in either version to use Jev's extended text
-    context for that version. The optional boolean defaults to false.
+    Omit "long_context" or set it to false for the standard window.
+    Use true to force long context or "auto" to select by request size.
     A flip is any case whose routed action differs. When both versions ask
     choice questions, a raw choice difference also counts as a flip.
   --cases FILE  JSON Lines, one recorded case per line: {"id", "state"} when both
@@ -73,8 +73,9 @@ def load_version(path: str) -> dict:
     model = doc.get("model")
     if not isinstance(model, str) or not model.strip():
         raise ValueError(f"{path}: \"model\" must be a nonempty string")
-    if not isinstance(doc.get("long_context", False), bool):
-        raise ValueError(f"{path}: \"long_context\" must be a boolean")
+    long_context = doc.get("long_context", False)
+    if not isinstance(long_context, bool) and long_context != "auto":
+        raise ValueError(f'{path}: "long_context" must be a boolean or "auto"')
     question = doc["question"]
     jev._check_questions({QID: question})
     if question["type"] == "noul":
@@ -129,9 +130,10 @@ def load_cases(path: str) -> list:
 
 def answer(version: dict, state: dict, transport=None) -> dict:
     """The version's answer plus the outcome its caller would route."""
+    long_context = version.get("long_context", False)
     result = jev.ask(
         state, {QID: version["question"]}, model=version["model"],
-        long_context=version.get("long_context", False), transport=transport,
+        long_context=None if long_context == "auto" else long_context, transport=transport,
     )[QID]
     if version["question"]["type"] == "noul":
         return {"p": result, "routed": "yes" if result >= version["cutoff"] else "no"}

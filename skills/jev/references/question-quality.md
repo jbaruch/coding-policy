@@ -4,6 +4,12 @@ The binding contract for every bounded classifier (`rules/script-delegation.md`)
 
 - A question written or reviewed only "as written" does not meet it
 
+## Context Window
+
+- See `skills/jev/references/client-contract.md` for window selection and overrides in client calls and replay files.
+- Window selection alone leaves an approved question unchanged and does not reopen Inputs, Option Descriptions, Option Set, Unsure and Unavailable or Standing Approval
+- On `max_tokens_exceeded`, route `JevUnavailable` with `outage=False` to the caller’s recorded fallback
+
 ## Inputs
 
 - Inputs carry the evidence a person would decide from

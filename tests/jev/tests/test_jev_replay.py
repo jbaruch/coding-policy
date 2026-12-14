@@ -185,13 +185,36 @@ class CliTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("jev-replay:", result.stderr)
 
-    def test_non_boolean_long_context_exits_2(self):
+    def test_version_file_window_modes(self):
+        send = Scripted({("m", "c"): "haiku"})
+
+        def transport(url, body, headers, timeout):
+            headers_seen.append(headers.get("TypeSafe-Danger-Zone-Long-Context"))
+            return send(url, body, headers, timeout)
+
+        for fields, expected in (
+            ({}, [None, None]),
+            ({"long_context": False}, [None, None]),
+            ({"long_context": True}, ["true", "true"]),
+            ({"long_context": "auto"}, [None, "true"]),
+        ):
+            with self.subTest(fields=fields):
+                headers_seen = []
+                path = self.write("version.json", json.dumps(version("m") | fields))
+                loaded = replay_mod.load_version(path)
+                replay_mod.answer(loaded, {"case": "c"}, transport)
+                replay_mod.answer(loaded, {"case": "c", "text": "x" * 65_000}, transport)
+                self.assertEqual(headers_seen, expected)
+
+    def test_invalid_long_context_exits_2(self):
         good = self.write("good.json", json.dumps(version()))
-        bad = self.write("bad.json", json.dumps(version(long_context="true")))
         cases = self.write("cases.jsonl", '{"id": "a", "state": {}}\n')
-        result = self.run_cli("--old", good, "--new", bad, "--cases", cases)
-        self.assertEqual(result.returncode, 2)
-        self.assertIn('"long_context" must be a boolean', result.stderr)
+        for value in (None, "true", 1):
+            with self.subTest(value=value):
+                bad = self.write("bad.json", json.dumps(version(long_context=value)))
+                result = self.run_cli("--old", good, "--new", bad, "--cases", cases)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('"long_context" must be a boolean or "auto"', result.stderr)
 
     def test_unreachable_jev_lists_every_case_as_unavailable(self):
         good = self.write("good.json", json.dumps(version()))

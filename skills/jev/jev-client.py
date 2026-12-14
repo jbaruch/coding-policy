@@ -31,8 +31,8 @@ including any answer that came back unusable, has `outage` false.
 Images (`choice` only, TypeSafe's beta image input) go as base64 PNG or JPEG
 `assets` keyed by the reference string the state uses, behind the
 `TypeSafe-Danger-Zone-Images: true` header (https://docs.typesafe.ai/images).
-`long_context=True` adds `TypeSafe-Danger-Zone-Long-Context: true` to a text
-request.
+For text requests, omitted or None selects the window by serialized size.
+Set long_context=True to force long context or False to force standard.
 
 Every caller supplies its model; there is no default.
 
@@ -69,6 +69,11 @@ MAX_ERROR_BYTES = 4096
 KEY_ENV = "TYPESAFE_API_KEY"
 IMAGES_HEADER = "TypeSafe-Danger-Zone-Images"
 LONG_CONTEXT_HEADER = "TypeSafe-Danger-Zone-Long-Context"
+# Byte fallback can use one token per UTF-8 byte. An average would undercount
+# some inputs. Only TypeSafe knows whether the actual tokens exceed 262k.
+MIN_BYTES_PER_TOKEN = 1
+STANDARD_REQUEST_BYTES = 64_000 * MIN_BYTES_PER_TOKEN
+STANDARD_QUESTION_BYTES = 32_000 * MIN_BYTES_PER_TOKEN
 IMAGE_FORMATS = ("png", "jpg")
 OFF_CONTRACT = "TypeSafe answered outside its documented contract"
 
@@ -205,6 +210,19 @@ def _read_answers(response, questions: dict, model: str) -> dict:
     return out
 
 
+def _serialize(value: object) -> bytes:
+    return json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def _needs_long_context(body: bytes, state: dict, questions: dict) -> bool:
+    if len(body) > STANDARD_REQUEST_BYTES:
+        return True
+    if len(body) <= STANDARD_QUESTION_BYTES:
+        return False
+    remaining = STANDARD_QUESTION_BYTES - len(_serialize(state))
+    return any(len(_serialize({qid: question})) > remaining for qid, question in questions.items())
+
+
 def ask(
     state: object,
     questions: dict,
@@ -213,7 +231,7 @@ def ask(
     transport: Transport | None = None,
     timeout: float = TIMEOUT_SECONDS,
     images: dict | None = None,
-    long_context: bool = False,
+    long_context: bool | None = None,
 ) -> dict:
     """Ask `questions` (id -> `{"type": "noul", "instructions"}` or
     `{"type": "choice", "instructions", "criteria": {option: description}}`)
@@ -231,6 +249,8 @@ def ask(
         raise ValueError("model must be a nonempty string")
     if not isinstance(state, dict):
         raise ValueError("state must be a JSON object")
+    if long_context is not None and not isinstance(long_context, bool):
+        raise ValueError("long_context must be a boolean or None")
     _check_questions(questions)
     try:
         _strict_json(state, "the state")
@@ -262,14 +282,17 @@ def ask(
             }
         request["assets"] = assets
         headers[IMAGES_HEADER] = "true"
-    elif long_context:
-        headers[LONG_CONTEXT_HEADER] = "true"
     key = os.environ.get(KEY_ENV, "")
     via = "directly" if key else "through the key-injecting gateway"
     if key:
         headers["Authorization"] = "Bearer " + key
     try:
-        body = json.dumps(request, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        body = _serialize(request)
+        if not images:
+            if long_context is None:
+                long_context = _needs_long_context(body, state, questions)
+            if long_context:
+                headers[LONG_CONTEXT_HEADER] = "true"
     except (TypeError, ValueError) as exc:
         raise ValueError(f"the request is not strict JSON ({type(exc).__name__})") from None
     send = transport or urllib_transport
