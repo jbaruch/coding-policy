@@ -70,8 +70,8 @@
 - A restored or added regression test must fail under the mutation of the bug it guards
 - When a reviewer names a mutation, prove the test against that mutation. A different mutation does NOT qualify
 - Record each mutation and the test that failed under it in the PR
-- A reviewer lane that can execute code reproduces at least one mutation per deletion claim with a non-mutating mechanism, such as a build overlay
-- A lane that cannot execute code checks that each recorded mutation breaks the exact discriminator the deleted test asserted
+- A reviewer authorized to run code and create temporary files outside tracked paths reproduces at least one mutation per deletion claim, using a mechanism that leaves tracked files unchanged, such as a build overlay
+- Every other reviewer checks that each recorded mutation breaks the exact discriminator the deleted test asserted
 - A recorded mutation that fails some test without breaking that discriminator does NOT qualify
 - Revert every mutation. Never commit one
 
