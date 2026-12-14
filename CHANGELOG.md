@@ -1,3 +1,7 @@
+## 0.10.97 — 2026-12-14
+
+- feat(testing): add test merit bar and mutation-proven deletions (#960)
+
 ## 0.10.96 — 2026-12-14
 
 - Merge: CI green (81 suites); both bots APPROVED at 0ebfd2e1; independent Factory review: no defects. Shared replay support for long context and mixed question types (nanoclaw-core#165, nanoclaw-conferences#146, nanoclaw-admin#1466). (#958)
