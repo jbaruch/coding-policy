@@ -9,8 +9,9 @@
 # earlier session's realize failed. The run is not throttled. The `freshness`
 # policy in `agents.yaml` decides only the lockfile rule: under `install` or
 # no value (ACR's default) the lock is runtime state that must not be
-# committed; under `outdated` or `none` it is the committed pin, and a change
-# the update makes to committed files is reported for its own commit.
+# committed; under `outdated` or `none`, or with `track_realized: true` under
+# any policy, it is committed, and a change the update makes to committed
+# files is reported for its own commit.
 #
 # Run from hooks/session-start.sh, which merges its status with the others.
 #
@@ -320,6 +321,13 @@ main() {
     grep -Eq "${key}[[:space:]]*([\"']?install[\"']?|\"\"|''|null|~)?[[:space:]]*(#.*)?$" "${root}/agents.yaml" || grc=$?
     (( grc == 0 )) && install=1
   fi
+  # `track_realized: true` (ACR 0.16.0+) commits the lock under every
+  # freshness policy; it carries the hash `acr verify` checks in a clone.
+  if (( install && grc <= 1 )); then
+    grc=0
+    grep -Eq '^["'"'"']?track_realized["'"'"']?:[[:space:]]*true[[:space:]]*(#.*)?$' "${root}/agents.yaml" || grc=$?
+    if (( grc == 0 )); then install=0; elif (( grc == 1 )); then grc=0; fi
+  fi
   if (( grc > 1 )); then
     emit "Session-start status — acr: reading the \`freshness\` policy from agents.yaml failed (grep exit ${grc}), so ACR dependencies were not updated; check that $(printf '%q' "${root}/agents.yaml") is readable and grep is on PATH."
     return 0
@@ -365,7 +373,7 @@ main() {
 
   local q_acr q_root report="" line
   q_acr="$(printf '%q' "$acr")"; q_root="$(printf '%q' "$root")"
-  # Under `outdated`/`none` the lock (and any committed generated file) is
+  # Under `outdated`/`none` or `track_realized: true` the lock (and any committed generated file) is
   # a reviewed pin: the tree was clean before the update, so any change now is
   # the update's, and it needs its own commit. Run on every outcome, since a
   # failed update or realize may already have moved the lock.
@@ -376,7 +384,7 @@ main() {
     if (( src != 0 )); then
       notes+="${notes:+$'\n'}NOTE: \`git status\` failed (exit ${src}) after the update, so committed files it changed are not listed; run \`git -C ${q_root} status\`."
     elif [[ -n "$changed" ]]; then
-      notes+="${notes:+$'\n'}NOTE: the update changed committed files (\`.agents/registry.lock\` is the reviewed pin under this project's freshness policy). Review \`git -C ${q_root} status\` and commit the change on its own (rules/commit-conventions.md One Change Per Commit)."
+      notes+="${notes:+$'\n'}NOTE: the update changed committed files (\`.agents/registry.lock\` is committed under this project's freshness policy or \`track_realized\`). Review \`git -C ${q_root} status\` and commit the change on its own (rules/commit-conventions.md One Change Per Commit)."
     fi
   }
 

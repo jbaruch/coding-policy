@@ -48,6 +48,8 @@
 #  35. outdated, lock moved, update fails  -> failure status keeps the commit note.
 #  36. no policy, committed lock       -> install default, refused.
 #  37. empty or null freshness value  -> install default, refused.
+#  38. track_realized, committed lock -> updates under install, commit note.
+#  39. track_realized: false          -> install refusal unchanged.
 #
 # Run: bash hooks/tests/test_check_acr_latest.sh
 set -uo pipefail
@@ -446,6 +448,32 @@ main() {
     if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null; then
       pass; else fail "empty freshness ($empty): expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
   done
+
+  # 38. track_realized: true commits the lock under install -> the update
+  #     runs, no untrack guidance, and a moved lock gets the commit note.
+  local tr n38=0
+  for tr in 'track_realized: true' 'freshness: install'$'\n''track_realized: true # verify'; do
+    n38=$((n38 + 1))
+    mk_project "p38_$n38"
+    printf '%s\n' "$tr" >> "$PROJECT/agents.yaml" || die "cannot write track_realized"
+    git -C "$PROJECT" commit -q -am "track realized" || die "commit failed"
+    git -C "$PROJECT" push -q origin main || die "push failed"
+    commit_lock
+    run "$PROJECT" FAKE_TOUCH="$PROJECT/.agents/registry.lock" FAKE_OUT="github:jbaruch/coding-policy v1 -> v2"
+    if [[ $RC -eq 0 ]] && [[ "$CALLS" == "update --project ${PROJECT}"$'\n'"realize --project ${PROJECT}" ]] \
+      && context | grep "commit the change on its own" >/dev/null && ! context | grep "git rm --cached" >/dev/null; then
+      pass; else fail "track_realized ($tr): expected the update and a commit note, got OUT=$OUT calls=$CALLS"; fi
+  done
+
+  # 39. track_realized: false keeps the install refusal.
+  mk_project p39
+  printf 'track_realized: false\n' >> "$PROJECT/agents.yaml" || die "cannot write track_realized"
+  git -C "$PROJECT" commit -q -am "track realized off" || die "commit failed"
+  git -C "$PROJECT" push -q origin main || die "push failed"
+  commit_lock
+  run "$PROJECT" FAKE_OUT="Updated x"
+  if [[ $RC -eq 0 && -z "$CALLS" ]] && context | grep "registry.lock\` is committed" >/dev/null; then
+    pass; else fail "track_realized false: expected the install refusal, got OUT=$OUT calls=$CALLS"; fi
 
   # 32. a quoted freshness key still reads as install -> refused.
   mk_project p32
