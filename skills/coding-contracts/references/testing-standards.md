@@ -47,7 +47,7 @@
   - a test of a private helper the public path already exercises
   - a test of test fakes, helpers or harnesses
   - a unit test and an end-to-end test of the same path
-- Table-driven tests carry one row per distinct production branch, not one per input variant
+- Table-driven tests carry one row per distinct outcome or plausible bug, not one per input variant
 - A fixture contains the exact input that separates the correct code from the plausible bug it guards: the matched literal, prefix or boundary value
 
 ## Vacuous Tests
@@ -62,13 +62,15 @@
 
 ## Mutation Proof
 
-- Prove a coverage claim by mutation: break the cited production branch and show the claimed test fails
-- Delete or consolidate a test only when a named surviving test fails under a mutation of the branch the deleted test covered
+- Prove a coverage claim by mutation: break the cited production behavior and show the claimed test fails
+- Delete or consolidate a test on a covered-elsewhere claim only when a named surviving test fails under a mutation of the behavior the deleted test covered
+- A vacuous test, or a test of removed behavior, needs no mutation proof to delete
 - "Covered elsewhere" without that mutation result does NOT qualify
 - An audit verdict does NOT qualify on its own
 - A restored or added regression test must fail under the mutation of the bug it guards
 - When a reviewer names a mutation, prove the test against that mutation. A different mutation does NOT qualify
-- An independent reviewer of a test deletion reproduces the mutation for each deletion claim
+- Record each mutation and the test that failed under it in the PR
+- An independent reviewer checks the recorded mutation evidence for each deletion claim
 - Revert every mutation. Never commit one
 
 ## Cost
