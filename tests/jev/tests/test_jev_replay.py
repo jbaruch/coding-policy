@@ -95,6 +95,34 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(out["flips"][0]["old"], {"p": 0.6, "routed": "yes"})
         self.assertEqual(out["flips"][0]["new"], {"p": 0.6, "routed": "no"})
 
+    def test_mixed_question_types_compare_routed_actions_in_either_order(self):
+        noul = version("noul", "noul", 0.5)
+        choice = version("choice", actions={"haiku": "yes", "opus": "no"})
+        transport = Scripted({
+            ("noul", "same"): 0.6, ("choice", "same"): "haiku",
+            ("noul", "flip"): 0.6, ("choice", "flip"): "opus",
+        })
+        for old, new, routes in ((noul, choice, ("yes", "no")), (choice, noul, ("no", "yes"))):
+            with self.subTest(old=old["model"]):
+                out = replay_mod.replay(old, new, cases_of("same", "flip"), transport)
+                self.assertEqual(out["compared"], 2)
+                self.assertEqual([f["case"] for f in out["flips"]], ["flip"])
+                flip = out["flips"][0]
+                self.assertEqual((flip["old"]["routed"], flip["new"]["routed"]), routes)
+
+    def test_long_context_header_follows_each_version(self):
+        send = Scripted({("m", "c"): "haiku"})
+        headers_seen = []
+
+        def transport(url, body, headers, timeout):
+            headers_seen.append(headers.get("TypeSafe-Danger-Zone-Long-Context"))
+            return send(url, body, headers, timeout)
+
+        enabled = version("m", long_context=True)
+        replay_mod.replay(version("m"), enabled, cases_of("c"), transport)
+        replay_mod.replay(enabled, version("m", long_context=False), cases_of("c"), transport)
+        self.assertEqual(headers_seen, [None, "true", "true", None])
+
     def test_a_new_confidence_floor_flips_the_routed_outcome(self):
         old, new = version("m", min_confidence=0.5), version("m", min_confidence=0.8)
         out = replay_mod.replay(old, new, cases_of("c"), Scripted({("m", "c"): ("opus", 0.7)}))
@@ -145,23 +173,31 @@ class CliTest(unittest.TestCase):
 
     def test_input_errors_exit_2(self):
         good = self.write("good.json", json.dumps(version()))
-        noul = self.write("noul.json", json.dumps(version(qtype="noul", cutoff=0.5)))
         no_cutoff = self.write("nocut.json", json.dumps(version(qtype="noul")))
         cases = self.write("cases.jsonl", json.dumps({"id": "a", "state": {}}) + "\n")
         bad_cases = self.write("bad.jsonl", '{"id": 1}\n')
         blank_model = self.write("blank.json", json.dumps(version(model=" ")))
         bad_threshold = self.write("badthr.json", json.dumps(version(min_probability={"nope": 0.5})))
-        for args in ((good, noul, cases), (no_cutoff, no_cutoff, cases), (good, good, bad_cases), (good, blank_model, cases),
+        for args in ((no_cutoff, no_cutoff, cases), (good, good, bad_cases), (good, blank_model, cases),
                      (good, bad_threshold, cases)):
             with self.subTest(args):
                 result = self.run_cli("--old", args[0], "--new", args[1], "--cases", args[2])
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("jev-replay:", result.stderr)
 
+    def test_non_boolean_long_context_exits_2(self):
+        good = self.write("good.json", json.dumps(version()))
+        bad = self.write("bad.json", json.dumps(version(long_context="true")))
+        cases = self.write("cases.jsonl", '{"id": "a", "state": {}}\n')
+        result = self.run_cli("--old", good, "--new", bad, "--cases", cases)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('"long_context" must be a boolean', result.stderr)
+
     def test_unreachable_jev_lists_every_case_as_unavailable(self):
         good = self.write("good.json", json.dumps(version()))
+        noul = self.write("noul.json", json.dumps(version(qtype="noul", cutoff=0.5, long_context=True)))
         cases = self.write("cases.jsonl", "\n".join(json.dumps({"id": c, "state": {}}) for c in "ab") + "\n")
-        result = self.run_cli("--old", good, "--new", good, "--cases", cases)
+        result = self.run_cli("--old", good, "--new", noul, "--cases", cases)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("incomplete", result.stderr)
         out = json.loads(result.stdout)

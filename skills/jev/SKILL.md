@@ -43,8 +43,9 @@ python3 <jev-skill-dir>/jev-replay.py --old old.json --new new.json --cases case
 
 - Input: two version files and a JSON Lines cases file. `<jev-skill-dir>` is the skill directory resolved in Step 3, or `skills/jev` in a clone of coding-policy.
   - Each version file holds `{"model", "question"}` plus the caller's approved routing: `cutoff` for a noul, or for a choice optional `min_confidence`, per-option `min_probability`, and the `actions` each option maps to.
+  - Set `"long_context": true` on each version that uses extended text context.
   - Each case is `{"id", "state"}`, or `{"id", "old_state", "new_state"}` when the input shape changes.
-- Output: JSON with every `flips` entry (each side's routed outcome) and every `unavailable` case.
+- Output: JSON with every `flips` entry and every `unavailable` case. For mixed noul and choice versions, a flip means the routed actions differ. When both versions ask choice questions, a raw choice change also counts.
 - Exit codes: 0 when every case was compared, 1 when any answer was unavailable, 2 on an input error.
 - On exit 1, stop: the replay is incomplete, so rerun it later before going live.
 - On exit 0, review every flip and record the review in the PR.
