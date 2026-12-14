@@ -7,10 +7,11 @@
 | Script | Input → successful output |
 | --- | --- |
 | `jev-client.py` | library: `ask(state, questions, *, model, ...)`, with a choice option described by a string or a JSON object → id → P(yes) or `{"choice", "probabilities", "confidence"}`; `nouls` and `choice` shortcuts. CLI: `--model --state --question [--criteria]` → one JSON object |
-| `jev-replay.py` | `--old`, `--new` version files (model, question, and the caller's routing: noul cutoff, or choice confidence floor, per-option probability thresholds and action mapping) and `--cases` JSON Lines (shared or per-version state) → JSON `{"cases", "compared", "flips", "unavailable"}`; exit 1 when any answer was unavailable |
+| `jev-replay.py` | `--old`, `--new` version files (model, question, caller routing and optional boolean `long_context`) and `--cases` JSON Lines (shared or per-version state) → JSON `{"cases", "compared", "flips", "unavailable"}`; exit 1 when any answer was unavailable |
 
 Each script's docstring is canonical for its arguments, auth, outputs and exit codes.
 
+- Replay forwards `long_context` independently for each version and defaults it to false. Versions can ask different question types. Replay compares routed actions for every pair and also compares raw picks when both questions are choice.
 - `jev-client.py` raises `JevUnavailable` for every unusable answer: network failure, non-200 status, oversized body, redirect, or an answer outside the contract. Its message is safe to log.
 - `JevUnavailable.outage` is true only when Jev could not answer at all: a network failure or timeout, HTTP 429 or a 5xx. It is false for every other failure, including an answer that came back unusable.
 - `ValueError` means the call was malformed and nothing was sent.

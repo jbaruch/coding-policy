@@ -19,10 +19,10 @@ Inputs:
         threshold routes as "low_confidence";
       "actions" {option: action}: the action each option maps to (default:
         the option name).
-    A flip is any case whose routed action or whose raw choice differs, so a
-    changed answer is reported even when both answers map to the same action.
-    Both files ask the same type. Model, question, cutoff and confidence floor
-    may all differ: the replay compares what each version would route.
+    Set "long_context": true in either version to use Jev's extended text
+    context for that version. The optional boolean defaults to false.
+    A flip is any case whose routed action differs. When both versions ask
+    choice questions, a raw choice difference also counts as a flip.
   --cases FILE  JSON Lines, one recorded case per line: {"id", "state"} when both
     versions take the same input, or {"id", "old_state", "new_state"} when the
     input shape changes. Each state is the full input that version's caller sends.
@@ -73,6 +73,8 @@ def load_version(path: str) -> dict:
     model = doc.get("model")
     if not isinstance(model, str) or not model.strip():
         raise ValueError(f"{path}: \"model\" must be a nonempty string")
+    if not isinstance(doc.get("long_context", False), bool):
+        raise ValueError(f"{path}: \"long_context\" must be a boolean")
     question = doc["question"]
     jev._check_questions({QID: question})
     if question["type"] == "noul":
@@ -127,7 +129,10 @@ def load_cases(path: str) -> list:
 
 def answer(version: dict, state: dict, transport=None) -> dict:
     """The version's answer plus the outcome its caller would route."""
-    result = jev.ask(state, {QID: version["question"]}, model=version["model"], transport=transport)[QID]
+    result = jev.ask(
+        state, {QID: version["question"]}, model=version["model"],
+        long_context=version.get("long_context", False), transport=transport,
+    )[QID]
     if version["question"]["type"] == "noul":
         return {"p": result, "routed": "yes" if result >= version["cutoff"] else "no"}
     pick = result["choice"]
@@ -143,6 +148,7 @@ def answer(version: dict, state: dict, transport=None) -> dict:
 
 
 def replay(old: dict, new: dict, cases: list, transport=None) -> dict:
+    both_choice = old["question"]["type"] == new["question"]["type"] == "choice"
     flips, unavailable, compared = [], [], 0
     for case in cases:
         results = {}
@@ -157,7 +163,7 @@ def replay(old: dict, new: dict, cases: list, transport=None) -> dict:
             continue
         compared += 1
         old_r, new_r = results["old"], results["new"]
-        if old_r["routed"] != new_r["routed"] or old_r.get("choice") != new_r.get("choice"):
+        if old_r["routed"] != new_r["routed"] or (both_choice and old_r["choice"] != new_r["choice"]):
             flips.append({"case": case["id"], "old": old_r, "new": new_r})
     return {"cases": len(cases), "compared": compared, "flips": flips, "unavailable": unavailable}
 
@@ -170,8 +176,6 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         old, new = load_version(args.old), load_version(args.new)
-        if old["question"]["type"] != new["question"]["type"]:
-            raise ValueError("--old and --new must ask the same question type")
         report = replay(old, new, load_cases(args.cases))
     except ValueError as exc:
         sys.stderr.write(f"jev-replay: {exc}\n")
