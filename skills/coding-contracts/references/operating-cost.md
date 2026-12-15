@@ -3,6 +3,7 @@
 ## Scope
 
 - Covers the recurring cost shipped software incurs when it runs: compute, storage, data transfer, paid APIs and model calls, licenses and managed services.
+- Applies to designing, estimating, documenting or reviewing a change that adds, removes or changes a paid resource or its use.
 - The cost of building the software is out of scope.
 
 ## Know the Cost
@@ -13,7 +14,6 @@
 - Never price from memory.
 - Name the source of each price and volume.
 - Mark estimates as estimates.
-- Skip the estimate when the change adds no paid resource and no new use of one.
 
 ## Design
 
@@ -26,7 +26,7 @@
 
 ## Review
 
-- Judge every change against this contract under `rules/review-severity.md`.
+- Judge each such change against this contract under `rules/review-severity.md`.
 - A reachable path that spends without bound, or far beyond the stated load, is `[defect]`.
 - Name its trigger, cost driver and volume.
 - Material new recurring cost with no stated estimate or justification is `[policy mismatch]`.
