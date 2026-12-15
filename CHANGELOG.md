@@ -1,3 +1,7 @@
+## 0.10.104 — 2026-12-15
+
+- feat(policy): add an always-on operating-cost rule (#967)
+
 ## 0.10.103 — 2026-12-14
 
 - feat(worktree-isolation): make the main checkout's session its owner (#965)
