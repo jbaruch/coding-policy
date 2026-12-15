@@ -17,7 +17,7 @@ authoritative policy for the review.
   non-negotiable, because this repo is the policy.
 - Flag secrets, missing error handling, dependency hygiene, and violations of `rules/ci-safety.md`,
   `rules/no-secrets.md`, `rules/code-formatting.md`, and the rest.
-- Apply `rules/simplicity.md` and `rules/review-severity.md` to each finding.
+- Apply `rules/simplicity.md`, `rules/operating-cost.md` and `rules/review-severity.md` to each finding.
 - Cite each finding as `rule: <name>` with its category, evidence, binding clause and
   smallest sufficient remedy. Distinguish demonstrated defects from policy mismatches
   and optional hardening; changing behavior alone does not justify a blocker.
