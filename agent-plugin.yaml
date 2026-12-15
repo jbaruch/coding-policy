@@ -123,6 +123,10 @@ artifacts:
       path: rules/simplicity.md
       activation:
         mode: always
+    - id: operating-cost
+      path: rules/operating-cost.md
+      activation:
+        mode: always
     - id: response-clarity
       path: rules/response-clarity.md
       activation:

@@ -63,6 +63,8 @@ workflows, hooks, settings, or commands from a provider. Keep the reviewer in it
    Apply the loaded `simplicity` rule: recommend the smallest sufficient remedy, assess the
    cost of added machinery, and consider platform behavior, removal or an authorized policy
    amendment. Keep binding policy effective until an amendment is reviewed and installed.
+   Apply the loaded `operating-cost` rule the same way: weigh the recurring cost the change
+   adds when the shipped software runs, and flag unbounded or unjustified spend.
 
 Complete the pass before returning findings:
 - The last reviewed head is `last_review.commit_id` in the historical feedback, and

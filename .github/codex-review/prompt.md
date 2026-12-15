@@ -29,6 +29,8 @@ Do this:
    Apply the loaded `simplicity` rule: recommend the smallest sufficient remedy, assess the
    cost of added machinery, and consider platform behavior, removal or an authorized policy
    amendment. Keep binding policy effective until an amendment is reviewed and installed.
+   Apply the loaded `operating-cost` rule the same way: weigh the recurring cost the change
+   adds when the shipped software runs, and flag unbounded or unjustified spend.
 
 Repo facts (do not raise these as violations):
 - Dependency renewal here is via `.github/renovate.json`. Renovate `config:recommended` tracks GitHub Action version tags, and the `# renovate:`-annotated CLI pins are tracked by its custom manager — this is the scanner path `rules/dependency-management.md` Freshness explicitly accepts, so major-version action tags and those annotated pins are compliant, not "unpinned".
