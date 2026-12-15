@@ -98,6 +98,35 @@ Both `.tessl-plugin/plugin.json` and `agent-plugin.yaml` package
 `rules/required-read.md` and `skills/coding-contracts`, which holds all thirteen
 router references. The fixture was removed after the run.
 
+## Operating-cost router (#967), 2026-12-15
+
+Adds the always-on `rules/operating-cost.md` router and moves
+reviewer-feedback-reading's Independent Review Context into its reference. This probe
+covers coding-policy alone.
+
+A fresh disposable fixture installed the candidate's `rules/` and `skills/` trees
+with Tessl CLI 0.129.0 and `tessl install --agent claude-code --yes file:<path>`.
+The installed trees matched the source byte for byte. Observed with Claude Code
+2.1.345, Haiku 5.5, low effort:
+
+| Observation | Result |
+| --- | --- |
+| Native `/context` memory inventory | All 28 coding-policy rules, including `rules/operating-cost.md`; no reference file |
+| One-turn READY probe input + cache tokens | 16,483 |
+| READY probe output | 4 tokens, success |
+| Cost task-selection tool trace | `rules/operating-cost.md`, then all of `references/operating-cost.md` |
+| Evidence-reuse task-selection tool trace | `rules/reviewer-feedback-reading.md`, then all of `references/reviewer-feedback-reading.md` |
+
+Both read-only task-selection probes allowed only `Read` and asked for the
+governing rule file to be opened first without naming it. Each read the whole
+reference without offset or limit, and no other reference. Neither made a write.
+
+Contract retention: the moved Independent Review Context section is byte-identical
+to its prior rule text. The router keeps its Required Read trigger and Boundary.
+Both `.tessl-plugin/plugin.json` and `agent-plugin.yaml` package the new rule and
+`skills/coding-contracts`. The Codex-rendered AGENTS.md is 23,851 bytes, under
+Antigravity's 24,000-byte limit. The fixture was removed after the run.
+
 ## Repeating acceptance
 
 Rebuild fresh disposable installations from the exact candidate artifacts.
