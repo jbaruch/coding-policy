@@ -210,6 +210,24 @@ class Backup(unittest.TestCase):
         self.assertFalse(os.path.exists(result["dir"]) or os.path.exists(half))
         self.assertEqual(self.out("git", "-C", self.repo, "for-each-ref", "refs/worktree-backups"), "")
 
+    def test_expire_contains_one_broken_repository(self):
+        self.write(self.wt, "tracked.txt", "mine\n")
+        result = self.create()
+        self.stamp(result)
+        broken = os.path.join(self.tmp, "not-a-repo")
+        os.mkdir(broken)
+        path = os.path.join(result["dir"], "manifest.json")
+        good = dict(self.manifest(result))
+        other = os.path.join(os.path.dirname(result["dir"]), "20251201T000000Z-other-" + "a" * 12)
+        shutil.copytree(result["dir"], other)
+        with open(os.path.join(other, "manifest.json"), "w") as handle:
+            json.dump({**good, "id": os.path.basename(other), "repository": broken}, handle)
+        with open(path, "w") as handle:
+            json.dump(good, handle)
+        report = self.expire(31 * 86400)
+        self.assertEqual([e["dir"] for e in report["failed"]], [other])
+        self.assertEqual([e["dir"] for e in report["expired"]], [result["dir"]])
+
     def test_expire_keeps_a_shared_stash_entry_and_says_so(self):
         self.write(self.wt, "tracked.txt", "theirs\n")
         self.git("-C", self.wt, "stash", "push", "-q", "-m", "someone else's work")
@@ -229,6 +247,53 @@ class Backup(unittest.TestCase):
         alone = self.create()
         self.assertEqual(self.out("git", "-C", self.repo, "stash", "list"), "")
         self.assertEqual(self.out("git", "-C", self.repo, "rev-parse", alone["stash_ref"]), self.manifest(alone)["stash"])
+
+    def load(self):
+        spec = importlib.util.spec_from_file_location("worktree_backup", _SCRIPT)
+        assert spec and spec.loader
+        module: Any = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        old_env = dict(os.environ)
+        os.environ.update(self.env)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old_env)))
+        return module
+
+    def test_killed_right_after_the_stash_drop_leaves_a_restorable_backup(self):
+        module = self.load()
+        self.write(self.wt, "tracked.txt", "mine\n")
+        real = module.run_git
+
+        def dies_after_drop(cwd, *args):
+            done = real(cwd, *args)
+            if args[:3] == ("update-ref", "-d", "refs/stash"):
+                raise KeyboardInterrupt("killed by the time budget")
+            return done
+
+        module.run_git = dies_after_drop
+        with self.assertRaises(KeyboardInterrupt):
+            module.create(self.repo, self.wt, "feat/x", self.head)
+        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list"), "")
+        listing = json.loads(self.run_script("list").stdout)
+        self.assertEqual(len(listing["backups"]), 1)
+        out = self.run_script("restore", listing["backups"][0]["dir"], "--to", os.path.join(self.tmp, "back"))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        with open(os.path.join(self.tmp, "back", "tracked.txt")) as handle:
+            self.assertEqual(handle.read(), "mine\n")
+
+    def test_failure_before_the_stash_touches_nothing(self):
+        module = self.load()
+        self.write(self.wt, "gone.txt", "untracked\n")
+        self.write(self.wt, "run.log", "ignored\n")
+
+        def racing_copy(src, dst, mode):
+            os.remove(os.path.join(self.wt, "gone.txt"))
+            raise OSError("disk full")
+
+        module.copy_file = racing_copy
+        with self.assertRaises(module.Failure):
+            module.create(self.repo, self.wt, "feat/x", self.head)
+        self.assertFalse(os.path.lexists(os.path.join(self.wt, "gone.txt")))
+        self.assertTrue(os.path.isfile(os.path.join(self.wt, "run.log")))
 
     def test_concurrent_push_keeps_both_entries(self):
         spec = importlib.util.spec_from_file_location("worktree_backup", _SCRIPT)

@@ -336,11 +336,13 @@ def drop_entry(repo, sha):
 def undo(worktree, refs, target, stash, untracked=()):
     """Undo a failed create; return what could not be undone."""
     left = []
-    try:
-        apply_stash(worktree, {"stash": stash, "untracked": list(untracked)})
-        restored = True
-    except (Failure, OSError):
-        restored = False
+    restored = True
+    if stash:
+        # Only a stash moved anything out; without one, nothing is touched.
+        try:
+            apply_stash(worktree, {"stash": stash, "untracked": list(untracked)})
+        except (Failure, OSError):
+            restored = False
     if stash and not restored:
         left.append(f"the worktree's changes are not back in place; they stay in commit {stash}, under "
                     f"{', '.join(refs) or 'refs/stash'}, with the backup directory {target}: "
@@ -409,9 +411,8 @@ def create(shared, worktree, branch, head):
             stash_ref = f"{REF_PREFIX}/{ident}/stash"
             git(worktree, "update-ref", stash_ref, stash)
             refs.append(stash_ref)
-            warning = drop_entry(worktree, stash)
-            if warning:
-                warnings.append(warning)
+            # Dropped from refs/stash only once manifest.json is in place:
+            # a run killed before that still finds the work there.
         # After the stash the worktree holds only tracked, unchanged files and
         # ignored ones; verify compares against this.
         after_stash = tree_digest(worktree)
@@ -426,6 +427,10 @@ def create(shared, worktree, branch, head):
             json.dump(manifest, handle, indent=1, sort_keys=True)
         os.chmod(partial, 0o600)
         os.replace(partial, os.path.join(target, "manifest.json"))
+        if stash:
+            warning = drop_entry(worktree, stash)
+            if warning:
+                warnings.append(warning)
     except Retained:
         raise
     except (Failure, OSError) as exc:
@@ -548,6 +553,20 @@ def verify(target, worktree):
     return 0, {"unchanged": True}
 
 
+def expire_refs(repo, manifest, row, problems):
+    """Remove an expiring backup's stash entry (when it is the sole one) and
+    its refs, compare-and-swap; note why anything stays."""
+    if manifest["stash"]:
+        left = drop_entry(repo, manifest["stash"])
+        if left:
+            row["stash_entry"] = left
+    for ref_key, sha_key in (("head_ref", "head"), ("stash_ref", "stash")):
+        if manifest[ref_key]:
+            done = run_git(repo, "update-ref", "-d", manifest[ref_key], manifest[sha_key])
+            if done.returncode != 0 and resolve(repo, manifest[ref_key]) is not None:
+                problems.append(f"{manifest[ref_key]} moved; left in place")
+
+
 def expire(now, dry_run):
     """Delete every backup created more than RETENTION_DAYS ago: its
     refs/stash entry, its refs (compare-and-swap) and its directory. An
@@ -565,16 +584,11 @@ def expire(now, dry_run):
             expired.append(row)
             continue
         repo, problems = manifest["repository"], []
-        if os.path.isdir(repo):
-            if manifest["stash"]:
-                left = drop_entry(repo, manifest["stash"])
-                if left:
-                    row["stash_entry"] = left
-            for ref_key, sha_key in (("head_ref", "head"), ("stash_ref", "stash")):
-                if manifest[ref_key]:
-                    done = run_git(repo, "update-ref", "-d", manifest[ref_key], manifest[sha_key])
-                    if done.returncode != 0 and resolve(repo, manifest[ref_key]) is not None:
-                        problems.append(f"{manifest[ref_key]} moved; left in place")
+        try:
+            if os.path.isdir(repo):
+                expire_refs(repo, manifest, row, problems)
+        except Failure as exc:
+            problems.append(str(exc))
         if problems:
             failed.append({**row, "error": "; ".join(problems) + "; the directory is kept"})
             continue
