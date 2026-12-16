@@ -1,3 +1,7 @@
+## 0.10.107 — 2026-12-16
+
+- feat(worktrees): keep worktrees needing review and explain the worktree root (#971)
+
 ## 0.10.106 — 2026-12-16
 
 - feat(worktrees): prove squash and rebase merges landed before pruning (#970)
