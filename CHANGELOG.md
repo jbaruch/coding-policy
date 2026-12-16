@@ -1,3 +1,7 @@
+## 0.10.106 — 2026-12-16
+
+- feat(worktrees): prove squash and rebase merges landed before pruning (#970)
+
 ## 0.10.105 — 2026-12-16
 
 - feat(jev): add route() to apply approved routing in the standard client (#968)
