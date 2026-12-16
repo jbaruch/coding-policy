@@ -457,8 +457,23 @@ network_failure() { # <exit> <shared> <git args...>
     "$*" "$rc" "$shared" "$*" > "$ERRFILE"
 }
 
+#: The worktree whose backup is in flight, and its backup directory once
+#: `create` returned: an interrupted run (the hook's time budget) puts that
+#: work back instead of leaving the worktree stripped.
+INFLIGHT_PATH=""
+INFLIGHT_BACKUP=""
+
 cleanup() {
   local f
+  if [[ -n "$INFLIGHT_PATH" ]]; then
+    if [[ -n "$INFLIGHT_BACKUP" ]] && python3 "$BACKUP_HELPER" reapply "$INFLIGHT_BACKUP" "$INFLIGHT_PATH" >/dev/null 2>&1; then
+      warn "interrupted while removing ${INFLIGHT_PATH}; its work is back in place and also in ${INFLIGHT_BACKUP}"
+    elif [[ -n "$INFLIGHT_BACKUP" ]]; then
+      warn "interrupted while removing ${INFLIGHT_PATH}, and putting its work back failed — run \`python3 ${BACKUP_HELPER} reapply ${INFLIGHT_BACKUP} ${INFLIGHT_PATH}\`"
+    else
+      warn "interrupted while backing up ${INFLIGHT_PATH}; if its changes are gone, they are in refs/stash tagged 'worktree-backup' — \`git -C ${INFLIGHT_PATH} stash list\`, then \`python3 ${BACKUP_HELPER} list\`"
+    fi
+  fi
   # An interrupted run still releases its own locks; the rows are gone with
   # the run, so each failure reaches stderr through `row`.
   if (( ${#LOCKED_BY_RUN[@]} )) && [[ -n "$WORKDIR" ]]; then unlock_run_locks; fi
@@ -1459,13 +1474,15 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
   root_holds "$path" "$branch" || return 0
   local saved="" brc=0
   if (( backup )); then
+    INFLIGHT_PATH="$path"; INFLIGHT_BACKUP=""
     saved="$(python3 "$BACKUP_HELPER" create "$shared" "$path" --branch "$branch" --head "$head" 2>"$ERRFILE")" || brc=$?
     case "$brc" in
       0) saved="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["dir"])' "$saved" 2>"$ERRFILE")" || {
            row failed "$path" "$branch" "the backup helper's result could not be read, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0; } ;;
-      3) row kept "$path" "$branch" backup-too-large "$head" "$saved"; return 0 ;;
-      *) row failed "$path" "$branch" "backing it up failed, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
+      3) INFLIGHT_PATH=""; row kept "$path" "$branch" backup-too-large "$head" "$saved"; return 0 ;;
+      *) INFLIGHT_PATH=""; row failed "$path" "$branch" "backing it up failed, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
     esac
+    INFLIGHT_BACKUP="$saved"
     # The backup moved the work out, leaving the worktree clean. A process
     # that started inside it since, or anything written since, keeps it:
     # the plain removal below refuses new changes, and the work goes back.
@@ -1486,6 +1503,7 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
       *) reason="the process probe could not run" ;;
     esac
     if [[ -n "$reason" ]]; then
+      INFLIGHT_PATH=""
       if python3 "$BACKUP_HELPER" reapply "$saved" "$path" >/dev/null 2>"$ERRFILE"; then
         row kept "$path" "$branch" changed; warn "kept ${path}: ${reason}; its work is back in place and also in ${saved}"
       else
@@ -1498,6 +1516,7 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
   fi
   # The removal happened: report it whatever the deletion does, so the JSON
   # matches the disk a retry would find (#405).
+  INFLIGHT_PATH=""; INFLIGHT_BACKUP=""
   row removed "$path" "$branch" "" "$tip" "$saved"
   [[ -n "$branch" ]] || return 0
   local rc=0

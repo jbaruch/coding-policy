@@ -545,16 +545,18 @@ main() {
   local li="$ROOT/late-ignored"
   add_wt "$SHARED" review/lateignored "$li"; printf 'mine\n' > "$li/mine" || die "write mine failed"
   printf '*.log\n' >> "$(git -C "$SHARED" rev-parse --path-format=absolute --git-common-dir)/info/exclude" || die "exclude failed"
-  mkdir -p "$TMP/shim2n" || die "mkdir shim2n failed"
-  # shellcheck disable=SC2016  # "$*" must expand in the shim, not here.
-  printf '#!/usr/bin/env bash\nset -euo pipefail\nif [[ "$*" == *"stash push"* ]]; then printf "late\\n" > %q; fi\nexec %q "$@"\n' \
-    "$li/late.log" "$real_git" > "$TMP/shim2n/git" || die "shim2n write failed"
-  chmod +x "$TMP/shim2n/git" || die "chmod shim2n failed"
+  # The process probe after the backup (its manifest exists) writes an
+  # ignored file: after verify's snapshot, before verify runs.
+  mkdir -p "$TMP/lsof2n" || die "mkdir lsof2n failed"
+  # shellcheck disable=SC2016  # "$@" must expand in the wrapper, not here.
+  printf '#!/usr/bin/env bash\nif [[ ! -e %q ]] && compgen -G %q >/dev/null; then printf "late\\n" > %q; fi\nexec %q "$@"\n' \
+    "$li/late.log" "$PRUNE_BACKUP_ROOT/lateignored-shared/*/manifest.json" "$li/late.log" "$PRUNE_LSOF" > "$TMP/lsof2n/lsof" || die "lsof2n write failed"
+  chmod +x "$TMP/lsof2n/lsof" || die "chmod lsof2n failed"
   RUN_SEQ=$((RUN_SEQ+1))
-  OUT="$(env WORKTREE_ROOT="$ROOT" PRUNE_IDLE_HOURS=0 PATH="$TMP/shim2n:$PATH" bash "$SCRIPT" "$SHARED" 2>"$TMP/err.$RUN_SEQ")"; RC=$?; ERRTEXT="$(cat "$TMP/err.$RUN_SEQ")"
+  OUT="$(env WORKTREE_ROOT="$ROOT" PRUNE_IDLE_HOURS=0 PRUNE_LSOF="$TMP/lsof2n/lsof" bash "$SCRIPT" "$SHARED" 2>"$TMP/err.$RUN_SEQ")"; RC=$?; ERRTEXT="$(cat "$TMP/err.$RUN_SEQ")"
   echo "2n. an ignored file written after the backup keeps the worktree, its work put back"
   if [[ "$(kept_reason "$li")" == changed ]] && [[ "$(cat "$li/mine")" == mine && "$(cat "$li/late.log")" == late ]] \
-    && [[ "$ERRTEXT" == *"ignored file"* ]]; then pass; else fail "late ignored: out=$OUT err=$ERRTEXT"; fi
+    && [[ "$ERRTEXT" == *"ignored files included"* ]]; then pass; else fail "late ignored: out=$OUT err=$ERRTEXT"; fi
 
   # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight

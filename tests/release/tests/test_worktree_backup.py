@@ -120,6 +120,15 @@ class Backup(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.wt, "secret-notes.txt")).st_mode), 0o600)
 
+    def test_verify_catches_git_invisible_changes(self):
+        self.write(self.wt, "notes.txt", "draft\n")
+        result = self.create()
+        os.makedirs(os.path.join(self.wt, "new-empty-dir"))
+        self.assertEqual(self.run_script("verify", result["dir"], self.wt).returncode, 4)
+        os.rmdir(os.path.join(self.wt, "new-empty-dir"))
+        os.chmod(os.path.join(self.wt, "tracked.txt"), 0o600)
+        self.assertEqual(self.run_script("verify", result["dir"], self.wt).returncode, 4)
+
     def test_private_and_empty_directories_survive_reapply(self):
         self.write(self.wt, "private/notes.txt", "mine\n")
         os.chmod(os.path.join(self.wt, "private"), 0o700)
@@ -157,7 +166,7 @@ class Backup(unittest.TestCase):
         manifest = self.manifest(result)
         for bad in ({"ignored": [{"path": "run.log", "mode": -1}]}, {"schema_version": True},
                     {"untracked": [{"path": ".", "mode": 0}]}, {"untracked": [{"path": "a\u0000b", "mode": 0}]},
-                    {"created": "2026-13-45T99:00:00Z"}, {"id": "not-an-id"}):
+                    {"created": "2026-13-45T99:00:00Z"}, {"created": "2026-1-1T1:2:3Z"}, {"id": "not-an-id"}):
             with self.subTest(bad=bad):
                 with open(path, "w") as handle:
                     json.dump({**manifest, **bad}, handle)

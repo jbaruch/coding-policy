@@ -11,9 +11,9 @@ answer per worktree, so it lives here (`rules/script-delegation.md`).
 --include-untracked` takes every staged, unstaged and untracked change out of
 the worktree into one commit in a single git operation, so nothing written
 before it is missed. The worktree is then clean. Right before removing it,
-the caller runs `verify`, which fails when anything was written since,
-ignored files included (compared by a digest of their paths, types, sizes,
-modes and mtimes taken before they were copied). The caller then removes it
+the caller runs `verify`, which fails when any entry changed since, ignored
+files, empty directories and permission-only changes included (compared by
+a digest of every entry's path, type, permission bits, size and mtime). The caller then removes it
 with a plain `git worktree remove`, which git also refuses for new changes.
 On either failure the caller runs `reapply`, which puts the work back.
 
@@ -28,7 +28,10 @@ $PRUNE_BACKUP_ROOT or ~/.worktree-backups and <id> is
                  "head": <sha>, "head_ref", "stash": <sha>|null,
                  "stash_ref": <ref>|null, "untracked": [{"path", "mode"}],
                  "ignored": [{"path", "mode"}], "ignored_skipped": <int>,
-                 "ignored_digest": <sha256 hex>}
+                 "tree_digest": <sha256 hex>}
+                 tree_digest covers every entry under the worktree but
+                 .git (path, type, permission bits, size, mtime), taken
+                 right after the stash; `verify` compares against it.
                  untracked lists every untracked directory (empty ones
                  included) and non-symlink file with its full permission
                  bits; the stash keeps only files, with git's 0644/0755, so
@@ -188,6 +191,26 @@ def untracked_dirs(worktree):
     return found
 
 
+def tree_digest(worktree):
+    """A digest of every entry under the worktree but its .git: path, type,
+    permission bits, size and mtime, for files, directories and symlinks
+    alike, so empty directories and permission-only changes count."""
+    digest = hashlib.sha256()
+    for current, dirs, files in os.walk(worktree, followlinks=False):
+        dirs.sort()
+        if current == worktree and ".git" in files:
+            files = [name for name in files if name != ".git"]
+        for name in sorted(dirs + files):
+            path = os.path.join(current, name)
+            try:
+                st = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            rel = os.path.relpath(path, worktree)
+            digest.update(f"{rel}\0{st.st_mode}\0{st.st_size}\0{st.st_mtime_ns}\n".encode("utf-8", "surrogateescape"))
+    return digest.hexdigest()
+
+
 def choose(worktree):
     """(untracked modes, ignored files to copy, skipped count), or the too-large refusal."""
     untracked = others(worktree, ignored=False)
@@ -296,9 +319,11 @@ def create(shared, worktree, branch, head):
         except Failure as exc:
             # The push may have moved the work out; nothing is undone, so it
             # stays findable under its tag.
-            raise Retained(f"{exc}; the work may now be only in refs/stash, tagged 'worktree-backup {ident}', "
-                           f"with HEAD under {head_ref}: find it with `git -C {worktree} stash list` "
-                           f"and apply it with `git -C {worktree} stash apply --index <entry>`") from exc
+            raise Retained(f"{exc}; nothing was undone. The work may now be only in refs/stash, tagged "
+                           f"'worktree-backup {ident}': find it with `git -C {worktree} stash list` and apply it with "
+                           f"`git -C {worktree} stash apply --index stash@{{<n>}}`. Also retained: HEAD under "
+                           f"{head_ref} and the backup directory {target} (no manifest). Once the work is back, "
+                           f"remove them with `git -C {worktree} update-ref -d {head_ref}` and `rm -r {target}`") from exc
         if pushed.returncode != 0:
             err = pushed.stderr.decode("utf-8", "replace").strip().splitlines()
             raise Failure(f"git stash push failed (exit {pushed.returncode}): {err[-1] if err else 'no message'}")
@@ -309,12 +334,15 @@ def create(shared, worktree, branch, head):
             refs.append(stash_ref)
             # Kept in refs/stash too: git has no compare-and-swap drop, and
             # dropping by index could delete another actor's entry.
+        # After the stash the worktree holds only tracked, unchanged files and
+        # ignored ones; verify compares against this.
+        after_stash = tree_digest(worktree)
         manifest = {"schema_version": SCHEMA_VERSION, "id": ident,
                     "created": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "repository": os.path.abspath(shared), "worktree": os.path.abspath(worktree),
                     "branch": branch or None, "head": resolved, "head_ref": head_ref, "stash": stash,
                     "stash_ref": stash_ref, "untracked": untracked_modes, "ignored": ignored,
-                    "ignored_skipped": skipped, "ignored_digest": snapshot}
+                    "ignored_skipped": skipped, "tree_digest": after_stash}
         partial = os.path.join(target, "manifest.json.tmp")
         with open(partial, "w", encoding="utf-8") as handle:
             json.dump(manifest, handle, indent=1, sort_keys=True)
@@ -324,8 +352,12 @@ def create(shared, worktree, branch, head):
         raise
     except (Failure, OSError) as exc:
         left = undo(worktree, refs, target, stash)
+        if stash and not left:
+            left.append(f"its stash entry stays in refs/stash, tagged 'worktree-backup {ident}' (the work is back in "
+                        f"place, so it is a duplicate): drop it with `git -C {worktree} stash drop stash@{{<n>}}` "
+                        f"after finding <n> with `git -C {worktree} stash list`")
         raise Failure(f"backup of {worktree} failed: {exc}; "
-                      + ("undone completely" if not left else "not fully undone: " + "; ".join(left))) from exc
+                      + ("undone completely" if not left else "undone except: " + "; ".join(left))) from exc
     for warning in warnings:
         print(f"worktree-backup: {warning}", file=sys.stderr)
     return 0, {"status": "created", "dir": target, "id": ident, "head_ref": head_ref, "stash_ref": stash_ref,
@@ -368,6 +400,8 @@ def load_manifest(target):
         return True
 
     def timestamp(v):
+        if not isinstance(v, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", v):
+            return False
         try:
             datetime.datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ")
         except (TypeError, ValueError):
@@ -387,7 +421,7 @@ def load_manifest(target):
         "untracked": entries,
         "ignored": entries,
         "ignored_skipped": lambda v: type(v) is int and v >= 0,
-        "ignored_digest": lambda v: isinstance(v, str) and bool(re.fullmatch(r"[0-9a-f]{64}", v)),
+        "tree_digest": lambda v: isinstance(v, str) and bool(re.fullmatch(r"[0-9a-f]{64}", v)),
     }
     bad = [key for key, ok in checks.items() if not ok(manifest.get(key))]
     if bad or (manifest["stash"] is None) != (manifest["stash_ref"] is None):
@@ -428,13 +462,11 @@ def reapply(target, worktree):
 
 
 def verify(target, worktree):
-    """Exit 4 unless the worktree is clean and its ignored files are as backed up."""
+    """Exit 4 unless every entry of the worktree is as it was right after the backup."""
     manifest = load_manifest(target)
-    status = git(worktree, "status", "--porcelain", "--untracked-files=all")
-    if status.strip():
-        return 4, {"unchanged": False, "why": "it has new changes since the backup"}
-    if ignored_digest(worktree) != manifest["ignored_digest"]:
-        return 4, {"unchanged": False, "why": "an ignored file was added, removed or written since the backup"}
+    if tree_digest(worktree) != manifest["tree_digest"]:
+        return 4, {"unchanged": False,
+                   "why": "a file, directory or permission changed since the backup, ignored files included"}
     return 0, {"unchanged": True}
 
 
