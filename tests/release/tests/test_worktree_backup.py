@@ -56,31 +56,49 @@ class Backup(unittest.TestCase):
         self.assertEqual(out.returncode, expect, out.stderr)
         return json.loads(out.stdout)
 
-    def test_backup_holds_changes_untracked_and_small_ignored_files(self):
+    def manifest(self, result):
+        with open(os.path.join(result["dir"], "manifest.json")) as handle:
+            return json.load(handle)
+
+    def test_backup_moves_the_work_out_and_keeps_it(self):
         self.git("-C", self.wt, "commit", "-q", "--allow-empty", "-m", "a commit only this worktree holds")
         self.head = self.out("git", "-C", self.wt, "rev-parse", "HEAD")
         self.write(self.wt, "tracked.txt", "two\n")
         self.write(self.wt, "notes/new.txt", "draft\n")
+        self.write(self.wt, "run.sh", "#!/bin/sh\n")
+        os.chmod(os.path.join(self.wt, "run.sh"), 0o755)
         self.write(self.wt, "run.log", "small\n")
+        os.chmod(os.path.join(self.wt, "run.log"), 0o640)
         self.write(self.wt, "big.log", "x" * (65 * 1024))
         self.write(self.wt, "node_modules/pkg/index.log", "dep\n")
-        os.symlink("/nonexistent/target", os.path.join(self.wt, "link"))
         result = self.create()
-        self.assertEqual(result["status"], "created")
-        with open(os.path.join(result["dir"], "manifest.json")) as handle:
-            manifest = json.load(handle)
-        self.assertEqual(sorted(manifest["files"]), ["link", "notes/new.txt", "run.log"])
+        manifest = self.manifest(result)
+        self.assertEqual(manifest["schema_version"], 1)
+        self.assertEqual(manifest["ignored"], [{"path": "run.log", "mode": 0o640}])
         self.assertEqual(manifest["ignored_skipped"], 2)
         self.assertEqual(stat.S_IMODE(os.stat(result["dir"]).st_mode), 0o700)
-        self.assertTrue(os.path.islink(os.path.join(result["dir"], "files", "link")))
         self.assertEqual(self.out("git", "-C", self.repo, "rev-parse", result["head_ref"]), self.head)
         self.assertEqual(self.out("git", "-C", self.repo, "show", f"{result['stash_ref']}:tracked.txt"), "two")
+        self.assertEqual(self.out("git", "-C", self.repo, "show", f"{result['stash_ref']}^3:notes/new.txt"), "draft")
+        self.assertIn("100755", self.out("git", "-C", self.repo, "ls-tree", f"{result['stash_ref']}^3", "run.sh"))
         self.assertEqual(self.out("git", "-C", self.repo, "stash", "list"), "")
-        self.assertEqual(self.out("git", "-C", self.wt, "status", "--porcelain", "--", "tracked.txt"), "M tracked.txt")
+        self.assertEqual(self.out("git", "-C", self.wt, "status", "--porcelain"), "")
 
-    def test_restore_brings_everything_back(self):
+    def test_reapply_puts_the_work_back(self):
         self.write(self.wt, "tracked.txt", "two\n")
         self.write(self.wt, "notes/new.txt", "draft\n")
+        result = self.create()
+        out = self.run_script("reapply", result["dir"], self.wt)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(sorted(line.strip() for line in self.out("git", "-C", self.wt, "status", "--porcelain").splitlines()),
+                         ["?? notes/", "M tracked.txt"])
+
+    def test_restore_brings_everything_back_with_modes(self):
+        self.write(self.wt, "tracked.txt", "two\n")
+        self.write(self.wt, "run.sh", "#!/bin/sh\n")
+        os.chmod(os.path.join(self.wt, "run.sh"), 0o755)
+        self.write(self.wt, "run.log", "small\n")
+        os.chmod(os.path.join(self.wt, "run.log"), 0o640)
         result = self.create()
         self.git("-C", self.repo, "worktree", "remove", "--force", self.wt)
         self.git("-C", self.repo, "branch", "-D", "feat/x")
@@ -88,9 +106,33 @@ class Backup(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         restored = json.loads(out.stdout)
         self.assertEqual((restored["restored"], restored["branch"], restored["stash_applied"]), (self.wt, "feat/x", True))
-        for rel, text in (("tracked.txt", "two\n"), ("notes/new.txt", "draft\n")):
-            with open(os.path.join(self.wt, rel)) as handle:
-                self.assertEqual(handle.read(), text)
+        with open(os.path.join(self.wt, "tracked.txt")) as handle:
+            self.assertEqual(handle.read(), "two\n")
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.wt, "run.sh")).st_mode) & 0o111, 0o111)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.wt, "run.log")).st_mode), 0o640)
+
+    def test_restore_refuses_a_moved_ref(self):
+        self.write(self.wt, "tracked.txt", "two\n")
+        result = self.create()
+        self.git("-C", self.repo, "worktree", "remove", "--force", self.wt)
+        self.git("-C", self.repo, "update-ref", result["head_ref"], "main")
+        self.git("-C", self.repo, "commit", "-q", "--allow-empty", "-m", "moves main")
+        self.git("-C", self.repo, "update-ref", result["head_ref"], "main")
+        out = self.run_script("restore", result["dir"])
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("not the recorded", out.stderr)
+        self.assertFalse(os.path.exists(self.wt))
+
+    def test_malformed_manifest_is_refused_and_listed(self):
+        result = self.create()
+        with open(os.path.join(result["dir"], "manifest.json"), "w") as handle:
+            handle.write("{not json")
+        out = self.run_script("restore", result["dir"])
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("not valid JSON", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+        listing = json.loads(self.run_script("list").stdout)
+        self.assertEqual([i["dir"] for i in listing["invalid"]], [result["dir"]])
 
     def test_restore_refuses_an_occupied_path(self):
         result = self.create()
@@ -104,14 +146,15 @@ class Backup(unittest.TestCase):
         self.assertEqual(result["status"], "too-large")
         self.assertFalse(os.path.exists(self.root))
         self.assertEqual(self.out("git", "-C", self.repo, "for-each-ref", "refs/worktree-backups"), "")
+        self.assertEqual(self.out("git", "-C", self.wt, "status", "--porcelain"), "?? huge.bin")
 
-    def test_list_reports_complete_and_incomplete(self):
+    def test_list_reports_complete_and_invalid(self):
         result = self.create()
         os.makedirs(os.path.join(self.root, "repo", "half-done"))
         out = self.run_script("list")
         listing = json.loads(out.stdout)
         self.assertEqual([b["dir"] for b in listing["backups"]], [result["dir"]])
-        self.assertEqual(listing["incomplete"], [os.path.join(self.root, "repo", "half-done")])
+        self.assertEqual([i["dir"] for i in listing["invalid"]], [os.path.join(self.root, "repo", "half-done")])
 
     def test_cloud_worktree_is_refused(self):
         cloud = os.path.join(self.tmp, "home", "Library", "Mobile Documents")

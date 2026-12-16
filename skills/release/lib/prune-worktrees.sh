@@ -27,13 +27,18 @@
 #     refuses a tree that turned dirty. A dirty one, or one proven only by
 #     landed-proof (its commits exist only here), is first backed up by
 #     `../worktree-backup.py create` (contract in its docstring: a stash
-#     commit and HEAD kept under refs/worktree-backups/, untracked and small
-#     ignored files copied to a 0700 directory, `list` and `restore`
-#     commands). The removal then re-runs the recheck below, so nothing
-#     written during the backup is lost, and only then uses
-#     `git worktree remove --force`. A backup the helper refuses as too large
-#     keeps the worktree (`backup-too-large`); a failed backup keeps it as a
-#     failure.
+#     commit holding staged, unstaged and untracked changes and HEAD kept
+#     under refs/worktree-backups/, small ignored files copied to a 0700
+#     directory, `list` and `restore`
+#     commands). The backup moves the work out with one `git stash push
+#     --include-untracked`, leaving the worktree clean; the removal is then
+#     a plain `git worktree remove`, never forced, after a fresh process
+#     probe. If git refuses (something was written since) or a process is
+#     inside, `worktree-backup.py reapply` puts the work back and the
+#     worktree is kept (`changed`). A backup the helper refuses as too large
+#     keeps the worktree untouched (`backup-too-large`); a failed backup
+#     keeps it as a failure. Without the backup helper, a dirty worktree is
+#     kept as `dirty` and one proven only by landed-proof as `unpushed`.
 #   * KEPT and reported as `dirty` (with its changed-file count) or `unpushed`
 #     (with the count of commits no origin branch holds) when idle but holding
 #     work that exists nowhere else: uncommitted work whose commits origin
@@ -1414,9 +1419,17 @@ decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detac
   esac
   # Work only this worktree holds: uncommitted changes, or a HEAD that
   # landed by squash or rebase and so exists only here.
+  # Without the backup helper, a HEAD only this worktree holds stays.
+  if [[ "$mode" == landed && -z "$BACKUP_HELPER" ]]; then
+    local only_here
+    if ! only_here="$(unpushed_count "$shared" "$head")"; then
+      row failed "$path" "$branch" "cannot count its unpushed commits: $(tr '\n' ' ' < "$ERRFILE")"; return 0
+    fi
+    row kept "$path" "$branch" unpushed "$head" "${only_here} ${age}"; return 0
+  fi
   local backup=0
   if [[ -n "$BACKUP_HELPER" ]] && { (( dirty )) || [[ "$mode" == landed ]]; }; then backup=1; fi
-  remove_worktree "$shared" "$dry" "$path" "$branch" "$tip" "$mode" "$head" "$db" "$wt_id" "$backup" "$state"
+  remove_worktree "$shared" "$dry" "$path" "$branch" "$tip" "$mode" "$head" "$db" "$wt_id" "$backup"
   return 0
 }
 
@@ -1432,8 +1445,8 @@ unpushed_count() { # <shared> <commit>
 # refuses a tree that turned dirty), then delete its branch at <tip> once
 # origin is proven, again, to hold it: the removal takes time, and a
 # force-push inside it would leave the branch the last ref to its commits.
-remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <default> <identity-when-judged> <backup 0|1> <state-when-judged>
-  local shared="$1" dry="$2" path="$3" branch="$4" tip="$5" mode="$6" head="$7" db="$8" wt_id="$9" backup="${10}" state="${11}" now_id
+remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <default> <identity-when-judged> <backup 0|1>
+  local shared="$1" dry="$2" path="$3" branch="$4" tip="$5" mode="$6" head="$7" db="$8" wt_id="$9" backup="${10}" now_id
   # The per-path proof, inside the root or outside it: still the directory
   # that was judged.
   if ! now_id="$(root_identity "$path")" || [[ "$now_id" != "$wt_id" ]]; then
@@ -1444,7 +1457,6 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
   fi
   root_holds "$path" "$branch" || return 0
   local saved="" brc=0
-  local -a force=()
   if (( backup )); then
     saved="$(python3 "$BACKUP_HELPER" create "$shared" "$path" --branch "$branch" --head "$head" 2>"$ERRFILE")" || brc=$?
     case "$brc" in
@@ -1453,16 +1465,27 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
       3) row kept "$path" "$branch" backup-too-large "$head" "$saved"; return 0 ;;
       *) row failed "$path" "$branch" "backing it up failed, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
     esac
-    # The backup took time: anything written meanwhile is not in it.
-    if ! recheck "$shared" "$path" "$branch" "$state" "$IDLE_HOURS"; then
-      row kept "$path" "$branch" changed; warn "kept ${path}: ${RECHECK_WHY}; its backup at ${saved} stays"; return 0
+    # The backup moved the work out, leaving the worktree clean. A process
+    # that started inside it since, or anything written since, keeps it:
+    # the plain removal below refuses new changes, and the work goes back.
+    local reason=""
+    reprobe
+    rc=0; in_use "$path" || rc=$?
+    case "$rc" in
+      1) if ! git -C "$shared" worktree remove "$path" 2>"$ERRFILE"; then reason="git worktree remove refused it: $(tr '\n' ' ' < "$ERRFILE")"; fi ;;
+      0) reason="a process is now working inside it" ;;
+      *) reason="the process probe could not run" ;;
+    esac
+    if [[ -n "$reason" ]]; then
+      if python3 "$BACKUP_HELPER" reapply "$saved" "$path" >/dev/null 2>"$ERRFILE"; then
+        row kept "$path" "$branch" changed; warn "kept ${path}: ${reason}; its work is back in place and also in ${saved}"
+      else
+        row failed "$path" "$branch" "kept: ${reason}, and putting its work back failed: $(tr '\n' ' ' < "$ERRFILE") — the work is in ${saved}; run \`python3 ${BACKUP_HELPER} reapply ${saved} ${path}\`"
+      fi
+      return 0
     fi
-    # Proven idle and unchanged since the backup: --force only lets git
-    # remove the untracked and modified files the backup now holds.
-    force=(--force)
-  fi
-  if ! git -C "$shared" worktree remove "${force[@]+"${force[@]}"}" "$path" 2>"$ERRFILE"; then
-    row failed "$path" "$branch" "git worktree remove failed: $(tr '\n' ' ' < "$ERRFILE")${saved:+ (its backup is at ${saved})}"; return 0
+  elif ! git -C "$shared" worktree remove "$path" 2>"$ERRFILE"; then
+    row failed "$path" "$branch" "git worktree remove failed: $(tr '\n' ' ' < "$ERRFILE")"; return 0
   fi
   # The removal happened: report it whatever the deletion does, so the JSON
   # matches the disk a retry would find (#405).

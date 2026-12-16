@@ -25,6 +25,7 @@
 #  2j-2l. Backups          -> a dry run plans without writing; untracked files
 #                             past the helper's limits keep the worktree; a
 #                             backup restores the worktree and its files.
+#     2m. Late write        -> git refuses the plain removal; the work goes back.
 #   3. Unpushed, idle      -> kept, reason unpushed; branch survives.
 #   4. Dirty (untracked)   -> merged: backed up, then removed.
 #   5. Dirty (modified)    -> merged: stashed into the backup, then removed.
@@ -313,6 +314,13 @@ start_sleeper() { # <dir>
 }
 
 kept_field() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((r.get(sys.argv[2], "") for r in d["worktrees_kept"] if r["path"]==sys.argv[1]), ""))' "$1" "$2" <<<"$OUT"; }
+# 0 when the backup at <dir> holds untracked <file> in its stash commit.
+backup_has_untracked() { # <shared> <dir> <file>
+  local ref
+  ref="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stash_ref"] or "")' "$2/manifest.json" 2>/dev/null)" || return 1
+  [[ -n "$ref" ]] && git -C "$1" cat-file -e "${ref}^3:$3" 2>/dev/null
+}
+dir_mode() { python3 -c 'import os,stat,sys; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode))[2:])' "$1"; }
 removed_backup() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((r.get("backup") or "" for r in d["worktrees_removed"] if r["path"]==sys.argv[1]), ""))' "$1" <<<"$OUT"; }
 removed_head() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((r["head"] for r in d["worktrees_removed"] if r["path"]==sys.argv[1]), ""))' "$1" <<<"$OUT"; }
 released_paths() { python3 -c 'import json,sys; print("\n".join(r["path"] for r in json.load(sys.stdin)["locks_released"]))' <<<"$OUT"; }
@@ -410,8 +418,8 @@ main() {
   local bk4 bk5
   bk4="$(removed_backup "$ROOT/one-untracked")"; bk5="$(removed_backup "$ROOT/one-modified")"
   echo "4. an untracked file in a merged worktree is backed up, then the worktree removed, even with status.showUntrackedFiles=no"
-  if [[ -n "$bk4" && -f "$bk4/files/scratch" && -f "$bk4/manifest.json" ]] && ! listed "$SHARED" "$ROOT/one-untracked" \
-    && [[ "$(stat -f %Lp "$bk4")" == 700 ]]; then pass; else fail "untracked backup: out=$OUT err=$ERRTEXT"; fi
+  if [[ -n "$bk4" && -f "$bk4/manifest.json" ]] && backup_has_untracked "$SHARED" "$bk4" scratch && ! listed "$SHARED" "$ROOT/one-untracked" \
+    && [[ "$(dir_mode "$bk4")" == 700 ]]; then pass; else fail "untracked backup: out=$OUT err=$ERRTEXT"; fi
   echo "5. a modified file in a merged worktree is stashed into the backup, then the worktree removed"
   if [[ -n "$bk5" ]] && ! listed "$SHARED" "$ROOT/one-modified" \
     && [[ "$(git -C "$SHARED" show "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stash_ref"])' "$bk5/manifest.json"):f")" == changed ]] \
@@ -516,6 +524,21 @@ main() {
   if [[ -n "$bk2l" ]] && quiet "restore failed" python3 "$(dirname "$SCRIPT")/../worktree-backup.py" restore "$bk2l" \
     && [[ "$(cat "$ROOT/backups-dry/note")" == note ]] && listed "$SHARED" "$ROOT/backups-dry"; then pass; else fail "restore: bk=$bk2l out=$OUT err=$ERRTEXT"; fi
 
+  # --- 2m. a write between the backup and the removal: git refuses, the work goes back.
+  mk_repo latewrite
+  local lw="$ROOT/late-wt"
+  add_wt "$SHARED" review/late "$lw"; printf 'mine\n' > "$lw/mine" || die "write mine failed"
+  mkdir -p "$TMP/shim2m" || die "mkdir shim2m failed"
+  # shellcheck disable=SC2016  # "$*" must expand in the shim, not here.
+  printf '#!/usr/bin/env bash\nset -euo pipefail\nif [[ "$*" == *"worktree remove"* ]]; then printf "late\\n" > %q; fi\nexec %q "$@"\n' \
+    "$lw/late" "$real_git" > "$TMP/shim2m/git" || die "shim2m write failed"
+  chmod +x "$TMP/shim2m/git" || die "chmod shim2m failed"
+  RUN_SEQ=$((RUN_SEQ+1))
+  OUT="$(env WORKTREE_ROOT="$ROOT" PRUNE_IDLE_HOURS=0 PATH="$TMP/shim2m:$PATH" bash "$SCRIPT" "$SHARED" 2>"$TMP/err.$RUN_SEQ")"; RC=$?; ERRTEXT="$(cat "$TMP/err.$RUN_SEQ")"
+  echo "2m. a file written after the backup makes git refuse the removal; the backed-up work is put back and the worktree kept"
+  if [[ "$(kept_reason "$lw")" == changed ]] && listed "$SHARED" "$lw" && [[ "$(cat "$lw/mine")" == mine && "$(cat "$lw/late")" == late ]] \
+    && [[ "$ERRTEXT" == *"its work is back in place"* ]]; then pass; else fail "late write: out=$OUT err=$ERRTEXT"; fi
+
   # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight
   quiet "outside add failed" git -C "$SHARED" worktree add -q -b review/outside "$TMP/eight-outside" origin/main
@@ -525,7 +548,7 @@ main() {
   echo "8. merged worktrees outside the root are removed, a dirty one after its backup"
   if (( RC == 0 )) && grep -qxF "$TMP/eight-outside" <<<"$(removed_paths)" && ! listed "$SHARED" "$TMP/eight-outside" \
     && ! has_branch "$SHARED" review/outside \
-    && [[ -f "$(removed_backup "$TMP/eight-dirty")/files/scratch" ]] && ! listed "$SHARED" "$TMP/eight-dirty"; then
+    && backup_has_untracked "$SHARED" "$(removed_backup "$TMP/eight-dirty")" scratch && ! listed "$SHARED" "$TMP/eight-dirty"; then
     pass; else fail "outside root: rc=$RC out=$OUT err=$ERRTEXT"; fi
 
   # --- 11. dry run.
@@ -1580,7 +1603,7 @@ SHIM
   echo "98. a dead holder's lock is released and the worktree judged; a live holder's and a free-text lock stay"
   if (( RC == 0 )) && ! listed "$SHARED" "$ROOT/dead98" && ! has_branch "$SHARED" feat/dead98 \
     && [[ "$(released_paths | sort | tr '\n' ' ')" == "$ROOT/dead98 $ROOT/dirty98 " ]] \
-    && [[ -f "$(removed_backup "$ROOT/dirty98")/files/scratch" ]] && ! listed "$SHARED" "$ROOT/dirty98" \
+    && backup_has_untracked "$SHARED" "$(removed_backup "$ROOT/dirty98")" scratch && ! listed "$SHARED" "$ROOT/dirty98" \
     && [[ "$live98_lock" == "locked:coding-policy-holder/v1 pid=$$ start="* ]] \
     && [[ "$(lock_of "$SHARED" "$ROOT/live98")" == "$live98_lock" ]] && [[ "$(kept_reason "$ROOT/live98")" == locked ]] \
     && [[ "$(lock_of "$SHARED" "$ROOT/free98")" == "locked:factory-98-writer-ab12" ]] && [[ "$(kept_reason "$ROOT/free98")" == locked ]]; then
