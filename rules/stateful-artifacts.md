@@ -11,6 +11,6 @@ alwaysApply: true
 ## Boundary
 
 - Give cross-run state an owner and a documented, versioned format.
-- Use the existing reader contract for ordinary reads. Do not re-audit the format on each read.
+- Use the existing reader contract for ordinary reads without re-auditing the format.
 - Verify recalled state against its live source.
 - Only the owner migrates.

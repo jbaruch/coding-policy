@@ -6,7 +6,7 @@ alwaysApply: true
 
 ## Commit Messages
 
-- **Imperative mood** in the subject line: "Add feature", not "Added feature" or "Adds feature"
+- **Imperative mood** in the subject line: "Add feature", not "Added" or "Adds"
 - Subject line ~50 characters; hard limit at 72
 - Body explains **why**, not what
 - Separate subject from body with a blank line
@@ -15,7 +15,7 @@ alwaysApply: true
 
 - Each commit represents one logical change
 - Don't mix refactors with features, formatting with functional changes, or dependency updates with code changes
-- If you need to refactor before implementing, that's a separate commit
+- A refactor before implementing is a separate commit
 - Reformatting goes in a dedicated commit before or after the functional change
 
 ## Pull Requests

@@ -21,8 +21,7 @@ alwaysApply: true
 ## Document Configuration
 
 - List required variables in `.env.example` with placeholders, purpose and source.
-- Link hosted-CI secret settings in its header.
-- Use the GitHub `https://github.com/<owner>/<repo>/settings/secrets/actions` or GitLab `https://gitlab.com/<group>/<project>/-/settings/ci_cd` deep link as applicable.
+- Link hosted-CI secret settings in its header: GitHub `https://github.com/<owner>/<repo>/settings/secrets/actions` or GitLab `https://gitlab.com/<group>/<project>/-/settings/ci_cd`.
 
 ## Pre-commit
 
