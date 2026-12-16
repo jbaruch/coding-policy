@@ -466,10 +466,12 @@ INFLIGHT_BACKUP=""
 cleanup() {
   local f
   if [[ -n "$INFLIGHT_PATH" ]]; then
-    if [[ -n "$INFLIGHT_BACKUP" ]] && python3 "$BACKUP_HELPER" reapply "$INFLIGHT_BACKUP" "$INFLIGHT_PATH" >/dev/null 2>&1; then
+    if [[ -n "$INFLIGHT_BACKUP" && -e "$INFLIGHT_PATH" ]] && python3 "$BACKUP_HELPER" reapply "$INFLIGHT_BACKUP" "$INFLIGHT_PATH" >/dev/null 2>&1; then
       warn "interrupted while removing ${INFLIGHT_PATH}; its work is back in place and also in ${INFLIGHT_BACKUP}"
+    elif [[ -n "$INFLIGHT_BACKUP" && ! -e "$INFLIGHT_PATH" ]]; then
+      warn "interrupted just after removing ${INFLIGHT_PATH}; its work is in ${INFLIGHT_BACKUP} — \`python3 ${BACKUP_HELPER} restore ${INFLIGHT_BACKUP}\` brings it back"
     elif [[ -n "$INFLIGHT_BACKUP" ]]; then
-      warn "interrupted while removing ${INFLIGHT_PATH}, and putting its work back failed — run \`python3 ${BACKUP_HELPER} reapply ${INFLIGHT_BACKUP} ${INFLIGHT_PATH}\`"
+      warn "interrupted while removing ${INFLIGHT_PATH}, and putting its work back failed; the work is in ${INFLIGHT_BACKUP} — inspect \`git -C ${INFLIGHT_PATH} status\`, then run \`python3 ${BACKUP_HELPER} reapply ${INFLIGHT_BACKUP} ${INFLIGHT_PATH}\`"
     else
       warn "interrupted while backing up ${INFLIGHT_PATH}; if its changes are gone, they are in refs/stash tagged 'worktree-backup' — \`git -C ${INFLIGHT_PATH} stash list\`, then \`python3 ${BACKUP_HELPER} list\`"
     fi

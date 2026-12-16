@@ -53,9 +53,15 @@ UNTRACKED_FILES, or nothing is changed and `create` exits 3, so the caller
 keeps the worktree. Ignored files are reproducible by the ignore's own claim:
 only regular files or symlinks up to IGNORED_FILE_BYTES, outside CACHE_DIRS,
 up to IGNORED_FILES and IGNORED_BYTES in all, are copied; the rest are
-counted in ignored_skipped. A worktree or backup root inside cloud-synced
+counted in ignored_skipped. Git never lists sockets, FIFOs or devices, so
+none is copied. A worktree or backup root inside cloud-synced
 storage (~/Library/CloudStorage, ~/Library/Mobile Documents), by its
 resolved path, is refused.
+
+Nothing expires a backup. `list` shows them; once one is no longer needed,
+delete its directory and its refs (`git update-ref -d
+refs/worktree-backups/<id>/head`, and `.../stash` when present) and drop its
+tagged refs/stash entry.
 
 Contract:
   argv  : create <shared> <worktree> [--branch <name>] --head <sha>
