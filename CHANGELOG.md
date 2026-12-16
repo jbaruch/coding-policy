@@ -1,3 +1,7 @@
+## 0.10.105 — 2026-12-16
+
+- feat(jev): add route() to apply approved routing in the standard client (#968)
+
 ## 0.10.104 — 2026-12-15
 
 - feat(policy): add an always-on operating-cost rule (#967)
