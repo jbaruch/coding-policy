@@ -1058,7 +1058,9 @@ proof_holds() { # <shared> <mode> <tip> <head> <default>
 CLOUD_DIRS=("$HOME/Library/CloudStorage" "$HOME/Library/Mobile Documents")
 
 # Echo `cloud-storage` when <path> resolves inside CLOUD_DIRS, else nothing.
-# Runs before anything walks the worktree. Returns 1 on a tool failure.
+# The worktree inventory runs it on each resolved path before the stale-lock
+# judgment and `decide_worktree`, so nothing reads a cloud worktree. Returns 1
+# on a tool failure.
 in_cloud_storage() { # <path>
   python3 - "$1" "${CLOUD_DIRS[@]}" 2>"$ERRFILE" <<'PY'
 import os
@@ -1281,13 +1283,6 @@ decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detac
   fi
   if [[ -n "$branch" && "$branch" == "$db" ]]; then
     row kept "$path" "$branch" default-branch; return 0
-  fi
-  local cloud
-  if ! cloud="$(in_cloud_storage "$path")"; then
-    row failed "$path" "$branch" "cannot resolve the worktree path, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0
-  fi
-  if [[ -n "$cloud" ]]; then
-    row kept "$path" "$branch" "$cloud"; return 0
   fi
   # The directory as judged: re-proven immediately before any removal.
   local wt_id
@@ -1725,6 +1720,22 @@ main() {
         fi
       fi
       if [[ -n "$branch" ]]; then seen_branches+=("$branch"); fi
+      # Cloud-synced storage is classified before anything reads the
+      # worktree: the stale-lock judgment and every check below walk it.
+      if (( stanza > 1 )) && [[ "$real" != "$abs_shared" ]]; then
+        local cloud="" crc=0
+        cloud="$(in_cloud_storage "$real")" || crc=$?
+        if (( crc != 0 )) || [[ -n "$cloud" ]]; then
+          if (( crc != 0 )); then
+            row failed "$real" "$branch" "cannot tell whether it is in cloud-synced storage, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"
+          else
+            row kept "$real" "$branch" cloud-storage
+          fi
+          if (( ! locked )); then live_paths+=("$path"); fi
+          path=""; branch=""; detached=0; locked=0; lock_reason=""; git_prunable=0
+          return 0
+        fi
+      fi
       if (( locked && stanza > 1 )) && [[ "$real" != "$abs_shared" ]] \
         && release_stale_lock "$shared" "$db" "$dry" "$path" "$real" "$branch" "$lock_reason"; then
         locked=0; lock_reason=""

@@ -457,6 +457,8 @@ main() {
   local fakehome="$TMP/guards-home"
   mkdir -p "$fakehome/Library/Mobile Documents" || die "mkdir fake iCloud failed"
   quiet "cloud worktree add failed" git -C "$SHARED" worktree add -q -b review/cloud "$fakehome/Library/Mobile Documents/wt" origin/main
+  quiet "locked cloud worktree add failed" git -C "$SHARED" worktree add -q -b review/cloud-locked "$fakehome/Library/Mobile Documents/locked" origin/main
+  quiet "lock cloud worktree failed" git -C "$SHARED" worktree lock --reason "held elsewhere" "$fakehome/Library/Mobile Documents/locked"
   # A registered path that became a symlink into iCloud after it was added;
   # git lists it by its resolved path.
   quiet "linked worktree add failed" git -C "$SHARED" worktree add -q -b review/linked "$ROOT/guards-link" origin/main
@@ -471,10 +473,10 @@ main() {
   if [[ "$(kept_reason "$ROOT/guards-env")" == credential-files ]] && [[ -f "$ROOT/guards-env/.env" ]]; then pass; else fail "env: out=$OUT"; fi
   echo "2h. an ignored .env.example alone does not keep the worktree"
   if [[ "$(removed_paths)" == *"$ROOT/guards-template"* ]]; then pass; else fail "template: out=$OUT"; fi
-  echo "2i. worktrees inside iCloud, directly or through a symlink, are kept as cloud-storage and untouched"
+  echo "2i. worktrees inside iCloud, directly, through a symlink or locked, are classified cloud-storage first and untouched"
   if [[ "$(kept_reason "$fakehome/Library/Mobile Documents/wt")" == cloud-storage && "$(kept_reason "$fakehome/Library/Mobile Documents/moved")" == cloud-storage ]] \
     && [[ -d "$fakehome/Library/Mobile Documents/wt" && -d "$fakehome/Library/Mobile Documents/moved" ]] && has_branch "$SHARED" review/cloud \
-    && has_branch "$SHARED" review/linked; then pass; else fail "cloud: out=$OUT err=$ERRTEXT"; fi
+    && has_branch "$SHARED" review/linked && [[ "$(kept_reason "$fakehome/Library/Mobile Documents/locked")" == cloud-storage ]]; then pass; else fail "cloud: out=$OUT err=$ERRTEXT"; fi
 
   # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight

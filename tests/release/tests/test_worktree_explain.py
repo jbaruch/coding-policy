@@ -89,6 +89,26 @@ class Explain(unittest.TestCase):
         self.assertIn("cloud-synced", entries["link"]["what"])
         self.assertNotIn("names", entries["link"])
 
+    def test_broken_worktree_is_unreadable_and_the_rest_still_described(self):
+        broken = os.path.join(self.root, "broken")
+        self.git("-C", self.repo, "worktree", "add", "-q", "-b", "feat/broken", broken)
+        self.git("-C", self.repo, "worktree", "add", "-q", "-b", "feat/fine", os.path.join(self.root, "fine"))
+        with open(os.path.join(self.repo, ".git", "worktrees", "broken", "HEAD"), "w") as handle:
+            handle.write("garbage\n")
+        entries = self.entries()
+        self.assertEqual(entries["broken"]["kind"], "unreadable")
+        self.assertIn("git rev-parse failed", entries["broken"]["what"])
+        self.assertEqual(entries["fine"]["kind"], "worktree")
+
+    def test_missing_git_is_a_precondition(self):
+        bare_path = os.path.join(self.tmp, "nogit")
+        os.mkdir(bare_path)
+        out = subprocess.run([sys.executable, _SCRIPT, self.root], env={**self.env, "PATH": bare_path},
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("git not found", out.stderr)
+        self.assertNotIn("Traceback", out.stderr)
+
     def test_root_inside_cloud_storage_is_refused(self):
         out = self.explain(os.path.join(self.home, "Library", "Mobile Documents", "synced"))
         self.assertEqual(out.returncode, 1)

@@ -42,8 +42,11 @@ Contract:
             ["target"] (symlink)}]}
           entries are sorted by path.
   stderr: diagnostics only.
-  exit  : 0 every entry described (one that could not be read is described
-          as such, with kind "unreadable"),
+  exit  : 0 every entry described (one that could not be read, including a
+          git or lock-helper call that failed or ran past CALL_TIMEOUT
+          seconds, is described as kind "unreadable" with the reason in
+          "what"; a worktree whose lock alone could not be read says so in
+          "what"),
           1 precondition unmet (usage, <root> not a readable directory,
             git or the lock helper missing).
 """
@@ -51,6 +54,7 @@ Contract:
 import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -76,9 +80,24 @@ def in_cloud(path):
     return False
 
 
-def git(cwd, *args):
-    run = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "--no-optional-locks", "-C", cwd, *args],
-                         capture_output=True)
+#: Seconds one git or lock-helper call may take before its entry is unreadable.
+CALL_TIMEOUT = 30
+
+
+class Unreadable(Exception):
+    """One entry could not be read; it is described as kind "unreadable"."""
+
+
+def git(cwd, *args, ok=(0,)):
+    """Return (exit code, stdout); raise Unreadable for any exit outside ok."""
+    try:
+        run = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "--no-optional-locks", "-C", cwd, *args],
+                             capture_output=True, timeout=CALL_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        raise Unreadable(f"git {args[0]} timed out after {CALL_TIMEOUT}s") from exc
+    if run.returncode not in ok:
+        err = run.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise Unreadable(f"git {args[0]} failed (exit {run.returncode}): {err[-1] if err else 'no message'}")
     return run.returncode, run.stdout.decode("utf-8", "surrogateescape").strip()
 
 
@@ -100,10 +119,19 @@ def gitdir_of(path):
 
 
 def lock_of(main, path):
-    run = subprocess.run([sys.executable, os.path.join(HERE, "worktree-lock.py"), path], cwd=main, capture_output=True)
+    """The lock helper's report, or None when it cannot be read."""
+    try:
+        run = subprocess.run([sys.executable, os.path.join(HERE, "worktree-lock.py"), path], cwd=main,
+                             capture_output=True, timeout=CALL_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
     if run.returncode != 0:
         return None
-    return json.loads(run.stdout.decode("utf-8"))
+    try:
+        lock = json.loads(run.stdout.decode("utf-8"))
+    except ValueError:
+        return None
+    return lock if isinstance(lock, dict) and isinstance(lock.get("locked"), bool) else None
 
 
 def describe_worktree(entry, path, gitdir):
@@ -113,8 +141,8 @@ def describe_worktree(entry, path, gitdir):
         return
     _, common = git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
     main = os.path.dirname(common) if os.path.basename(common) == ".git" else common
-    _, branch = git(path, "symbolic-ref", "--quiet", "--short", "HEAD")
-    _, head = git(path, "rev-parse", "--verify", "--quiet", "HEAD")
+    _, branch = git(path, "symbolic-ref", "--quiet", "--short", "HEAD", ok=(0, 1))
+    _, head = git(path, "rev-parse", "--verify", "--quiet", "HEAD", ok=(0, 1))
     entry.update(kind="worktree", repository=main, branch=branch or None, head=head or None,
                  owner=main, owner_source="repository",
                  what=f"worktree of {main} on {branch or 'a detached HEAD'}")
@@ -122,9 +150,9 @@ def describe_worktree(entry, path, gitdir):
     if lock is None:
         entry["what"] += "; its lock could not be read"
         return
-    entry.update(locked=lock["locked"], lock_reason=lock["reason"])
+    entry.update(locked=lock["locked"], lock_reason=lock.get("reason"))
     holder = lock.get("holder")
-    if holder:
+    if isinstance(holder, dict) and {"pid", "run_id", "alive"} <= holder.keys():
         entry.update(owner=f"pid {holder['pid']} (run {holder['run_id']})", owner_source="lock-holder",
                      holder_alive=holder["alive"])
 
@@ -148,11 +176,18 @@ def describe(path):
         gitdir = gitdir_of(path)
     except OSError as exc:
         return {**entry, "kind": "unreadable", "owner": "none", "owner_source": "none", "what": f"cannot read .git: {exc.strerror}"}
-    if gitdir:
-        describe_worktree(entry, path, gitdir)
-        return entry
-    if os.path.isdir(os.path.join(path, ".git")) and not os.path.islink(os.path.join(path, ".git")):
-        _, branch = git(path, "symbolic-ref", "--quiet", "--short", "HEAD")
+    try:
+        if gitdir:
+            describe_worktree(entry, path, gitdir)
+            return entry
+        dotgit = os.path.join(path, ".git")
+        branch = None
+        if os.path.isdir(dotgit) and not os.path.islink(dotgit):
+            _, branch = git(path, "symbolic-ref", "--quiet", "--short", "HEAD", ok=(0, 1))
+    except Unreadable as exc:
+        return {"path": path, "modified": entry["modified"], "kind": "unreadable", "owner": "none",
+                "owner_source": "none", "what": str(exc)}
+    if branch is not None:
         return {**entry, "kind": "repository", "branch": branch or None, "owner": "none", "owner_source": "none",
                 "what": "a standalone clone with its own .git directory, not a worktree; no worktree cleanup judges it"}
     try:
@@ -179,6 +214,8 @@ def main(argv):
             children = sorted(os.listdir(root))
         except OSError as exc:
             raise Precondition(f"cannot list {root}: {exc.strerror}") from exc
+        if shutil.which("git") is None:
+            raise Precondition("git not found on PATH; install it")
         if not os.path.isfile(os.path.join(HERE, "worktree-lock.py")):
             raise Precondition(f"worktree-lock.py not found beside {HERE}; reinstall the plugin")
     except Precondition as exc:
