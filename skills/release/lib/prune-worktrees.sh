@@ -513,7 +513,7 @@ cleanup() {
     elif [[ -n "$INFLIGHT_BACKUP" ]]; then
       warn "interrupted while removing ${INFLIGHT_PATH}, and putting its work back failed; the work is in ${INFLIGHT_BACKUP} — inspect \`git -C ${INFLIGHT_PATH} status\`, then run \`python3 ${BACKUP_HELPER} reapply ${INFLIGHT_BACKUP} ${INFLIGHT_PATH}\`"
     else
-      warn "interrupted while backing up ${INFLIGHT_PATH}; if its changes are gone, they are in refs/stash tagged 'worktree-backup' (\`git -C ${INFLIGHT_PATH} stash list\`) or, once its manifest is written, in a complete backup (\`python3 ${BACKUP_HELPER} list\`, then \`restore <dir>\`); refs/worktree-backups/<id>/stash holds the same commit"
+      warn "interrupted while backing up ${INFLIGHT_PATH}; if its changes are gone, they are in refs/stash tagged 'worktree-backup' (\`git -C ${INFLIGHT_PATH} stash list\`) or, once its manifest is written, in a complete backup (\`python3 ${BACKUP_HELPER} list\`, then \`python3 ${BACKUP_HELPER} restore <dir>\`); refs/worktree-backups/<id>/stash holds the same commit"
     fi
   fi
   # An interrupted run still releases its own locks; the rows are gone with
@@ -1542,7 +1542,8 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
     saved="$(python3 "$BACKUP_HELPER" create "$shared" "$path" --branch "$branch" --head "$head" 2>"$ERRFILE")" || brc=$?
     case "$brc" in
       0) saved="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["dir"])' "$saved" 2>"$ERRFILE")" || {
-           row failed "$path" "$branch" "the backup helper's result could not be read, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0; } ;;
+           INFLIGHT_PATH=""
+           row failed "$path" "$branch" "kept, but its backup's result could not be read: $(tr '\n' ' ' < "$ERRFILE") — its work may be moved out: find it with \`python3 ${BACKUP_HELPER} list\` and bring it back with \`python3 ${BACKUP_HELPER} reapply <dir> ${path}\`"; return 0; } ;;
       3) INFLIGHT_PATH=""; row kept "$path" "$branch" backup-too-large "$head" "$saved"; return 0 ;;
       5) INFLIGHT_PATH=""; row kept "$path" "$branch" special-files "$head" "$saved"; return 0 ;;
       *) INFLIGHT_PATH=""; row failed "$path" "$branch" "backing it up failed, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;

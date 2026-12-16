@@ -553,20 +553,6 @@ def verify(target, worktree):
     return 0, {"unchanged": True}
 
 
-def expire_refs(repo, manifest, row, problems):
-    """Remove an expiring backup's stash entry (when it is the sole one) and
-    its refs, compare-and-swap; note why anything stays."""
-    if manifest["stash"]:
-        left = drop_entry(repo, manifest["stash"])
-        if left:
-            row["stash_entry"] = left
-    for ref_key, sha_key in (("head_ref", "head"), ("stash_ref", "stash")):
-        if manifest[ref_key]:
-            done = run_git(repo, "update-ref", "-d", manifest[ref_key], manifest[sha_key])
-            if done.returncode != 0 and resolve(repo, manifest[ref_key]) is not None:
-                problems.append(f"{manifest[ref_key]} moved; left in place")
-
-
 def expire(now, dry_run):
     """Delete every backup created more than RETENTION_DAYS ago: its
     refs/stash entry, its refs (compare-and-swap) and its directory. An
@@ -586,7 +572,15 @@ def expire(now, dry_run):
         repo, problems = manifest["repository"], []
         try:
             if os.path.isdir(repo):
-                expire_refs(repo, manifest, row, problems)
+                if manifest["stash"]:
+                    left = drop_entry(repo, manifest["stash"])
+                    if left:
+                        row["stash_entry"] = left
+                for ref_key, sha_key in (("head_ref", "head"), ("stash_ref", "stash")):
+                    if manifest[ref_key]:
+                        done = run_git(repo, "update-ref", "-d", manifest[ref_key], manifest[sha_key])
+                        if done.returncode != 0 and resolve(repo, manifest[ref_key]) is not None:
+                            problems.append(f"{manifest[ref_key]} moved; left in place")
         except Failure as exc:
             problems.append(str(exc))
         if problems:
