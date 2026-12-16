@@ -184,8 +184,9 @@ class CliTest(unittest.TestCase):
         bad_cases = self.write("bad.jsonl", '{"id": 1}\n')
         blank_model = self.write("blank.json", json.dumps(version(model=" ")))
         bad_threshold = self.write("badthr.json", json.dumps(version(min_probability={"nope": 0.5})))
+        list_unsure = self.write("listunsure.json", json.dumps(version(unsure=[])))
         for args in ((no_cutoff, no_cutoff, cases), (good, good, bad_cases), (good, blank_model, cases),
-                     (good, bad_threshold, cases)):
+                     (good, bad_threshold, cases), (good, list_unsure, cases)):
             with self.subTest(args):
                 result = self.run_cli("--old", args[0], "--new", args[1], "--cases", args[2])
                 self.assertEqual(result.returncode, 2)

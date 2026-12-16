@@ -401,7 +401,7 @@ def check_version(doc: object, where: str = "version") -> dict:
             isinstance(a, str) and a for a in actions.values()
         ):
             raise ValueError(f'{where}: "actions" maps offered options to nonempty action names')
-        if "unsure" in doc and doc["unsure"] not in options:
+        if "unsure" in doc and not (isinstance(doc["unsure"], str) and doc["unsure"] in options):
             raise ValueError(f'{where}: "unsure" must name an offered option')
     for key in ("reasoning", "approval", "rationale"):
         if key in doc and not (isinstance(doc[key], str) and doc[key].strip()):
@@ -450,8 +450,9 @@ def route(
     question-quality.md Unsure and Unavailable and Outage Fallbacks.
 
     `version` is the `check_version` format. Routing needs "approval",
-    "reasoning", a "rationale" when it sets any cutoff, and for a choice an
-    "unsure" option. Raises ValueError for a version or call that lacks them.
+    "reasoning", a "rationale" for its cutoffs, and for a choice an "unsure"
+    option and a "min_confidence" floor, so no answer routes directly
+    without a threshold. Raises ValueError for a version or call that lacks them.
 
     Returns `{"action", "reason", "answer"}`, plus `"error"` when no answer
     came back. `reason` is one of:
@@ -471,8 +472,10 @@ def route(
         if key not in version:
             raise ValueError(f'route needs the version\'s "{key}"')
     question = version["question"]
-    if question["type"] == "choice" and "unsure" not in version:
-        raise ValueError('route needs a choice version\'s "unsure" option')
+    if question["type"] == "choice":
+        for key in ("unsure", "min_confidence"):
+            if key not in version:
+                raise ValueError(f'route needs a choice version\'s "{key}"')
     if any(key in version for key in ("cutoff", "min_confidence", "min_probability")) and "rationale" not in version:
         raise ValueError('route needs the version\'s "rationale" for its cutoffs')
     reasoning = version["reasoning"]

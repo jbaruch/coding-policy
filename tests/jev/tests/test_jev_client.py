@@ -325,6 +325,11 @@ class RouteTest(Base):
         out, _ = self.route((200, reply({"q": choice_answer("unsure", 0.95, probabilities)})))
         self.assertEqual((out["action"], out["reason"]), ("reasoning_model", "unsure"))
 
+    def test_a_zero_confidence_answer_never_routes_directly(self):
+        probabilities = {"small": 0.0, "large": 1.0, "unsure": 0.0}
+        out, _ = self.route((200, reply({"q": choice_answer("small", 0.0, probabilities)})), v=version(min_probability=None))
+        self.assertEqual((out["action"], out["reason"]), ("reasoning_model", "low_confidence"))
+
     def test_low_confidence_and_low_probability_take_the_reasoning_route(self):
         low_confidence, _ = self.route((200, reply({"q": choice_answer("small", 0.5)})))
         self.assertEqual((low_confidence["action"], low_confidence["reason"]), ("reasoning_model", "low_confidence"))
@@ -364,6 +369,8 @@ class RouteTest(Base):
             "no approval": version(approval=None),
             "no reasoning route": version(reasoning=None),
             "no unsure option": version(unsure=None),
+            "no confidence floor": version(min_confidence=None),
+            "unsure not a string": version(unsure=["unsure"]),
             "unsure not offered": version(unsure="maybe"),
             "cutoffs without rationale": version(rationale=None),
             "malformed outage fallback": version(outage_fallback={"action": "tier_default"}),

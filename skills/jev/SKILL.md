@@ -30,7 +30,7 @@ result = jev.route(VERSION, state, incomplete=inputs_truncated)
 - Input: the version constant from Step 2 and a JSON-object state. Pass `incomplete=True` when the inputs miss evidence the decision depends on, such as truncated text; nothing is sent.
 - Auth comes from the environment: `TYPESAFE_API_KEY`, or a gateway that injects the key.
 - Output: `{"action", "reason", "answer"}`, plus `"error"` when no answer came back. Take `action` and record `reason`.
-- `route` raises `ValueError` before sending when the version lacks its approval, reasoning route, unsure option or cutoff rationale.
+- `route` raises `ValueError` before sending when the version lacks its approval, reasoning route, cutoff rationale, or for a choice its unsure option and `min_confidence` floor.
 - `route` never retries. A Staged Evidence re-ask calls it again with the supporting evidence only when the first `reason` is in the recorded unsure band.
 - An existing caller that still routes `ask` answers itself meets the same rules: record every `JevUnavailable` and every unsure or low-confidence answer and take the named route. Never retry into another answer, never fall back to a default pick, and never cache an outage as a verdict.
 - In tests, pass a `transport` that replays recorded answers. Never call Jev live.
