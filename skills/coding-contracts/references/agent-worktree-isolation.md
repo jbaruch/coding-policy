@@ -58,8 +58,16 @@
 - GitHub's delete-branch-on-merge setting handles merged PR branches on origin
 - The removal and deletion predicates live in `skills/release/lib/prune-worktrees.sh` (top-of-file docstring)
 - Whether work landed is `skills/release/landed-proof.py` (docstring); an orchestrator deciding that a task is done calls it instead of its own check
-- A dirty or unpushed idle worktree is reported, never removed automatically
-- An idle worktree eligible for cleanup judgment (not locked, in use or holding a nested repository) is kept and reported for review when a bisect, rebase, merge, cherry-pick or revert is in progress in it, or when it holds untracked or ignored credential-named files; only file names are read
+- An idle worktree with uncommitted work, or with commits that landed only by squash or rebase, whose commits origin holds or whose HEAD landed, is backed up first by `skills/release/worktree-backup.py` (docstring), then removed; one whose untracked files exceed the backup limits is kept and reported
+- Narrow exception to Preserve unrelated work for that backup-then-remove, by operator decision on 2026-12-16 (#972). Preconditions:
+  1. The worktree was idle, verified unchanged since its backup, and no process worked inside it immediately before the removal.
+  2. The removal is a plain `git worktree remove`, which refuses tracked and untracked changes made after the backup.
+- Under those preconditions, a change git's removal cannot see, made between that final verification and the removal, may be lost: an ignored file, an empty directory or a permission-only change; that window is accepted
+- Every change made after the backup and before that final verification keeps the worktree and puts its work back, and so does a tracked or untracked change git's removal refuses
+- A worktree backup nobody restored within 30 days is deleted by the same cleanup, with its refs, and each deletion is reported (operator decision, 2026-12-16)
+- Its tagged stash entry is deleted with it only when it is the sole entry in the shared stash, by compare-and-swap; git cannot drop one entry among others atomically, so a shared one stays and the report names it
+- An idle worktree holding commits origin lacks is reported, never removed automatically
+- An idle worktree eligible for cleanup judgment (not locked, in use or holding a nested repository) is kept and reported for review when a bisect, rebase, merge, cherry-pick or revert is in progress in it, when it holds untracked or ignored credential-named files, or when it holds a socket, FIFO or device file, which git ignores, no backup can hold and removal would delete; only file names are read
 - Cleanup never walks, backs up from or removes anything that resolves into cloud-synced storage (`~/Library/CloudStorage`, iCloud's `~/Library/Mobile Documents`), including through symlinks
 - `skills/release/worktree-explain.py <root>` says what each entry of the worktree root is and who owns it (docstring), including entries no repository's cleanup sees
 - A local branch holding work origin's default branch lacks is never deleted automatically

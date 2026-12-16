@@ -11,7 +11,7 @@
 # Decision predicate — a linked worktree wherever it lives, inside the
 # worktree root or outside it, other than the main worktree and the shared
 # checkout, not locked and not on origin's default branch, is:
-#   * REMOVED (its branch deleted) when IDLE for IDLE_HOURS, clean, holding no
+#   * REMOVED (its branch deleted) when IDLE for IDLE_HOURS, holding no
 #     other repository's checkout, and either its branch is an ancestor of the
 #     commit origin's default branch points at right now (`git ls-remote`,
 #     ORIGIN_DEFAULT) or its HEAD is an ancestor of a tip origin holds right
@@ -22,13 +22,30 @@
 #     branch. Failing both, its HEAD counts as merged when `../landed-proof.py`
 #     proves it landed on that same captured commit by its tree-equal step
 #     (a squash or rebase merge whose pull-request head origin no longer
-#     holds); its other steps are not used here. Removal is plain
-#     `git worktree remove`, never forced: git refuses a tree that turned
-#     dirty.
+#     holds); its other steps are not used here. A clean worktree origin
+#     holds is removed with plain `git worktree remove`, never forced: git
+#     refuses a tree that turned dirty. A dirty one, or one proven only by
+#     landed-proof (its commits exist only here), is first backed up by
+#     `../worktree-backup.py create` (contract in its docstring: a stash
+#     commit holding staged, unstaged and untracked changes and HEAD kept
+#     under refs/worktree-backups/, small ignored files copied to a 0700
+#     directory, `list` and `restore`
+#     commands). The backup moves the work out with one `git stash push
+#     --include-untracked`, leaving the worktree clean; the removal is then
+#     a plain `git worktree remove`, never forced, after a fresh process
+#     probe and `worktree-backup.py verify` (nothing written since the
+#     backup, ignored files included). If git refuses (something was written since) or a process is
+#     inside, `worktree-backup.py reapply` puts the work back and the
+#     worktree is kept (`changed`). A backup the helper refuses as too large
+#     keeps the worktree untouched (`backup-too-large`); a failed backup
+#     keeps it as a failure. Without the backup helper, a dirty worktree is
+#     kept as `dirty` and one proven only by landed-proof as `unpushed`.
 #   * KEPT and reported as `dirty` (with its changed-file count) or `unpushed`
 #     (with the count of commits no origin branch holds) when idle but holding
-#     work that exists nowhere else, with the one-line command for the
-#     operator. Nothing here pushes, commits, stashes or deletes that work.
+#     work that exists nowhere else: uncommitted work whose commits origin
+#     does not hold, or with no backup helper installed; commits origin does
+#     not hold. Reported with the one-line command for the operator. Nothing
+#     here pushes, commits or deletes that work.
 #   * KEPT for every other reason below.
 # A lock is STALE when its reason is a holder reason (format and liveness
 # owned by `../worktree-lock.py`, docstring), the holder is dead by that
@@ -133,18 +150,32 @@
 #           branch, config or metadata entry changes.
 #   stdout: one JSON object —
 #           {"shared":"<abs>","default_branch":"<name>","dry_run":bool,
-#            "worktrees_removed":[{"path","branch","head"}],
+#            "worktrees_removed":[{"path","branch","head","backup"[,"backup_planned"]}],
+#           backup is the backup directory, or null when none was needed; a
+#           dry run sets backup_planned true where a live run would back up.
 #            "worktrees_kept":[{"path","branch","reason"[,"lock_reason"]
 #                               [,"head","age_hours","dirty_files"|"unpushed_commits","command"]}],
 #            "branches_deleted":["<name>"],
 #            "branches_kept":[{"branch","reason"[,"unpushed_commits","age_hours","command"]}],
 #            "locks_released":[{"path","branch","lock_reason"}],
+#            "backups_expired":[{"dir","id","created"[,"stash_entry"]}],
+#           backups_expired lists the worktree backups `worktree-backup.py
+#           expire` deleted because they were older than its retention (30
+#           days); a dry run lists the ones a live run would delete, deleting
+#           none. id and created are null for an invalid backup directory;
+#           stash_entry says why a backup's tagged refs/stash entry stays.
 #            "failed":[{"target","error"}]}
 #           reason is one of: changed (it changed between judgment and
 #           removal, or origin's proof went away), checked-out (a worktree
 #           claimed the branch after the inventory was taken), default-branch,
 #           dirty (idle, uncommitted work; with head, age_hours,
 #           dirty_files and command),
+#           backup-too-large (its untracked files exceed the backup
+#           helper's limits; with head, untracked_bytes, untracked_files and
+#           command),
+#           special-files (it holds a socket, FIFO or device that git ignores,
+#           no backup can hold and removal would delete; with head,
+#           special_entries (at most 10), special_count and command),
 #           idle-unknown (the process probe could not run, returned an
 #           incomplete listing, or cannot print this path faithfully), in-use
 #           (a process works inside it), locked (with its lock_reason; a
@@ -435,8 +466,56 @@ network_failure() { # <exit> <shared> <git args...>
     "$*" "$rc" "$shared" "$*" > "$ERRFILE"
 }
 
+# Delete backups past the helper's retention (operator decision,
+# 2026-12-16), or list them on a dry run, as `expired` rows; a backup the
+# helper could not remove safely becomes a failed row.
+expire_backups() { # <dry-run 0|1>
+  [[ -n "$BACKUP_HELPER" ]] || return 0
+  local out erc=0
+  local -a args=(expire)
+  (( $1 )) && args+=(--dry-run)
+  [[ -n "${PRUNE_NOW:-}" ]] && args+=(--now "$PRUNE_NOW")
+  out="$(python3 "$BACKUP_HELPER" "${args[@]}" 2>"$ERRFILE")" || erc=$?
+  if (( erc != 0 )) && [[ -z "$out" ]]; then
+    row failed "$(dirname "$BACKUP_HELPER")" "" "expiring old worktree backups failed: $(tr '\n' ' ' < "$ERRFILE")"; return 0
+  fi
+  if ! python3 -c '
+import json, sys
+report = json.loads(sys.argv[1])
+with open(sys.argv[2], "ab") as rows:
+    for entry in report["expired"]:
+        fields = ["expired", entry["dir"], "", entry.get("stash_entry") or "", entry["id"] or "", entry["created"] or ""]
+        rows.write(b"".join(f.encode("utf-8", "surrogateescape") + b"\0" for f in fields))
+    for entry in report["failed"]:
+        fields = ["failed", entry["dir"], "", "backup not expired: " + entry["error"], "", ""]
+        rows.write(b"".join(f.encode("utf-8", "surrogateescape") + b"\0" for f in fields))
+' "$out" "$ROWS" 2>"$ERRFILE"; then
+    row failed "$(dirname "$BACKUP_HELPER")" "" "the backup expiry report could not be read: $(tr '\n' ' ' < "$ERRFILE")"
+  fi
+  return 0
+}
+
+#: The worktree whose backup is in flight, and its backup directory once
+#: `create` returned: an interrupted run (the hook's time budget) puts that
+#: work back instead of leaving the worktree stripped.
+INFLIGHT_PATH=""
+INFLIGHT_BACKUP=""
+
 cleanup() {
   local f
+  # Back to the caller's stderr (fd 9, saved before the traps were set).
+  if { true >&9; } 2>/dev/null; then exec 2>&9; fi
+  if [[ -n "$INFLIGHT_PATH" ]]; then
+    if [[ -n "$INFLIGHT_BACKUP" && -e "$INFLIGHT_PATH" ]] && python3 "$BACKUP_HELPER" reapply "$INFLIGHT_BACKUP" "$INFLIGHT_PATH" >/dev/null 2>&1; then
+      warn "interrupted while removing ${INFLIGHT_PATH}; its work is back in place and also in ${INFLIGHT_BACKUP}"
+    elif [[ -n "$INFLIGHT_BACKUP" && ! -e "$INFLIGHT_PATH" ]]; then
+      warn "interrupted just after removing ${INFLIGHT_PATH}; its work is in ${INFLIGHT_BACKUP} — \`python3 ${BACKUP_HELPER} restore ${INFLIGHT_BACKUP}\` brings it back"
+    elif [[ -n "$INFLIGHT_BACKUP" ]]; then
+      warn "interrupted while removing ${INFLIGHT_PATH}, and putting its work back failed; the work is in ${INFLIGHT_BACKUP} — inspect \`git -C ${INFLIGHT_PATH} status\`, then run \`python3 ${BACKUP_HELPER} reapply ${INFLIGHT_BACKUP} ${INFLIGHT_PATH}\`"
+    else
+      warn "interrupted while backing up ${INFLIGHT_PATH}; if its changes are gone, they are in refs/stash tagged 'worktree-backup' (\`git -C ${INFLIGHT_PATH} stash list\`) or, once its manifest is written, in a complete backup (\`python3 ${BACKUP_HELPER} list\`, then \`python3 ${BACKUP_HELPER} reapply <dir> ${INFLIGHT_PATH}\`); refs/worktree-backups/<id>/stash holds the same commit"
+    fi
+  fi
   # An interrupted run still releases its own locks; the rows are gone with
   # the run, so each failure reaches stderr through `row`.
   if (( ${#LOCKED_BY_RUN[@]} )) && [[ -n "$WORKDIR" ]]; then unlock_run_locks; fi
@@ -1086,12 +1165,16 @@ PY
 #                                SSH private keys (id_rsa, id_dsa, id_ecdsa,
 #                                id_ed25519 and their _sk forms). Names only;
 #                                no file is opened.
+#   special-files <json>         a socket, FIFO or device anywhere outside
+#                                .git: git ignores them, no backup can hold
+#                                them, and removal would delete them.
 # Reason and detail are separated by a tab. Returns 1 on a tool failure.
 review_guard() { # <real>
   python3 - "$1" 2>"$ERRFILE" <<'PY'
 import fnmatch
 import json
 import os
+import stat
 import subprocess
 import sys
 
@@ -1135,6 +1218,24 @@ for extra in ((), ("--ignored",)):
     names.update(rel for rel in listing.split("\0") if rel and secret(rel))
 if names:
     print("credential-files\t" + json.dumps(sorted(names)[:LISTED]))
+    sys.exit(0)
+
+def unreadable(error):
+    # A directory the scan cannot read could hold a special file.
+    sys.stderr.write("cannot read {}: {}".format(error.filename, error.strerror))
+    sys.exit(1)
+
+
+special = []
+for current, dirs, files in os.walk(path, followlinks=False, onerror=unreadable):
+    if current == path:
+        dirs[:] = [d for d in dirs if d != ".git"]
+    for name in files:
+        if not (stat.S_ISREG(os.lstat(os.path.join(current, name)).st_mode)
+                or stat.S_ISLNK(os.lstat(os.path.join(current, name)).st_mode)):
+            special.append(os.path.relpath(os.path.join(current, name), path))
+if special:
+    print("special-files\t" + json.dumps({"entries": sorted(special)[:LISTED], "count": len(special)}))
 PY
 }
 
@@ -1198,6 +1299,11 @@ PY
 #: `../worktree-lock.py`, the owner of the holder lock format; empty when it
 #: cannot be found, and then no lock is judged stale.
 LOCK_HELPER=""
+
+#: `../worktree-backup.py`, the owner of backups; empty when it cannot be
+#: found, and then a dirty worktree is kept and a landed one is removed only
+#: when clean, as before backups existed.
+BACKUP_HELPER=""
 
 #: `../landed-proof.py`, the owner of the landed proof; empty when it cannot
 #: be found, and then only ancestry and origin's tips prove a removal.
@@ -1327,10 +1433,15 @@ decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detac
   if [[ -n "$guard" ]]; then
     row kept "$path" "$branch" "${guard%%$'\t'*}" "$head" "${guard#*$'\t'}"; return 0
   fi
-  # Dirty: work git does not hold at all. Kept and reported, never removed.
+  # Dirty: work git does not hold at all. Backed up and removed once its
+  # commits are proven held or landed below; without the backup helper, or
+  # without that proof, kept and reported.
+  local dirty=0 files=0
   if [[ -n "$status" ]]; then
-    local files; files="$(printf '%s\n' "$status" | grep -c .)"
-    row kept "$path" "$branch" dirty "$head" "${files} ${age}"; return 0
+    dirty=1; files="$(printf '%s\n' "$status" | grep -c .)"
+    if [[ -z "$BACKUP_HELPER" ]]; then
+      row kept "$path" "$branch" dirty "$head" "${files} ${age}"; return 0
+    fi
   fi
   local merged="" mode=""
   if [[ -n "$branch" ]]; then
@@ -1354,6 +1465,9 @@ decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detac
       1) ;;
       *) row failed "$path" "$branch" "cannot judge whether ${head} landed on ${db}: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
     esac
+  fi
+  if [[ -z "$mode" ]] && (( dirty )); then
+    row kept "$path" "$branch" dirty "$head" "${files} ${age}"; return 0
   fi
   # Unpushed: commits origin does not hold. Kept and reported, never removed.
   if [[ -z "$mode" ]]; then
@@ -1383,7 +1497,19 @@ decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detac
     1) row kept "$path" "$branch" changed; warn "kept ${path}: origin no longer holds ${head}"; return 0 ;;
     *) row failed "$path" "$branch" "cannot re-verify that origin holds ${head}, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
   esac
-  remove_worktree "$shared" "$dry" "$path" "$branch" "$tip" "$mode" "$head" "$db" "$wt_id"
+  # Work only this worktree holds: uncommitted changes, or a HEAD that
+  # landed by squash or rebase and so exists only here.
+  # Without the backup helper, a HEAD only this worktree holds stays.
+  if [[ "$mode" == landed && -z "$BACKUP_HELPER" ]]; then
+    local only_here
+    if ! only_here="$(unpushed_count "$shared" "$head")"; then
+      row failed "$path" "$branch" "cannot count its unpushed commits: $(tr '\n' ' ' < "$ERRFILE")"; return 0
+    fi
+    row kept "$path" "$branch" unpushed "$head" "${only_here} ${age}"; return 0
+  fi
+  local backup=0
+  if [[ -n "$BACKUP_HELPER" ]] && { (( dirty )) || [[ "$mode" == landed ]]; }; then backup=1; fi
+  remove_worktree "$shared" "$dry" "$path" "$branch" "$tip" "$mode" "$head" "$db" "$wt_id" "$backup"
   return 0
 }
 
@@ -1399,23 +1525,70 @@ unpushed_count() { # <shared> <commit>
 # refuses a tree that turned dirty), then delete its branch at <tip> once
 # origin is proven, again, to hold it: the removal takes time, and a
 # force-push inside it would leave the branch the last ref to its commits.
-remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <default> <identity-when-judged>
-  local shared="$1" dry="$2" path="$3" branch="$4" tip="$5" mode="$6" head="$7" db="$8" wt_id="$9" now_id
+remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <default> <identity-when-judged> <backup 0|1>
+  local shared="$1" dry="$2" path="$3" branch="$4" tip="$5" mode="$6" head="$7" db="$8" wt_id="$9" backup="${10}" now_id
   # The per-path proof, inside the root or outside it: still the directory
   # that was judged.
   if ! now_id="$(root_identity "$path")" || [[ "$now_id" != "$wt_id" ]]; then
     row kept "$path" "$branch" changed; warn "kept ${path}: its directory was replaced or became unreadable since it was judged"; return 0
   fi
   if (( dry )); then
-    row removed "$path" "$branch" "" "$tip"; return 0
+    row removed "$path" "$branch" "" "$tip" "$( (( backup )) && printf planned)"; return 0
   fi
   root_holds "$path" "$branch" || return 0
-  if ! git -C "$shared" worktree remove "$path" 2>"$ERRFILE"; then
+  local saved="" brc=0
+  if (( backup )); then
+    INFLIGHT_PATH="$path"; INFLIGHT_BACKUP=""
+    saved="$(python3 "$BACKUP_HELPER" create "$shared" "$path" --branch "$branch" --head "$head" 2>"$ERRFILE")" || brc=$?
+    case "$brc" in
+      0) saved="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["dir"])' "$saved" 2>"$ERRFILE")" || {
+           INFLIGHT_PATH=""
+           row failed "$path" "$branch" "kept, but its backup's result could not be read: $(tr '\n' ' ' < "$ERRFILE") — its work may be moved out: find it with \`python3 ${BACKUP_HELPER} list\` and bring it back with \`python3 ${BACKUP_HELPER} reapply <dir> ${path}\`"; return 0; } ;;
+      3) INFLIGHT_PATH=""; row kept "$path" "$branch" backup-too-large "$head" "$saved"; return 0 ;;
+      5) INFLIGHT_PATH=""; row kept "$path" "$branch" special-files "$head" "$saved"; return 0 ;;
+      *) INFLIGHT_PATH=""; row failed "$path" "$branch" "backing it up failed, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
+    esac
+    INFLIGHT_BACKUP="$saved"
+    # The backup moved the work out, leaving the worktree clean. A process
+    # that started inside it since, or anything written since, keeps it:
+    # the plain removal below refuses new changes, and the work goes back.
+    local reason=""
+    reprobe
+    rc=0; in_use "$path" || rc=$?
+    local verdict="" vrc=0
+    case "$rc" in
+      1) verdict="$(python3 "$BACKUP_HELPER" verify "$saved" "$path" 2>"$ERRFILE")" || vrc=$?
+         if (( vrc == 4 )); then
+           reason="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["why"])' "$verdict" 2>/dev/null || printf 'it changed since its backup')"
+         elif (( vrc != 0 )); then
+           reason="verifying it against its backup failed: $(tr '\n' ' ' < "$ERRFILE")"
+         elif ! git -C "$shared" worktree remove "$path" 2>"$ERRFILE"; then
+           reason="git worktree remove refused it: $(tr '\n' ' ' < "$ERRFILE")"
+         fi ;;
+      0) reason="a process is now working inside it" ;;
+      *) reason="the process probe could not run" ;;
+    esac
+    if [[ -n "$reason" ]]; then
+      INFLIGHT_PATH=""
+      if python3 "$BACKUP_HELPER" reapply "$saved" "$path" >/dev/null 2>"$ERRFILE"; then
+        row kept "$path" "$branch" changed; warn "kept ${path}: ${reason}; its work is back in place and also in ${saved}"
+      else
+        row failed "$path" "$branch" "kept: ${reason}, and putting its work back failed: $(tr '\n' ' ' < "$ERRFILE") — the work is in ${saved}; run \`python3 ${BACKUP_HELPER} reapply ${saved} ${path}\`"
+      fi
+      return 0
+    fi
+  elif ! git -C "$shared" worktree remove "$path" 2>"$ERRFILE"; then
     row failed "$path" "$branch" "git worktree remove failed: $(tr '\n' ' ' < "$ERRFILE")"; return 0
   fi
   # The removal happened: report it whatever the deletion does, so the JSON
   # matches the disk a retry would find (#405).
-  row removed "$path" "$branch" "" "$tip"
+  INFLIGHT_PATH=""; INFLIGHT_BACKUP=""
+  # On stderr now, not only in the final JSON: a run cut off by the hook's
+  # time budget prints no JSON, and the hook relays stderr.
+  if [[ -n "$saved" ]]; then
+    warn "backed up and removed ${path}; its work is in ${saved} — \`python3 ${BACKUP_HELPER} restore ${saved}\` brings it back"
+  fi
+  row removed "$path" "$branch" "" "$tip" "$saved"
   [[ -n "$branch" ]] || return 0
   local rc=0
   proof_holds "$shared" "$mode" "$tip" "$head" "$db" || rc=$?
@@ -1549,6 +1722,10 @@ main() {
     here="${here%x}"; here="${here%$'\n'}"
     if [[ -f "${here}/../worktree-lock.py" ]]; then LOCK_HELPER="${here}/../worktree-lock.py"; fi
     if [[ -f "${here}/../landed-proof.py" ]]; then LANDED_HELPER="${here}/../landed-proof.py"; fi
+    if [[ -f "${here}/../worktree-backup.py" ]]; then BACKUP_HELPER="${here}/../worktree-backup.py"; fi
+  fi
+  if [[ -z "$BACKUP_HELPER" ]]; then
+    warn "worktree-backup.py not found beside ${dir:-/} — dirty worktrees are kept, not backed up and removed; reinstall the plugin"
   fi
   if [[ -z "$LANDED_HELPER" ]]; then
     warn "landed-proof.py not found beside ${dir:-/} — squash and rebase merges are not recognized; reinstall the plugin"
@@ -1561,6 +1738,10 @@ main() {
     warn "cannot create a temporary directory under ${TMPDIR:-/tmp} — make it writable, then re-run"
     return 1
   fi
+  # The caller's stderr, kept on fd 9: a signal arriving while a command
+  # runs with stderr redirected (`2>"$ERRFILE"`) runs the traps under that
+  # redirection, which would bury the exit handler's warnings.
+  exec 9>&2
   trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -1826,13 +2007,14 @@ main() {
   if ! rm -f "$inventory" "$branches"; then
     warn "could not remove temp inventories ${inventory} ${branches} — remove them by hand"
   fi
+  expire_backups "$dry"
 
   local rc=0
   python3 - "$abs_shared" "$db" "$dry" "$ROWS" <<'PY' || rc=$?
 import json, shlex, sys
 shared, db, dry, rows_path = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
 result = {"shared": shared, "default_branch": db, "dry_run": dry, "worktrees_removed": [], "worktrees_kept": [],
-          "branches_deleted": [], "branches_kept": [], "locks_released": [], "failed": []}
+          "branches_deleted": [], "branches_kept": [], "locks_released": [], "backups_expired": [], "failed": []}
 with open(rows_path, "rb") as handle:
     fields = handle.read().decode("utf-8", "surrogateescape").split("\0")
 if fields and fields[-1] == "":
@@ -1843,13 +2025,26 @@ if len(fields) % 6:
 for index in range(0, len(fields), 6):
     kind, target, branch, reason, head, extra = fields[index:index + 6]
     if kind == "removed":
-        result["worktrees_removed"].append({"path": target, "branch": branch or None, "head": head})
+        removed = {"path": target, "branch": branch or None, "head": head, "backup": None}
+        if extra == "planned":
+            removed["backup_planned"] = True
+        elif extra:
+            removed["backup"] = extra
+        result["worktrees_removed"].append(removed)
     elif kind == "kept":
         kept = {"path": target, "branch": branch or None, "reason": reason}
         if reason == "locked":
             kept["lock_reason"] = extra or None
         if reason == "operation-in-progress":
             kept.update(head=head, operation=extra, command="git -C {} status".format(shlex.quote(target)))
+        if reason == "special-files":
+            refusal = json.loads(extra)
+            kept.update(head=head, special_entries=refusal["entries"], special_count=refusal["count"],
+                        command="ls -l {}".format(" ".join(shlex.quote(target + "/" + e) for e in refusal["entries"])))
+        if reason == "backup-too-large":
+            refusal = json.loads(extra)
+            kept.update(head=head, untracked_bytes=refusal["untracked_bytes"], untracked_files=refusal["untracked_files"],
+                        command="git -C {} status".format(shlex.quote(target)))
         if reason == "credential-files":
             # Names only: the operator reviews them; nothing here reads them.
             kept.update(head=head, credential_files=json.loads(extra),
@@ -1868,6 +2063,11 @@ for index in range(0, len(fields), 6):
                 kept["command"] = ("git -C {} push -u origin HEAD".format(where) if branch else
                                    "git -C {0} switch -c <branch> && git -C {0} push -u origin HEAD".format(where))
         result["worktrees_kept"].append(kept)
+    elif kind == "expired":
+        expired = {"dir": target, "id": head or None, "created": extra or None}
+        if reason:
+            expired["stash_entry"] = reason
+        result["backups_expired"].append(expired)
     elif kind == "released":
         result["locks_released"].append({"path": target, "branch": branch or None, "lock_reason": reason})
     elif kind == "branch-deleted":

@@ -12,7 +12,9 @@
 # idle dirty or unpushed worktrees, worktrees kept for review (an operation in
 # progress, credential-named files, cloud-synced storage) and idle local
 # branches with unpushed commits.
-# Nothing else is listed: no removals, no counts, no other repository.
+# Nothing else is listed except one line naming worktrees that were backed up
+# and removed, with the list and restore commands: no plain removals, no
+# counts, no other repository.
 # GitHub's delete-branch-on-merge setting handles merged PR branches on origin.
 #
 # Contract:
@@ -245,6 +247,12 @@ if local is not None:
         elif kept.get("reason") == "credential-files":
             items.append("worktree {}: holds credential-named files {} — review them; never removed automatically — `{}`".format(
                 where, ", ".join(kept["credential_files"]), kept["command"]))
+        elif kept.get("reason") == "backup-too-large":
+            items.append("worktree {}: {} untracked file(s), {} bytes, too large to back up before removal — `{}`".format(
+                where, kept["untracked_files"], kept["untracked_bytes"], kept["command"]))
+        elif kept.get("reason") == "special-files":
+            items.append("worktree {}: holds {} socket, FIFO or device file(s) no backup can hold ({}); kept — `{}`".format(
+                where, kept["special_count"], ", ".join(kept["special_entries"]), kept["command"]))
         elif kept.get("reason") == "cloud-storage":
             items.append("worktree {}: inside cloud-synced storage; never cleaned automatically".format(where))
     for kept in local.get("branches_kept", []):
@@ -253,6 +261,18 @@ if local is not None:
                 kept["branch"], kept["unpushed_commits"], kept["age_hours"], kept["command"]))
 
 paragraphs = []
+expired = (local or {}).get("backups_expired", [])
+if expired:
+    paragraphs.append("Session-start status — deleted {} worktree backup(s) older than 30 days that nobody restored: {}.".format(
+        len(expired), "; ".join(e["dir"] + (" ({})".format(e["stash_entry"]) if e.get("stash_entry") else "") for e in expired)))
+backed_up = [r for r in (local or {}).get("worktrees_removed", []) if r.get("backup")]
+if backed_up:
+    helper = os.path.join(os.path.dirname(os.path.dirname(prune)), "worktree-backup.py")
+    paragraphs.append("Session-start status — backed up and removed {} idle worktree(s) whose commits landed but which held "
+                      "uncommitted work or commits only they had: {}. `python3 {} list` shows the backups; "
+                      "`python3 {} restore <dir>` brings one back.".format(
+                          len(backed_up), "; ".join("{} -> {}".format(r["path"], r["backup"]) for r in backed_up),
+                          helper, helper))
 if items:
     lines = ["Session-start status — {} item(s) in this repository hold work only the operator can decide on; "
              "nothing was touched:".format(len(items))]

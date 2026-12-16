@@ -21,6 +21,9 @@
 #                              worktree and an unpushed local branch are listed
 #                              and left. A stale unmerged branch on origin and
 #                              another repository's dirty worktree are not listed.
+#   2b. Backed up           -> an idle dirty worktree origin holds is backed up,
+#                              removed and named in one line.
+#   2c. Backup expiry       -> a backup past 30 days is deleted and named.
 #   3. Not yet idle         -> a fresh dirty worktree is not listed.
 #   4. In use               -> a process inside keeps a removable worktree,
 #                              unlisted.
@@ -261,6 +264,8 @@ main() {
   echo "2. only work the operator must decide on is listed, and none of it is touched"
   mk_case c2
   quiet "wt dirty" git -C "$SHARED" worktree add -q -b review/dirty "$ROOT/dirty" origin/main
+  # A commit origin lacks: uncommitted work on top of it is kept, not backed up.
+  commit_file "$ROOT/dirty" dirty-commit.txt
   printf 'notes\n' > "$ROOT/dirty/notes.txt" || die "write notes failed"
   age_wt "$ROOT/dirty" "$AGED_MTIME"
   quiet "wt unpushed" git -C "$SHARED" worktree add -q -b feat/unpushed "$ROOT/unpushed" origin/main
@@ -290,6 +295,34 @@ main() {
      && [[ -e "$ROOT/dirty/notes.txt" && -e "$ROOT/unpushed" && -e "$ROOT/detached" && -e "$ROOT/other-dirty" ]] \
      && has_branch feat/local-only && on_origin feat/stale; then pass
   else fail "c2: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
+  echo "2b. an idle dirty worktree whose commits origin holds is backed up, removed and named once"
+  mk_case c2b
+  quiet "wt landed dirty" git -C "$SHARED" worktree add -q -b review/landed "$ROOT/landed" origin/main
+  printf 'notes\n' > "$ROOT/landed/notes.txt" || die "write notes failed"
+  age_wt "$ROOT/landed" "$AGED_MTIME"
+  run_hook "$SHARED" PRUNE_BACKUP_ROOT="$CASE/backups"
+  ctx="$(context)"
+  if [[ $RC -eq 0 && ! -e "$ROOT/landed" ]] && [[ "$ctx" == "Session-start status — backed up and removed 1 idle worktree(s)"*"$ROOT/landed -> $CASE/backups/"* ]] \
+     && [[ "$ctx" == *"worktree-backup.py list"* && "$ctx" != *"item(s) in this repository"* ]] \
+     && [[ -n "$(find "$CASE/backups" -name manifest.json)" ]]; then pass
+  else fail "c2b: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
+  echo "2c. a backup older than 30 days is deleted and named once"
+  mk_case c2c
+  quiet "wt expiring" git -C "$SHARED" worktree add -q -b review/expiring "$ROOT/expiring" origin/main
+  printf 'notes\n' > "$ROOT/expiring/notes.txt" || die "write notes failed"
+  local helper2c="${HERE}/../../skills/release/worktree-backup.py" dir2c
+  dir2c="$(PRUNE_BACKUP_ROOT="$CASE/backups" python3 "$helper2c" create "$SHARED" "$ROOT/expiring" --branch review/expiring \
+    --head "$(git -C "$ROOT/expiring" rev-parse HEAD)" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dir"])')" || die "backup for c2c failed"
+  quiet "remove expiring" git -C "$SHARED" worktree remove "$ROOT/expiring"
+  # A fixed clock: the backup is stamped at the suite's PRUNE_NOW and judged 30 days later.
+  python3 -c 'import json,sys,datetime; p=sys.argv[1]; m=json.load(open(p)); m["created"]=datetime.datetime.fromtimestamp(int(sys.argv[2]), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"); json.dump(m, open(p, "w"))' \
+    "$dir2c/manifest.json" "$PRUNE_NOW" || die "stamp c2c failed"
+  run_hook "$SHARED" PRUNE_BACKUP_ROOT="$CASE/backups" PRUNE_NOW="$(( PRUNE_NOW + 30 * 86400 ))"
+  ctx="$(context)"
+  if [[ $RC -eq 0 && ! -e "$dir2c" ]] && [[ "$ctx" == *"deleted 1 worktree backup(s) older than 30 days that nobody restored: $dir2c"* ]]; then pass
+  else fail "c2c: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   echo "3. a dirty worktree inside the idle window is not listed"
   mk_case c3
@@ -328,6 +361,7 @@ main() {
   quiet "wt spent" git -C "$SHARED" worktree add -q --detach "$ROOT/spent" origin/main
   age_wt "$ROOT/spent" "$AGED_MTIME"
   quiet "wt dirty" git -C "$SHARED" worktree add -q -b review/dirty "$ROOT/dirty" origin/main
+  commit_file "$ROOT/dirty" dirty-commit.txt
   printf 'notes\n' > "$ROOT/dirty/notes.txt" || die "write notes failed"
   age_wt "$ROOT/dirty" "$AGED_MTIME"
   push_branch feat/remote-merged 1
