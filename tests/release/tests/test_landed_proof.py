@@ -125,22 +125,28 @@ class Steps(Repo):
         self.assertFalse(result["landed"])
         self.assertIn("changes nothing", result["checks"][1]["detail"])
 
-    def test_upstream_gone(self):
-        self.feature()
-        self.git("push", "-q", "-u", "origin", "feat")
-        tip = self.git("rev-parse", "main")
-        args = ("--branch", "feat", "--default-branch", "main", "--default-tip", tip, "--steps", "upstream-gone")
-        self.assertFalse(self.proof(*args)["landed"])
-        self.git("push", "-q", "origin", "--delete", "feat")
-        result = self.proof(*args)
-        self.assertEqual((result["landed"], result["step"]), (True, "upstream-gone"))
-
-    def test_upstream_gone_needs_a_tracked_branch(self):
-        self.feature()
-        tip = self.git("rev-parse", "main")
-        result = self.proof("--branch", "feat", "--default-branch", "main", "--default-tip", tip, "--steps", "upstream-gone")
+    def test_whitespace_only_difference_is_not_cherry(self):
+        self.feature(name="base.txt", text="a\n    b\nc\n")
+        self.commit("other.txt", "x\n", "unrelated work first")
+        self.commit("base.txt", "a\n  b\nc\n", "different indentation")
+        self.commit("base.txt", "a\n  bb\nc\n", "rework the line")
+        result = self.local("--branch", "feat")
         self.assertFalse(result["landed"])
-        self.assertEqual(result["checks"][0]["result"], "no")
+        self.assertIn("no exact patch-equivalent", result["checks"][2]["detail"])
+
+    def test_merge_commits_are_not_cherry(self):
+        self.feature(name="base.txt", text="a\nB\nc\n")
+        self.commit("other.txt", "x\n", "unrelated work first")
+        self.git("cherry-pick", "feat")
+        self.commit("base.txt", "a\nBB\nc\n", "rework the line")
+        self.git("switch", "-q", "-c", "side", "main~3")
+        self.commit("side.txt", "s\n", "side")
+        self.git("switch", "-q", "feat")
+        self.git("merge", "-q", "--no-edit", "side")
+        self.git("switch", "-q", "main")
+        result = self.local("--branch", "feat")
+        self.assertFalse(result["landed"])
+        self.assertIn("merge commits", result["checks"][2]["detail"])
 
     def test_reads_origin_default_when_not_given(self):
         head = self.feature()
@@ -216,6 +222,7 @@ class Refusals(Repo):
     def test_usage(self):
         self.refused(expect=2)
         self.refused("--head", "HEAD", "--steps", "bogus", expect=2)
+        self.refused("--head", "HEAD", "--steps", "upstream-gone", expect=2)
         self.refused("--head", "HEAD", "--default-tip", "HEAD", expect=2)
 
     def test_unknown_branch(self):

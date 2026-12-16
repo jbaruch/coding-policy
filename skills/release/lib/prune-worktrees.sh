@@ -1110,8 +1110,7 @@ LOCK_HELPER=""
 LANDED_HELPER=""
 
 #: The landed-proof steps a removal may rest on. merged-pr is left out
-#: because origin's pull-request heads are already among ORIGIN_TIPS;
-#: upstream-gone is left out because a branch deleted unmerged also passes it.
+#: because origin's pull-request heads are already among ORIGIN_TIPS.
 LANDED_STEPS="ancestor,tree-equal,cherry"
 
 # 0 when `../landed-proof.py` proves <commit> landed on <default-tip> (origin's
