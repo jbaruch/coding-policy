@@ -292,6 +292,98 @@ class RequestShapeTest(Base):
         self.assertEqual(lc_headers[jev.LONG_CONTEXT_HEADER], "true")
 
 
+def version(**overrides):
+    doc = {
+        "model": MODEL,
+        "question": {"type": "choice", "instructions": "Which size?", "criteria": ROUTE},
+        "actions": {"small": "fast_path", "large": "full_review", "unsure": "fast_path"},
+        "unsure": "unsure",
+        "reasoning": "reasoning_model",
+        "min_confidence": 0.6,
+        "min_probability": {"large": 0.7},
+        "rationale": "Replayed on 23 recorded tasks.",
+        "approval": "jbaruch/example#1 v2",
+    }
+    doc.update(overrides)
+    return {k: v for k, v in doc.items() if v is not None}
+
+
+class RouteTest(Base):
+    def route(self, *replies, **kwargs):
+        t = Transport(*replies)
+        out = jev.route(kwargs.pop("v", None) or version(), {"x": 1}, transport=t, **kwargs)
+        return out, t
+
+    def test_an_answer_within_bounds_takes_its_mapped_action(self):
+        out, t = self.route((200, reply({"q": choice_answer("large", 0.9)})))
+        self.assertEqual((out["action"], out["reason"]), ("full_review", "answered"))
+        self.assertEqual(out["answer"]["choice"], "large")
+        self.assertEqual(len(t.requests), 1)
+
+    def test_unsure_takes_the_reasoning_route_even_when_mapped_and_confident(self):
+        probabilities = {"small": 0.05, "large": 0.05, "unsure": 0.9}
+        out, _ = self.route((200, reply({"q": choice_answer("unsure", 0.95, probabilities)})))
+        self.assertEqual((out["action"], out["reason"]), ("reasoning_model", "unsure"))
+
+    def test_a_zero_confidence_answer_never_routes_directly(self):
+        probabilities = {"small": 0.0, "large": 1.0, "unsure": 0.0}
+        out, _ = self.route((200, reply({"q": choice_answer("small", 0.0, probabilities)})), v=version(min_probability=None))
+        self.assertEqual((out["action"], out["reason"]), ("reasoning_model", "low_confidence"))
+
+    def test_low_confidence_and_low_probability_take_the_reasoning_route(self):
+        low_confidence, _ = self.route((200, reply({"q": choice_answer("small", 0.5)})))
+        self.assertEqual((low_confidence["action"], low_confidence["reason"]), ("reasoning_model", "low_confidence"))
+        probabilities = {"small": 0.2, "large": 0.65, "unsure": 0.15}
+        low_probability, _ = self.route((200, reply({"q": choice_answer("large", 0.9, probabilities)})))
+        self.assertEqual((low_probability["action"], low_probability["reason"]), ("reasoning_model", "low_confidence"))
+
+    def test_an_unusable_answer_takes_the_reasoning_route_once_even_with_an_outage_fallback(self):
+        fallback = {"action": "tier_default", "reason": "tier_default_jev_unavailable"}
+        out, t = self.route((200, reply({})), v=version(outage_fallback=fallback))
+        self.assertEqual((out["action"], out["reason"]), ("reasoning_model", "unavailable"))
+        self.assertIsNone(out["answer"])
+        self.assertIn("contract", out["error"])
+        self.assertEqual((len(t.requests), t.replies), (1, []))
+
+    def test_an_outage_takes_the_reasoning_route_unless_a_fallback_is_declared(self):
+        out, _ = self.route((503, b""))
+        self.assertEqual((out["action"], out["reason"]), ("reasoning_model", "outage"))
+        fallback = {"action": "tier_default", "reason": "tier_default_jev_unavailable"}
+        out, _ = self.route(OSError("down"), v=version(outage_fallback=fallback))
+        self.assertEqual((out["action"], out["reason"]), ("tier_default", "tier_default_jev_unavailable"))
+
+    def test_incomplete_inputs_take_the_reasoning_route_without_asking(self):
+        out, t = self.route(incomplete=True)
+        self.assertEqual((out["action"], out["reason"], out["answer"]), ("reasoning_model", "incomplete_inputs", None))
+        self.assertEqual(t.requests, [])
+
+    def test_a_noul_routes_by_its_cutoff(self):
+        noul = {"model": MODEL, "question": {"type": "noul", "instructions": "Urgent?"}, "cutoff": 0.7,
+                "rationale": "Replayed.", "approval": "jbaruch/example#2", "reasoning": "operator"}
+        yes, _ = self.route((200, reply({"q": {"type": "noul", "noul": 0.7}})), v=noul)
+        no, _ = self.route((200, reply({"q": {"type": "noul", "noul": 0.69}})), v=noul)
+        self.assertEqual((yes["action"], no["action"]), ("yes", "no"))
+
+    def test_an_unready_version_is_refused_before_sending(self):
+        unready = {
+            "no approval": version(approval=None),
+            "no reasoning route": version(reasoning=None),
+            "no unsure option": version(unsure=None),
+            "no confidence floor": version(min_confidence=None),
+            "zero confidence floor": version(min_confidence=0.0),
+            "unsure not a string": version(unsure=["unsure"]),
+            "unsure not offered": version(unsure="maybe"),
+            "cutoffs without rationale": version(rationale=None),
+            "malformed outage fallback": version(outage_fallback={"action": "tier_default"}),
+            "empty approval": version(approval=" "),
+        }
+        for name, doc in unready.items():
+            t = Transport()
+            with self.subTest(name), self.assertRaises(ValueError):
+                jev.route(doc, {"x": 1}, transport=t)
+            self.assertEqual(t.requests, [])
+
+
 class CliTest(unittest.TestCase):
     def run_cli(self, *args):
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, env=offline_env(), timeout=60)

@@ -18,7 +18,12 @@ Inputs:
       "min_probability" {option: p}: a pick whose own probability is below its
         threshold routes as "low_confidence";
       "actions" {option: action}: the action each option maps to (default:
-        the option name).
+        the option name);
+      "unsure" and "reasoning": the unsure option, and the route it and a
+        low-confidence pick take instead of "low_confidence".
+    A version file is the version a caller passes to jev-client.py `route`,
+    which routes live answers with the same function; see `check_version`
+    there for every key.
     Omit "long_context" or set it to false for the standard window.
     Use true to force long context or "auto" to select by request size.
     A flip is any case whose routed action differs. When both versions ask
@@ -60,7 +65,7 @@ def _load_client():
 
 jev = _load_client()
 
-QID = "q"
+QID = jev.ROUTE_QID
 
 
 def load_version(path: str) -> dict:
@@ -68,39 +73,7 @@ def load_version(path: str) -> dict:
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ValueError(f"{path}: cannot read a JSON question file ({type(exc).__name__})") from None
-    if not isinstance(doc, dict) or not isinstance(doc.get("question"), dict):
-        raise ValueError(f"{path}: needs a \"model\" string and a \"question\" object")
-    model = doc.get("model")
-    if not isinstance(model, str) or not model.strip():
-        raise ValueError(f"{path}: \"model\" must be a nonempty string")
-    long_context = doc.get("long_context", False)
-    if not isinstance(long_context, bool) and long_context != "auto":
-        raise ValueError(f'{path}: "long_context" must be a boolean or "auto"')
-    question = doc["question"]
-    jev._check_questions({QID: question})
-    if question["type"] == "noul":
-        cutoff = jev._unit(doc.get("cutoff"))
-        if cutoff is None:
-            raise ValueError(f"{path}: a noul question needs a \"cutoff\" in [0, 1]")
-        doc["cutoff"] = cutoff
-    else:
-        if "min_confidence" in doc:
-            floor = jev._unit(doc["min_confidence"])
-            if floor is None:
-                raise ValueError(f"{path}: \"min_confidence\" must be in [0, 1]")
-            doc["min_confidence"] = floor
-        options = question["criteria"]
-        thresholds = doc.get("min_probability", {})
-        if not isinstance(thresholds, dict) or not set(thresholds) <= set(options) or any(
-            jev._unit(p) is None for p in thresholds.values()
-        ):
-            raise ValueError(f"{path}: \"min_probability\" maps offered options to values in [0, 1]")
-        actions = doc.get("actions", {})
-        if not isinstance(actions, dict) or not set(actions) <= set(options) or not all(
-            isinstance(a, str) and a for a in actions.values()
-        ):
-            raise ValueError(f"{path}: \"actions\" maps offered options to nonempty action names")
-    return doc
+    return jev.check_version(doc, path)
 
 
 def load_cases(path: str) -> list:
@@ -135,17 +108,9 @@ def answer(version: dict, state: dict, transport=None) -> dict:
         state, {QID: version["question"]}, model=version["model"],
         long_context=None if long_context == "auto" else long_context, transport=transport,
     )[QID]
+    routed, _ = jev.routed(version, result)
     if version["question"]["type"] == "noul":
-        return {"p": result, "routed": "yes" if result >= version["cutoff"] else "no"}
-    pick = result["choice"]
-    floor = version.get("min_confidence")
-    threshold = version.get("min_probability", {}).get(pick)
-    if (floor is not None and result["confidence"] < floor) or (
-        threshold is not None and result["probabilities"][pick] < threshold
-    ):
-        routed = "low_confidence"
-    else:
-        routed = version.get("actions", {}).get(pick, pick)
+        return {"p": result, "routed": routed}
     return {**result, "routed": routed}
 
 

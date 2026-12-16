@@ -138,6 +138,12 @@ class ReplayTest(unittest.TestCase):
         out = replay_mod.replay(lowered, new, cases_of("c"), Scripted({("m", "c"): ("opus", 0.95)}))
         self.assertEqual([(f["old"]["routed"], f["new"]["routed"]) for f in out["flips"]], [("low_confidence", "opus")])
 
+    def test_a_declared_unsure_route_replays_as_the_live_route(self):
+        old = version("m")
+        new = version("m", unsure="unsure", reasoning="operator", actions={"unsure": "cheap"})
+        out = replay_mod.replay(old, new, cases_of("c"), Scripted({("m", "c"): "unsure"}))
+        self.assertEqual([(f["old"]["routed"], f["new"]["routed"]) for f in out["flips"]], [("unsure", "operator")])
+
     def test_flips_compare_mapped_actions(self):
         old = version("m", actions={"haiku": "cheap", "opus": "deep"})
         new = version("m", actions={"haiku": "cheap", "opus": "cheap"})
@@ -178,8 +184,9 @@ class CliTest(unittest.TestCase):
         bad_cases = self.write("bad.jsonl", '{"id": 1}\n')
         blank_model = self.write("blank.json", json.dumps(version(model=" ")))
         bad_threshold = self.write("badthr.json", json.dumps(version(min_probability={"nope": 0.5})))
+        list_unsure = self.write("listunsure.json", json.dumps(version(unsure=[])))
         for args in ((no_cutoff, no_cutoff, cases), (good, good, bad_cases), (good, blank_model, cases),
-                     (good, bad_threshold, cases)):
+                     (good, bad_threshold, cases), (good, list_unsure, cases)):
             with self.subTest(args):
                 result = self.run_cli("--old", args[0], "--new", args[1], "--cases", args[2])
                 self.assertEqual(result.returncode, 2)
