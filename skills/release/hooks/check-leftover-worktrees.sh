@@ -264,7 +264,7 @@ paragraphs = []
 expired = (local or {}).get("backups_expired", [])
 if expired:
     paragraphs.append("Session-start status — deleted {} worktree backup(s) older than 30 days that nobody restored: {}.".format(
-        len(expired), "; ".join(e["dir"] for e in expired)))
+        len(expired), "; ".join(e["dir"] + (" ({})".format(e["stash_entry"]) if e.get("stash_entry") else "") for e in expired)))
 backed_up = [r for r in (local or {}).get("worktrees_removed", []) if r.get("backup")]
 if backed_up:
     helper = os.path.join(os.path.dirname(os.path.dirname(prune)), "worktree-backup.py")

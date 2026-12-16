@@ -83,7 +83,7 @@ class Backup(unittest.TestCase):
         self.assertEqual(self.out("git", "-C", self.repo, "show", f"{result['stash_ref']}:tracked.txt"), "two")
         self.assertEqual(self.out("git", "-C", self.repo, "show", f"{result['stash_ref']}^3:notes/new.txt"), "draft")
         self.assertIn("100755", self.out("git", "-C", self.repo, "ls-tree", f"{result['stash_ref']}^3", "run.sh"))
-        self.assertIn(f"worktree-backup {result['id']}", self.out("git", "-C", self.repo, "stash", "list"))
+        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list"), "")  # the sole entry, removed
         self.assertEqual(self.out("git", "-C", self.wt, "status", "--porcelain"), "")
 
     def test_reapply_puts_the_work_back(self):
@@ -177,36 +177,60 @@ class Backup(unittest.TestCase):
                 self.assertNotIn("Traceback", out.stderr)
                 self.assertFalse(os.path.exists(os.path.join(self.tmp, "elsewhere")))
 
-    def expire(self, days, *extra):
-        now = __import__("time").time() + days * 86400
-        out = self.run_script("expire", "--now", str(now), *extra)
+    #: The fixture's fixed clock: every backup is stamped with it, and expiry
+    #: is judged at fixed offsets from it.
+    FIXED = "2026-01-01T00:00:00Z"
+    FIXED_EPOCH = 1767225600
+
+    def stamp(self, result):
+        manifest = self.manifest(result)
+        with open(os.path.join(result["dir"], "manifest.json"), "w") as handle:
+            json.dump({**manifest, "created": self.FIXED}, handle)
+
+    def expire(self, seconds, *extra):
+        out = self.run_script("expire", "--now", str(self.FIXED_EPOCH + seconds), *extra)
         self.assertIn(out.returncode, (0, 1), out.stderr)
         return json.loads(out.stdout)
 
-    def test_expire_deletes_only_backups_past_30_days(self):
+    def test_expire_deletes_only_backups_30_days_old(self):
+        day = 86400
+        self.write(self.wt, "tracked.txt", "mine\n")
+        result = self.create()
+        self.stamp(result)
+        half = os.path.join(self.root, "repo", "half-done")
+        os.makedirs(half)
+        os.utime(half, (self.FIXED_EPOCH, self.FIXED_EPOCH))
+        self.assertEqual(self.expire(30 * day - 1)["expired"], [])
+        dry = self.expire(30 * day, "--dry-run")
+        self.assertEqual(sorted(e["dir"] for e in dry["expired"]), sorted([result["dir"], half]))
+        self.assertTrue(os.path.isdir(result["dir"]))
+        report = self.expire(30 * day)
+        self.assertEqual(sorted(e["dir"] for e in report["expired"]), sorted([result["dir"], half]))
+        self.assertEqual(report["failed"], [])
+        self.assertFalse(os.path.exists(result["dir"]) or os.path.exists(half))
+        self.assertEqual(self.out("git", "-C", self.repo, "for-each-ref", "refs/worktree-backups"), "")
+
+    def test_expire_keeps_a_shared_stash_entry_and_says_so(self):
         self.write(self.wt, "tracked.txt", "theirs\n")
         self.git("-C", self.wt, "stash", "push", "-q", "-m", "someone else's work")
         theirs = self.out("git", "-C", self.repo, "rev-parse", "refs/stash")
         self.write(self.wt, "tracked.txt", "mine\n")
         result = self.create()
-        os.makedirs(os.path.join(self.root, "repo", "half-done"))
-        os.utime(os.path.join(self.root, "repo", "half-done"), (0, 0))
-        dry = self.expire(31, "--dry-run")
-        self.assertEqual(sorted(e["dir"] for e in dry["expired"]),
-                         sorted([result["dir"], os.path.join(self.root, "repo", "half-done")]))
-        self.assertTrue(os.path.isdir(result["dir"]))
-        # At 29 days only the invalid directory (mtime 1970) goes.
-        self.assertEqual(self.expire(29)["expired"],
-                         [{"dir": os.path.join(self.root, "repo", "half-done"), "id": None, "created": None}])
-        self.assertTrue(os.path.isdir(result["dir"]))
-        report = self.expire(31)
-        self.assertEqual([e["id"] for e in report["expired"]], [result["id"]])
-        self.assertEqual(report["failed"], [])
+        self.stamp(result)
+        ours = self.manifest(result)["stash"]
+        report = self.expire(31 * 86400)
+        self.assertEqual(len(report["expired"]), 1)
+        self.assertIn("other entries share refs/stash", report["expired"][0]["stash_entry"])
         self.assertFalse(os.path.exists(result["dir"]))
-        self.assertEqual(self.out("git", "-C", self.repo, "for-each-ref", "refs/worktree-backups"), "")
-        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list", "--format=%H"), theirs)
+        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list", "--format=%H").splitlines(), [ours, theirs])
 
-    def test_drop_stores_back_an_entry_a_concurrent_push_shifted_in(self):
+    def test_sole_stash_entry_is_removed_and_a_shared_one_kept(self):
+        self.write(self.wt, "tracked.txt", "mine\n")
+        alone = self.create()
+        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list"), "")
+        self.assertEqual(self.out("git", "-C", self.repo, "rev-parse", alone["stash_ref"]), self.manifest(alone)["stash"])
+
+    def test_concurrent_push_keeps_both_entries(self):
         spec = importlib.util.spec_from_file_location("worktree_backup", _SCRIPT)
         assert spec and spec.loader
         module: Any = importlib.util.module_from_spec(spec)
@@ -215,21 +239,21 @@ class Backup(unittest.TestCase):
         self.git("-C", self.wt, "stash", "push", "-q", "-m", "worktree-backup ours")
         ours = self.out("git", "-C", self.repo, "rev-parse", "refs/stash")
         real = module.run_git
-        pushed = []
 
         def racing(cwd, *args):
-            if args[:2] == ("stash", "drop") and not pushed:
+            if args[:2] == ("update-ref", "-d"):
                 self.write(self.wt, "tracked.txt", "theirs\n")
                 self.git("-C", self.wt, "stash", "push", "-q", "-m", "pushed meanwhile")
-                pushed.append(self.out("git", "-C", self.repo, "rev-parse", "refs/stash"))
             return real(cwd, *args)
 
         old_env = dict(os.environ)
         os.environ.update(self.env)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old_env)))
         module.run_git = racing
-        self.assertIsNone(module.drop_entry(self.repo, ours))
-        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list", "--format=%H"), pushed[0])
+        self.assertIn("moved while it was being dropped", module.drop_entry(self.repo, ours))
+        listed = self.out("git", "-C", self.repo, "stash", "list", "--format=%H").splitlines()
+        self.assertEqual(len(listed), 2)
+        self.assertEqual(listed[1], ours)
 
     def test_restore_refuses_a_moved_ref(self):
         self.write(self.wt, "tracked.txt", "two\n")

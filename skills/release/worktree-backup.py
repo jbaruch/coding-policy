@@ -44,9 +44,11 @@ $PRUNE_BACKUP_ROOT or ~/.worktree-backups and <id> is
 In the repository, `refs/worktree-backups/<id>/head` keeps HEAD and
 `refs/worktree-backups/<id>/stash` keeps the stash commit, so git's garbage
 collection keeps both. The stash entry `create` pushed is found by its
-unique tag (`worktree-backup <id>`), never by its position, and stays in
-refs/stash until `expire` drops it with the backup (below), checking the
-commit git reports dropping, so no other actor's entry is lost.
+unique tag (`worktree-backup <id>`), never by its position. Once the backup's
+own ref holds it, it is removed from refs/stash only when it is the sole
+entry there, by one compare-and-swap `git update-ref -d refs/stash <sha>`:
+git has no atomic way to drop one entry among others. Otherwise it stays,
+reported, and `expire` tries again.
 
 Limits (constants below): every untracked file must fit UNTRACKED_BYTES and
 UNTRACKED_FILES, or nothing is changed and `create` exits 3, so the caller
@@ -62,9 +64,9 @@ resolved path, is refused.
 
 `expire` deletes every backup created more than RETENTION_DAYS (30) days ago,
 restored or not (operator decision, 2026-12-16): its tagged refs/stash entry
-(dropped by the commit `git stash drop` reports, and any other entry a
-concurrent push shifted under it stored straight back), its refs
-(compare-and-swap `update-ref -d`), then its directory. A directory without
+when it is the sole entry there (as above; otherwise the entry stays and the
+row says so in "stash_entry"), its refs (compare-and-swap `update-ref -d`),
+then its directory. A directory without
 a valid manifest goes by its modification time. Anything that cannot be
 removed safely is kept and named. `lib/prune-worktrees.sh` runs it on every
 live run.
@@ -87,9 +89,10 @@ Contract:
           list    {"root", "backups": [<manifest + "dir">],
                    "invalid": [{"dir", "error"}]}
           expire  {"retention_days": 30, "dry_run": bool,
-                   "expired": [{"dir", "id", "created"}],
+                   "expired": [{"dir", "id", "created"[, "stash_entry"]}],
                    "failed": [{"dir", "id", "created", "error"}]}
                   (id and created are null for an invalid directory;
+                  stash_entry says why a tagged refs/stash entry stays;
                   exit 1 when anything failed)
           restore {"restored": <path>, "branch": <name>|null,
                    "stash_applied": bool, "ignored": <int>}
@@ -118,8 +121,6 @@ SCHEMA_VERSION = 1
 #: A backup nobody restored within this many days is deleted by `expire`
 #: (operator decision, 2026-12-16: "if nobody asked for it, it can go").
 RETENTION_DAYS = 30
-#: Attempts to drop one stash entry when concurrent pushes keep shifting it.
-DROP_ATTEMPTS = 3
 UNTRACKED_BYTES = 50 * 1024 * 1024
 UNTRACKED_FILES = 5000
 IGNORED_FILE_BYTES = 64 * 1024
@@ -255,7 +256,7 @@ def special_entries(worktree):
         if current == worktree:
             dirs[:] = [d for d in dirs if d != ".git"]
         for name in files:
-            mode = os.lstat(os.path.join(current, name)).st_mode
+            mode = os.lstat(os.path.join(current, name)).st_mode  # once per entry
             if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
                 found.append(os.path.relpath(os.path.join(current, name), worktree))
     return sorted(found)
@@ -315,36 +316,32 @@ def own_stash(worktree, ident):
 
 
 def drop_entry(repo, sha):
-    """Drop the refs/stash entry holding <sha>. `git stash drop` names the
-    commit it actually dropped; when a concurrent push shifted another entry
-    under the index, that entry is stored straight back and the drop retried.
-    Return None when dropped or absent, else what remains to do by hand."""
-    for _ in range(DROP_ATTEMPTS):
-        entries = stash_entries(repo)
-        index = next((i for i, (each, _subject) in enumerate(entries) if each == sha), None)
-        if index is None:
-            return None
-        done = run_git(repo, "stash", "drop", f"stash@{{{index}}}")
-        if done.returncode != 0:
-            err = done.stderr.decode("utf-8", "replace").strip().splitlines()
-            return f"`git stash drop stash@{{{index}}}` failed: {err[-1] if err else 'no message'}"
-        match = re.search(r"\(([0-9a-f]{40,64})\)", done.stdout.decode("utf-8", "replace"))
-        dropped = match.group(1) if match else None
-        if dropped == sha:
-            return None
-        if dropped is None:
-            return f"`git stash drop` did not name the entry it dropped; check `git -C {repo} stash list`"
-        subject = git(repo, "log", "-1", "--format=%s", dropped).strip()
-        if run_git(repo, "stash", "store", "-m", subject, dropped).returncode != 0:
-            return (f"another actor's stash entry {dropped} was dropped by a concurrent push and could not be "
-                    f"stored back: run `git -C {repo} stash store -m {json.dumps(subject)} {dropped}`")
-    return f"refs/stash kept moving; drop the entry for {sha} by hand"
+    """Delete this backup's refs/stash entry only when it is the sole entry,
+    with one compare-and-swap `git update-ref -d refs/stash <sha>`: git has
+    no atomic way to drop one entry among others, and dropping by index can
+    delete an entry a concurrent push shifted under it. Return None when it
+    is gone, else why it stays and how to drop it by hand."""
+    entries = stash_entries(repo)
+    if not any(each == sha for each, _subject in entries):
+        return None
+    keep = (f"its stash entry {sha} stays in refs/stash; drop it by hand with `git -C {repo} stash drop "
+            f"stash@{{<n>}}` after finding <n> in `git -C {repo} stash list`")
+    if [each for each, _subject in entries] != [sha]:
+        return keep + " (other entries share refs/stash, so it is not dropped automatically)"
+    if run_git(repo, "update-ref", "-d", "refs/stash", sha).returncode != 0:
+        return keep + " (refs/stash moved while it was being dropped)"
+    return None
 
 
-def undo(worktree, refs, target, stash):
+def undo(worktree, refs, target, stash, untracked=()):
     """Undo a failed create; return what could not be undone."""
     left = []
-    if stash and run_git(worktree, "stash", "apply", "--index", stash).returncode != 0:
+    try:
+        apply_stash(worktree, {"stash": stash, "untracked": list(untracked)})
+        restored = True
+    except (Failure, OSError):
+        restored = False
+    if stash and not restored:
         left.append(f"the worktree's changes are not back in place; they stay in commit {stash}, under "
                     f"{', '.join(refs) or 'refs/stash'}, with the backup directory {target}: "
                     f"run `git -C {worktree} stash apply --index {stash}`")
@@ -412,8 +409,9 @@ def create(shared, worktree, branch, head):
             stash_ref = f"{REF_PREFIX}/{ident}/stash"
             git(worktree, "update-ref", stash_ref, stash)
             refs.append(stash_ref)
-            # Kept in refs/stash too: git has no compare-and-swap drop, and
-            # dropping by index could delete another actor's entry.
+            warning = drop_entry(worktree, stash)
+            if warning:
+                warnings.append(warning)
         # After the stash the worktree holds only tracked, unchanged files and
         # ignored ones; verify compares against this.
         after_stash = tree_digest(worktree)
@@ -431,8 +429,8 @@ def create(shared, worktree, branch, head):
     except Retained:
         raise
     except (Failure, OSError) as exc:
-        left = undo(worktree, refs, target, stash)
-        if stash and not left:
+        left = undo(worktree, refs, target, stash, untracked_modes)
+        if stash and not left and any(each == stash for each, _subject in stash_entries(worktree)):
             left.append(f"its stash entry stays in refs/stash, tagged 'worktree-backup {ident}' (the work is back in "
                         f"place, so it is a duplicate): drop it with `git -C {worktree} stash drop stash@{{<n>}}` "
                         f"after finding <n> with `git -C {worktree} stash list`")
@@ -571,7 +569,7 @@ def expire(now, dry_run):
             if manifest["stash"]:
                 left = drop_entry(repo, manifest["stash"])
                 if left:
-                    problems.append(left)
+                    row["stash_entry"] = left
             for ref_key, sha_key in (("head_ref", "head"), ("stash_ref", "stash")):
                 if manifest[ref_key]:
                     done = run_git(repo, "update-ref", "-d", manifest[ref_key], manifest[sha_key])

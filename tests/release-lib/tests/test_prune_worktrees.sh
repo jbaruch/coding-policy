@@ -428,7 +428,7 @@ main() {
   echo "5. a modified file in a merged worktree is stashed into the backup, then the worktree removed"
   if [[ -n "$bk5" ]] && ! listed "$SHARED" "$ROOT/one-modified" \
     && [[ "$(git -C "$SHARED" show "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stash_ref"])' "$bk5/manifest.json"):f")" == changed ]] \
-    && ! grep -qv 'worktree-backup ' <<<"$(git -C "$SHARED" stash list --format=%gs)"; then pass; else fail "modified backup: out=$OUT err=$ERRTEXT"; fi
+    && [[ -z "$(git -C "$SHARED" stash list)" ]]; then pass; else fail "modified backup: out=$OUT err=$ERRTEXT"; fi
   echo "5b. a merged clean worktree needs no backup"
   if [[ -z "$(removed_backup "$ROOT/one-merged")" ]]; then pass; else fail "clean backup: out=$OUT"; fi
   echo "6. a detached worktree holding an unpushed commit is kept"
@@ -601,10 +601,13 @@ main() {
   exdir="$(PRUNE_BACKUP_ROOT="$exroot" python3 "$(dirname "$SCRIPT")/../worktree-backup.py" create "$SHARED" "$ex" --branch review/expiry --head "$(git -C "$ex" rev-parse HEAD)" \
     | python3 -c 'import json,sys; print(json.load(sys.stdin)["dir"])')" || die "backup for 2q failed"
   git -C "$ex" stash apply -q --index "$(git -C "$SHARED" rev-parse "refs/worktree-backups/$(basename "$exdir")/stash")" || die "reapply for 2q failed"
-  PRUNE_BACKUP_ROOT="$exroot" run "$SHARED" --dry-run
+  # A fixed clock: the backup is stamped 2026-01-01 and judged from there.
+  python3 -c 'import json,sys; p=sys.argv[1]; m=json.load(open(p)); m["created"]="2026-01-01T00:00:00Z"; json.dump(m, open(p, "w"))' "$exdir/manifest.json" || die "stamp 2q failed"
+  local fixed=1767225600
+  PRUNE_BACKUP_ROOT="$exroot" PRUNE_NOW="$(( fixed + 30 * 86400 - 1 ))" run "$SHARED" --dry-run
   local dry_expired; dry_expired="$(field backups_expired)"
-  PRUNE_BACKUP_ROOT="$exroot" PRUNE_NOW="$(( $(date +%s) + 31 * 86400 ))" run "$SHARED"
-  echo "2q. a backup older than 30 days is deleted with its refs and stash entry, and reported"
+  PRUNE_BACKUP_ROOT="$exroot" PRUNE_NOW="$(( fixed + 30 * 86400 ))" run "$SHARED"
+  echo "2q. a backup 30 days old is deleted with its refs and stash entry, and reported; a second younger stays"
   if [[ "$dry_expired" == "[]" && "$(field backups_expired)" == *"$exdir"* && ! -e "$exdir" ]] \
     && [[ -z "$(git -C "$SHARED" for-each-ref "refs/worktree-backups/$(basename "$exdir")")" ]] \
     && ! grep -q "worktree-backup $(basename "$exdir")" <<<"$(git -C "$SHARED" stash list --format=%gs)"; then pass; else fail "expiry: out=$OUT err=$ERRTEXT"; fi

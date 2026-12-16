@@ -316,7 +316,10 @@ main() {
   dir2c="$(PRUNE_BACKUP_ROOT="$CASE/backups" python3 "$helper2c" create "$SHARED" "$ROOT/expiring" --branch review/expiring \
     --head "$(git -C "$ROOT/expiring" rev-parse HEAD)" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dir"])')" || die "backup for c2c failed"
   quiet "remove expiring" git -C "$SHARED" worktree remove "$ROOT/expiring"
-  run_hook "$SHARED" PRUNE_BACKUP_ROOT="$CASE/backups" PRUNE_NOW="$(( $(date +%s) + 31 * 86400 ))"
+  # A fixed clock: the backup is stamped at the suite's PRUNE_NOW and judged 30 days later.
+  python3 -c 'import json,sys,datetime; p=sys.argv[1]; m=json.load(open(p)); m["created"]=datetime.datetime.fromtimestamp(int(sys.argv[2]), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"); json.dump(m, open(p, "w"))' \
+    "$dir2c/manifest.json" "$PRUNE_NOW" || die "stamp c2c failed"
+  run_hook "$SHARED" PRUNE_BACKUP_ROOT="$CASE/backups" PRUNE_NOW="$(( PRUNE_NOW + 30 * 86400 ))"
   ctx="$(context)"
   if [[ $RC -eq 0 && ! -e "$dir2c" ]] && [[ "$ctx" == *"deleted 1 worktree backup(s) older than 30 days that nobody restored: $dir2c"* ]]; then pass
   else fail "c2c: RC=$RC OUT=$OUT ERR=$ERR"; fi

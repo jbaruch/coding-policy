@@ -158,11 +158,12 @@
 #            "branches_deleted":["<name>"],
 #            "branches_kept":[{"branch","reason"[,"unpushed_commits","age_hours","command"]}],
 #            "locks_released":[{"path","branch","lock_reason"}],
-#            "backups_expired":[{"dir","id","created"}],
+#            "backups_expired":[{"dir","id","created"[,"stash_entry"]}],
 #           backups_expired lists the worktree backups `worktree-backup.py
 #           expire` deleted because they were older than its retention (30
 #           days); a dry run lists the ones a live run would delete, deleting
-#           none. id and created are null for an invalid backup directory.
+#           none. id and created are null for an invalid backup directory;
+#           stash_entry says why a backup's tagged refs/stash entry stays.
 #            "failed":[{"target","error"}]}
 #           reason is one of: changed (it changed between judgment and
 #           removal, or origin's proof went away), checked-out (a worktree
@@ -483,7 +484,7 @@ import json, sys
 report = json.loads(sys.argv[1])
 with open(sys.argv[2], "ab") as rows:
     for entry in report["expired"]:
-        fields = ["expired", entry["dir"], "", "", entry["id"] or "", entry["created"] or ""]
+        fields = ["expired", entry["dir"], "", entry.get("stash_entry") or "", entry["id"] or "", entry["created"] or ""]
         rows.write(b"".join(f.encode("utf-8", "surrogateescape") + b"\0" for f in fields))
     for entry in report["failed"]:
         fields = ["failed", entry["dir"], "", "backup not expired: " + entry["error"], "", ""]
@@ -2062,7 +2063,10 @@ for index in range(0, len(fields), 6):
                                    "git -C {0} switch -c <branch> && git -C {0} push -u origin HEAD".format(where))
         result["worktrees_kept"].append(kept)
     elif kind == "expired":
-        result["backups_expired"].append({"dir": target, "id": head or None, "created": extra or None})
+        expired = {"dir": target, "id": head or None, "created": extra or None}
+        if reason:
+            expired["stash_entry"] = reason
+        result["backups_expired"].append(expired)
     elif kind == "released":
         result["locks_released"].append({"path": target, "branch": branch or None, "lock_reason": reason})
     elif kind == "branch-deleted":
