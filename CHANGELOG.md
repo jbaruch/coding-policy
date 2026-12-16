@@ -1,3 +1,7 @@
+## 0.10.109 — 2026-12-16
+
+- feat(worktrees): back up landed worktrees before removing them (#972)
+
 ## 0.10.108 — 2026-12-16
 
 - fix(worktrees): say when landed-proof runs without origin-repo.py (#973)
