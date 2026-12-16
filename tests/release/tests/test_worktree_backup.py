@@ -81,7 +81,7 @@ class Backup(unittest.TestCase):
         self.assertEqual(self.out("git", "-C", self.repo, "show", f"{result['stash_ref']}:tracked.txt"), "two")
         self.assertEqual(self.out("git", "-C", self.repo, "show", f"{result['stash_ref']}^3:notes/new.txt"), "draft")
         self.assertIn("100755", self.out("git", "-C", self.repo, "ls-tree", f"{result['stash_ref']}^3", "run.sh"))
-        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list"), "")
+        self.assertIn(f"worktree-backup {result['id']}", self.out("git", "-C", self.repo, "stash", "list"))
         self.assertEqual(self.out("git", "-C", self.wt, "status", "--porcelain"), "")
 
     def test_reapply_puts_the_work_back(self):
@@ -120,6 +120,18 @@ class Backup(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.wt, "secret-notes.txt")).st_mode), 0o600)
 
+    def test_private_and_empty_directories_survive_reapply(self):
+        self.write(self.wt, "private/notes.txt", "mine\n")
+        os.chmod(os.path.join(self.wt, "private"), 0o700)
+        os.makedirs(os.path.join(self.wt, "empty"))
+        os.chmod(os.path.join(self.wt, "empty"), 0o750)
+        result = self.create()
+        self.assertFalse(os.path.exists(os.path.join(self.wt, "private")))
+        out = self.run_script("reapply", result["dir"], self.wt)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.wt, "private")).st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.wt, "empty")).st_mode), 0o750)
+
     def test_verify_catches_an_ignored_write_after_the_backup(self):
         self.write(self.wt, "notes.txt", "draft\n")
         result = self.create()
@@ -134,15 +146,18 @@ class Backup(unittest.TestCase):
         self.git("-C", self.wt, "stash", "push", "-q", "-m", "someone else's work")
         theirs = self.out("git", "-C", self.repo, "rev-parse", "refs/stash")
         self.write(self.wt, "tracked.txt", "mine\n")
-        self.create()
-        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list", "--format=%H"), theirs)
+        result = self.create()
+        entries = self.out("git", "-C", self.repo, "stash", "list", "--format=%H").splitlines()
+        self.assertEqual(entries, [self.manifest(result)["stash"], theirs])
 
     def test_out_of_range_mode_is_refused_before_anything_happens(self):
         self.write(self.wt, "run.log", "small\n")
         result = self.create()
         path = os.path.join(result["dir"], "manifest.json")
         manifest = self.manifest(result)
-        for bad in ({"ignored": [{"path": "run.log", "mode": -1}]}, {"schema_version": True}):
+        for bad in ({"ignored": [{"path": "run.log", "mode": -1}]}, {"schema_version": True},
+                    {"untracked": [{"path": ".", "mode": 0}]}, {"untracked": [{"path": "a\u0000b", "mode": 0}]},
+                    {"created": "2026-13-45T99:00:00Z"}, {"id": "not-an-id"}):
             with self.subTest(bad=bad):
                 with open(path, "w") as handle:
                     json.dump({**manifest, **bad}, handle)

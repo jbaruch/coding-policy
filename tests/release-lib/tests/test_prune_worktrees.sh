@@ -424,7 +424,7 @@ main() {
   echo "5. a modified file in a merged worktree is stashed into the backup, then the worktree removed"
   if [[ -n "$bk5" ]] && ! listed "$SHARED" "$ROOT/one-modified" \
     && [[ "$(git -C "$SHARED" show "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stash_ref"])' "$bk5/manifest.json"):f")" == changed ]] \
-    && [[ -z "$(git -C "$SHARED" stash list)" ]]; then pass; else fail "modified backup: out=$OUT err=$ERRTEXT"; fi
+    && ! grep -qv 'worktree-backup ' <<<"$(git -C "$SHARED" stash list --format=%gs)"; then pass; else fail "modified backup: out=$OUT err=$ERRTEXT"; fi
   echo "5b. a merged clean worktree needs no backup"
   if [[ -z "$(removed_backup "$ROOT/one-merged")" ]]; then pass; else fail "clean backup: out=$OUT"; fi
   echo "6. a detached worktree holding an unpushed commit is kept"

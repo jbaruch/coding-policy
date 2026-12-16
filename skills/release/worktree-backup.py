@@ -22,24 +22,28 @@ $PRUNE_BACKUP_ROOT or ~/.worktree-backups and <id> is
 `<UTC yyyymmddTHHMMSSZ>-<worktree name>-<short head>`. It holds:
   manifest.json  written last; a directory without a valid one is reported
                  by `list` and refused by `restore`. Schema version 1:
-                 {"schema_version": 1, "id", "created", "repository": <shared
+                 {"schema_version": 1, "id": <the directory name, format
+                 above>, "created": <yyyy-mm-ddTHH:MM:SSZ>, "repository": <shared
                  checkout>, "worktree": <path>, "branch": <name>|null,
                  "head": <sha>, "head_ref", "stash": <sha>|null,
                  "stash_ref": <ref>|null, "untracked": [{"path", "mode"}],
                  "ignored": [{"path", "mode"}], "ignored_skipped": <int>,
                  "ignored_digest": <sha256 hex>}
-                 untracked lists each untracked non-symlink file's full
-                 permission bits; the stash keeps only git's 0644/0755, so
-                 reapply and restore set them again.
+                 untracked lists every untracked directory (empty ones
+                 included) and non-symlink file with its full permission
+                 bits; the stash keeps only files, with git's 0644/0755, so
+                 reapply and restore recreate the directories and set every
+                 mode again. Every path is relative and normalized: no
+                 empty, "." or ".." segment and no NUL.
   ignored/       small ignored files at their relative paths, mode 0600 here,
                  their own mode recorded and reapplied on restore; symlinks
                  are copied as symlinks, never followed.
 In the repository, `refs/worktree-backups/<id>/head` keeps HEAD and
 `refs/worktree-backups/<id>/stash` keeps the stash commit, so git's garbage
 collection keeps both. The stash entry `create` pushed is found by its
-unique tag, never by its position, and dropped from refs/stash once its ref
-exists; any other entry a concurrent push shifted under the drop is stored
-back, and a failed drop is reported, never hidden.
+unique tag (`worktree-backup <id>`), never by its position, and stays in
+refs/stash: git has no compare-and-swap drop, and dropping by index could
+delete an entry another actor pushed meanwhile. It is safe to drop by hand.
 
 Limits (constants below): every untracked file must fit UNTRACKED_BYTES and
 UNTRACKED_FILES, or nothing is changed and `create` exits 3, so the caller
@@ -97,10 +101,16 @@ CACHE_DIRS = frozenset({"node_modules", ".venv", "venv", "__pycache__", ".pytest
 CLOUD_DIRS = (os.path.join("~", "Library", "CloudStorage"), os.path.join("~", "Library", "Mobile Documents"))
 REF_PREFIX = "refs/worktree-backups"
 SHA = re.compile(r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+#: <UTC yyyymmddTHHMMSSZ>-<worktree name>-<12 hex of HEAD>
+ID_FORMAT = re.compile(r"\d{8}T\d{6}Z-[A-Za-z0-9_-][A-Za-z0-9._-]*-[0-9a-f]{12}")
 
 
 class Failure(Exception):
     """Exit 1 with this message."""
+
+
+class Retained(Failure):
+    """A failure after which nothing is undone, because the work's location is uncertain."""
 
 
 def run_git(cwd, *args):
@@ -163,10 +173,25 @@ def ignored_digest(worktree):
     return digest.hexdigest()
 
 
+def untracked_dirs(worktree):
+    """Every directory no tracked file is under, empty ones included, with its mode.
+
+    The stash keeps files, not directories: empty ones vanish and the rest
+    come back with the umask's mode, so both are recorded here.
+    """
+    listing = git(worktree, "ls-files", "-z", "--others", "--exclude-standard", "--directory")
+    found = []
+    for top in (rel.rstrip("/") for rel in listing.split("\0") if rel.endswith("/")):
+        for current, dirs, _files in os.walk(os.path.join(worktree, top), followlinks=False):
+            found.append({"path": os.path.relpath(current, worktree), "mode": stat.S_IMODE(os.lstat(current).st_mode)})
+            dirs.sort()
+    return found
+
+
 def choose(worktree):
     """(untracked modes, ignored files to copy, skipped count), or the too-large refusal."""
     untracked = others(worktree, ignored=False)
-    modes, total = [], 0
+    modes, total = untracked_dirs(worktree), 0
     for rel in untracked:
         st = os.lstat(os.path.join(worktree, rel))
         total += st.st_size
@@ -211,26 +236,6 @@ def own_stash(worktree, ident):
     if len(mine) > 1:
         raise Failure(f"refs/stash holds {len(mine)} entries tagged {tag!r}")
     return mine[0] if mine else None
-
-
-def drop_own(worktree, sha):
-    """Drop this backup's entry from refs/stash, restoring any other entry a
-    concurrent push shifted under it. Return a warning, or None."""
-    before = stash_entries(worktree)
-    index = next((i for i, (each, _) in enumerate(before) if each == sha), None)
-    if index is None:
-        return None
-    run_git(worktree, "stash", "drop", "--quiet", f"stash@{{{index}}}")
-    after = stash_entries(worktree)
-    lost = [(each, subject) for each, subject in before if each != sha and (each, subject) not in after]
-    for each, subject in lost:
-        if run_git(worktree, "stash", "store", "-m", subject, each).returncode != 0:
-            return f"stash entry {each} ({subject}) was dropped by mistake and could not be stored back; run `git -C {worktree} stash store {each}`"
-    if lost:
-        return f"refs/stash moved during the drop; {len(lost)} other entr(ies) were stored back on top"
-    if any(each == sha for each, _ in after):
-        return f"the stash entry {sha} stays in refs/stash; drop it by hand once the backup is confirmed"
-    return None
 
 
 def undo(worktree, refs, target, stash):
@@ -286,7 +291,14 @@ def create(shared, worktree, branch, head):
                          "stash", "push", "--quiet", "--include-untracked", "-m", f"worktree-backup {ident}")
         # Found by its unique tag, never by the shared stack's top: another
         # push may land between these commands.
-        stash = own_stash(worktree, ident)
+        try:
+            stash = own_stash(worktree, ident)
+        except Failure as exc:
+            # The push may have moved the work out; nothing is undone, so it
+            # stays findable under its tag.
+            raise Retained(f"{exc}; the work may now be only in refs/stash, tagged 'worktree-backup {ident}', "
+                           f"with HEAD under {head_ref}: find it with `git -C {worktree} stash list` "
+                           f"and apply it with `git -C {worktree} stash apply --index <entry>`") from exc
         if pushed.returncode != 0:
             err = pushed.stderr.decode("utf-8", "replace").strip().splitlines()
             raise Failure(f"git stash push failed (exit {pushed.returncode}): {err[-1] if err else 'no message'}")
@@ -295,9 +307,8 @@ def create(shared, worktree, branch, head):
             stash_ref = f"{REF_PREFIX}/{ident}/stash"
             git(worktree, "update-ref", stash_ref, stash)
             refs.append(stash_ref)
-            warning = drop_own(worktree, stash)
-            if warning:
-                warnings.append(warning)
+            # Kept in refs/stash too: git has no compare-and-swap drop, and
+            # dropping by index could delete another actor's entry.
         manifest = {"schema_version": SCHEMA_VERSION, "id": ident,
                     "created": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "repository": os.path.abspath(shared), "worktree": os.path.abspath(worktree),
@@ -309,6 +320,8 @@ def create(shared, worktree, branch, head):
             json.dump(manifest, handle, indent=1, sort_keys=True)
         os.chmod(partial, 0o600)
         os.replace(partial, os.path.join(target, "manifest.json"))
+    except Retained:
+        raise
     except (Failure, OSError) as exc:
         left = undo(worktree, refs, target, stash)
         raise Failure(f"backup of {worktree} failed: {exc}; "
@@ -336,15 +349,34 @@ def load_manifest(target):
     if not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int \
             or manifest["schema_version"] != SCHEMA_VERSION:
         raise Failure(f"{path} is not schema_version {SCHEMA_VERSION}; this script reads only that version")
+    def relative(p):
+        parts = p.split("/") if isinstance(p, str) else []
+        return bool(parts) and "\0" not in p and all(part not in ("", ".", "..") for part in parts)
+
     def entries(v):
         return isinstance(v, list) and all(
-            isinstance(e, dict) and set(e) == {"path", "mode"} and isinstance(e["path"], str) and e["path"]
-            and not os.path.isabs(e["path"]) and ".." not in e["path"].split("/")
+            isinstance(e, dict) and set(e) == {"path", "mode"} and relative(e["path"])
             and type(e["mode"]) is int and 0 <= e["mode"] <= 0o7777 for e in v)
 
+    def ident_ok(v):
+        if not isinstance(v, str) or not ID_FORMAT.fullmatch(v):
+            return False
+        try:
+            datetime.datetime.strptime(v[:16], "%Y%m%dT%H%M%SZ")
+        except ValueError:
+            return False
+        return True
+
+    def timestamp(v):
+        try:
+            datetime.datetime.strptime(v, "%Y-%m-%dT%H:%M:%SZ")
+        except (TypeError, ValueError):
+            return False
+        return True
+
     checks = {
-        "id": lambda v: isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z0-9._-]+", v)),
-        "created": lambda v: isinstance(v, str) and bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", v)),
+        "id": ident_ok,
+        "created": timestamp,
         "repository": lambda v: isinstance(v, str) and os.path.isabs(v),
         "worktree": lambda v: isinstance(v, str) and os.path.isabs(v),
         "branch": lambda v: v is None or (isinstance(v, str) and bool(v)),
@@ -375,15 +407,18 @@ def verified_refs(repo, manifest):
 
 
 def apply_stash(worktree, manifest):
-    """Apply the backup's stash, then give each untracked file its recorded mode."""
-    if not manifest["stash"]:
-        return False
-    git(worktree, "stash", "apply", "--index", manifest["stash"])
-    for entry in manifest["untracked"]:
+    """Apply the backup's stash, recreate empty untracked directories, then
+    give every untracked file and directory its recorded mode, deepest first."""
+    applied = manifest["stash"] is not None
+    if applied:
+        git(worktree, "stash", "apply", "--index", manifest["stash"])
+    for entry in sorted(manifest["untracked"], key=lambda e: e["path"].count("/"), reverse=True):
         path = os.path.join(worktree, entry["path"])
-        if os.path.lexists(path) and not os.path.islink(path):
+        if not os.path.lexists(path):
+            os.makedirs(path, exist_ok=True)  # an empty untracked directory
+        if not os.path.islink(path):
             os.chmod(path, entry["mode"])
-    return True
+    return applied
 
 
 def reapply(target, worktree):
