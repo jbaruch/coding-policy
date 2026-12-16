@@ -22,7 +22,7 @@ alwaysApply: true
 
 ## I/O Conventions
 - Send results to stdout and diagnostics to stderr.
-- Exit 0 on success, nonzero on failure. Use meaningful codes when supported.
+- Exit 0 on success and nonzero on failure, with meaningful codes when supported.
 - Keep reruns safe when outputs or resources already exist.
 
 ## Session Scratchpads

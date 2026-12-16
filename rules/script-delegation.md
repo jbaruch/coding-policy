@@ -17,5 +17,4 @@ description: Deterministic operations → script, a fixed answer set read by mea
 - Put reusable deterministic logic in executable scripts.
 - Bounded classification needs its approved bounds, the `jev` skill's question-quality checks and its standard client.
 - Reasoning stays with the model.
-- Classification approval waives no unrelated gate.
-- It grants no authority for third-party communication, data deletion or merge.
+- Classification approval waives no unrelated gate and grants no authority for third-party communication, data deletion or merge.
