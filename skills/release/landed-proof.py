@@ -13,7 +13,9 @@ Steps, in order; the first that proves it decides:
                 cleanly to the default tip's own tree: merging <head> would
                 change nothing (a squash or rebase merge). A head with its fork
                 point's tree, such as only empty commits, fails this step.
-  merged-pr     a pull request merged into the default branch, found by
+  merged-pr     needs `origin-repo.py` beside this script (run the installed
+                copy, not a copy of this file alone); a pull request merged
+                into the default branch, found by
                 <branch> (`gh pr list --head`) or by <head>
                 (`commits/<head>/pulls`), whose head commit is <head> or holds
                 it, so no local commit was made after it. The PR's head must be
@@ -165,7 +167,11 @@ def gh_json(*args):
 
 
 def origin_slug(repo):
-    run = subprocess.run([sys.executable, os.path.join(HERE, "origin-repo.py"), repo], capture_output=True)
+    helper = os.path.join(HERE, "origin-repo.py")
+    if not os.path.isfile(helper):
+        raise StepError(f"origin-repo.py not found beside landed-proof.py in {HERE}; run the installed copy "
+                        "or reinstall coding-policy, never a copy of landed-proof.py alone")
+    run = subprocess.run([sys.executable, helper, repo], capture_output=True)
     if run.returncode != 0:
         err = run.stderr.decode("utf-8", "replace").strip().splitlines()
         raise StepError(f"cannot name origin's GitHub repository: {err[-1] if err else 'origin-repo.py failed'}")
