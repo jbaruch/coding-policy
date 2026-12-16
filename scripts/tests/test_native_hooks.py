@@ -47,6 +47,28 @@ class NativeHooksTest(unittest.TestCase):
                                             capture_output=True, text=True)
                     self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '{"fixture":true}\n', ""))
 
+    def test_session_end_feeds_the_same_input_to_cleanup_and_closeout(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            project = Path(scratch) / "project"
+            skill, hook = installed_layout(project, ".claude")
+            seen = Path(scratch) / "closeout-input"
+            (skill / "hooks/session-end-cleanup.py").write_text(
+                "import sys\nsys.stdout.write('cleanup:' + sys.stdin.read())\nsys.exit(3)\n")
+            (skill / "hooks/worktree-closeout.py").write_text(
+                "import sys\nopen(%r, 'w').write(' '.join(sys.argv[1:]) + ':' + sys.stdin.read())\nprint('noise')\n" % str(seen))
+            result = subprocess.run(["bash", str(hook), "session-end"], input='{"cwd":"/x"}', capture_output=True, text=True)
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (3, 'cleanup:{"cwd":"/x"}', ""))
+            self.assertEqual(seen.read_text(), 'launch:{"cwd":"/x"}')
+
+    def test_session_end_reports_a_closeout_that_did_not_start(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            skill, hook = installed_layout(Path(scratch) / "project", ".codex")
+            (skill / "hooks/session-end-cleanup.py").write_text("print('{}')\n")
+            (skill / "hooks/worktree-closeout.py").write_text("raise SystemExit(1)\n")
+            result = subprocess.run(["bash", str(hook), "session-end"], input="{}", capture_output=True, text=True)
+            self.assertEqual((result.returncode, result.stdout), (0, "{}\n"))
+            self.assertIn("worktree closeout did not start", result.stderr)
+
     def test_cursor_flat_native_entry_runs_after_path_materialization(self):
         plugin = json.loads((ROOT / ".tessl-plugin/plugin.json").read_text())
         entry = plugin["nativeHooks"]["cursor"]["sessionEnd"][0]

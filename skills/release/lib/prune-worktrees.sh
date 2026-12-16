@@ -143,7 +143,13 @@
 # untouched.
 #
 # Contract:
-#   argv  : <shared-checkout> [--dry-run]
+#   argv  : <shared-checkout> [--dry-run] [--only <worktree>]
+#           --only judges just that linked worktree (removing its branch
+#           with it, as any removal does); every other worktree, the stale
+#           metadata prune, the no-worktree branch pass and backup expiry are
+#           skipped and reported nowhere. A path that is no linked worktree
+#           of <shared-checkout> is a failed row. The session-end closeout
+#           (`../hooks/worktree-closeout.py`) uses it.
 #           --dry-run reports the same decisions and removes nothing. It still
 #           fetches, so its answer is current: remote-tracking refs, FETCH_HEAD
 #           and the object database move as any fetch moves them. No worktree,
@@ -494,6 +500,12 @@ with open(sys.argv[2], "ab") as rows:
   fi
   return 0
 }
+
+#: Set by --only: the one worktree a session-end closeout judges, resolved.
+#: Every other worktree, the metadata prune, the branch pass and backup
+#: expiry are left to the session-start run.
+ONLY=""
+ONLY_SEEN=0
 
 #: The worktree whose backup is in flight, and its backup directory once
 #: `create` returned: an interrupted run (the hook's time budget) puts that
@@ -1695,17 +1707,29 @@ decide_branch() { # <shared> <default> <dry-run 0|1> <branch>
 }
 
 main() {
-  local shared="" dry=0 arg
-  for arg in "$@"; do
-    case "$arg" in
+  local shared="" dry=0 only="" usage="usage: prune-worktrees.sh <shared-checkout> [--dry-run] [--only <worktree>]"
+  while (( $# )); do
+    case "$1" in
       --dry-run) dry=1 ;;
-      -*) warn "unknown flag '${arg}'"; warn "usage: prune-worktrees.sh <shared-checkout> [--dry-run]"; return 1 ;;
-      *) if [[ -n "$shared" ]]; then warn "usage: prune-worktrees.sh <shared-checkout> [--dry-run]"; return 1; fi; shared="$arg" ;;
+      --only)
+        if (( $# < 2 )) || [[ -z "$2" ]]; then warn "$usage"; return 1; fi
+        only="$2"; shift ;;
+      -*) warn "unknown flag '${1}'"; warn "$usage"; return 1 ;;
+      *) if [[ -n "$shared" ]]; then warn "$usage"; return 1; fi; shared="$1" ;;
     esac
+    shift
   done
   if [[ -z "$shared" ]]; then
-    warn "usage: prune-worktrees.sh <shared-checkout> [--dry-run]"
+    warn "$usage"
     return 1
+  fi
+  if [[ -n "$only" ]]; then
+    # The resolved path, as the inventory compares it. A sentinel past
+    # `pwd`'s own newline, as for every resolved path here.
+    if ! ONLY="$(CDPATH='' cd -- "$only" 2>/dev/null && pwd -P && printf x)"; then
+      warn "--only ${only} is not an enterable directory"; return 1
+    fi
+    ONLY="${ONLY%x}"; ONLY="${ONLY%$'\n'}"
   fi
   local tool
   for tool in git python3; do
@@ -1866,6 +1890,10 @@ main() {
         if [[ -d "$parent" && -x "$parent" ]]; then
           # Confirmed gone, or a husk git calls prunable: reported prunable. The prune below drops it, and
           # its branch goes to the no-worktree pass only once it is gone.
+          if [[ -n "$ONLY" ]]; then
+            path=""; branch=""; detached=0; locked=0; lock_reason=""; git_prunable=0
+            return 0
+          fi
           decide_worktree "$shared" "$db" "$dry" "$path" "$branch" "$detached" "$locked" "$git_prunable" "$lock_reason"
           if (( DECIDED_PRUNABLE )); then
             prunable_paths+=("$path"); prunable_owners+=("$branch")
@@ -1901,6 +1929,12 @@ main() {
         fi
       fi
       if [[ -n "$branch" ]]; then seen_branches+=("$branch"); fi
+      if [[ -n "$ONLY" && "$real" != "$ONLY" ]]; then
+        if (( ! locked )); then live_paths+=("$path"); fi
+        path=""; branch=""; detached=0; locked=0; lock_reason=""; git_prunable=0
+        return 0
+      fi
+      [[ -n "$ONLY" ]] && ONLY_SEEN=1
       # Cloud-synced storage is classified before anything reads the
       # worktree: the stale-lock judgment and every check below walk it.
       if (( stanza > 1 )) && [[ "$real" != "$abs_shared" ]]; then
@@ -1940,6 +1974,9 @@ main() {
     esac
   done < "$inventory"
   flush
+  if [[ -n "$ONLY" ]] && (( ! ONLY_SEEN )); then
+    row failed "$ONLY" "" "not a linked worktree of ${abs_shared}; nothing was judged"
+  fi
 
   # Stale registrations go between the passes: after every worktree decision,
   # so a confirmed-gone entry is released before its branch is judged below.
@@ -1952,7 +1989,7 @@ main() {
   # run previews the live outcome, where the prune does run (#405).
   local released=1
   if (( unenterable )); then released=0; fi
-  if (( ! dry )); then
+  if (( ! dry )) && [[ -z "$ONLY" ]]; then
     local candidates="${WORKDIR}/lock-candidates"
     : > "$candidates"
     if (( ${#live_paths[@]} )); then printf '%s\0' "${live_paths[@]}" >"$candidates"; fi
@@ -2001,13 +2038,13 @@ main() {
     for s in "${seen_branches[@]+"${seen_branches[@]}"}"; do
       if [[ "$s" == "$name" ]]; then skip=1; break; fi
     done
-    if (( skip )); then continue; fi
+    if (( skip )) || [[ -n "$ONLY" ]]; then continue; fi
     decide_branch "$shared" "$db" "$dry" "$name"
   done < "$branches"
   if ! rm -f "$inventory" "$branches"; then
     warn "could not remove temp inventories ${inventory} ${branches} — remove them by hand"
   fi
-  expire_backups "$dry"
+  [[ -n "$ONLY" ]] || expire_backups "$dry"
 
   local rc=0
   python3 - "$abs_shared" "$db" "$dry" "$ROWS" <<'PY' || rc=$?

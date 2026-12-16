@@ -2,6 +2,9 @@
 # Run a generic policy hook from a Tessl skill or an ACR native hook copy.
 # argv: session-start|session-end. stdin/stdout and status belong to the owner.
 # Exit 2 on invalid event, 1 with a stderr diagnostic on installation failure.
+# session-end reads its native input once, passes it to the cleanup owner
+# unchanged, then to hooks/worktree-closeout.py launch, which prints nothing
+# to stdout and returns at once; the owner's stdout and status stand.
 set -euo pipefail
 
 main() {
@@ -44,7 +47,19 @@ main() {
     echo "coding-policy hook: install ${interpreter} and make it available on PATH before retrying" >&2
     return 1
   fi
-  "$interpreter" "$skill/hooks/$owner"
+  if [[ "$event" != session-end ]]; then
+    "$interpreter" "$skill/hooks/$owner"
+    return
+  fi
+  local input status=0
+  # The owner's own bound plus one character, so it still sees an overlong input.
+  input="$(head -c 65537; printf x)"; input="${input%x}"
+  printf '%s' "$input" | "$interpreter" "$skill/hooks/$owner" || status=$?
+  if [[ -f "$skill/hooks/worktree-closeout.py" ]]; then
+    printf '%s' "$input" | python3 "$skill/hooks/worktree-closeout.py" launch >/dev/null \
+      || echo 'coding-policy hook: the worktree closeout did not start; the next session start judges the worktree' >&2
+  fi
+  return "$status"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
