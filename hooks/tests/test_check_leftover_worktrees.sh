@@ -23,6 +23,7 @@
 #                              another repository's dirty worktree are not listed.
 #   2b. Backed up           -> an idle dirty worktree origin holds is backed up,
 #                              removed and named in one line.
+#   2c. Backup expiry       -> a backup past 30 days is deleted and named.
 #   3. Not yet idle         -> a fresh dirty worktree is not listed.
 #   4. In use               -> a process inside keeps a removable worktree,
 #                              unlisted.
@@ -306,6 +307,19 @@ main() {
      && [[ "$ctx" == *"worktree-backup.py list"* && "$ctx" != *"item(s) in this repository"* ]] \
      && [[ -n "$(find "$CASE/backups" -name manifest.json)" ]]; then pass
   else fail "c2b: RC=$RC OUT=$OUT ERR=$ERR"; fi
+
+  echo "2c. a backup older than 30 days is deleted and named once"
+  mk_case c2c
+  quiet "wt expiring" git -C "$SHARED" worktree add -q -b review/expiring "$ROOT/expiring" origin/main
+  printf 'notes\n' > "$ROOT/expiring/notes.txt" || die "write notes failed"
+  local helper2c="${HERE}/../../skills/release/worktree-backup.py" dir2c
+  dir2c="$(PRUNE_BACKUP_ROOT="$CASE/backups" python3 "$helper2c" create "$SHARED" "$ROOT/expiring" --branch review/expiring \
+    --head "$(git -C "$ROOT/expiring" rev-parse HEAD)" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dir"])')" || die "backup for c2c failed"
+  quiet "remove expiring" git -C "$SHARED" worktree remove "$ROOT/expiring"
+  run_hook "$SHARED" PRUNE_BACKUP_ROOT="$CASE/backups" PRUNE_NOW="$(( $(date +%s) + 31 * 86400 ))"
+  ctx="$(context)"
+  if [[ $RC -eq 0 && ! -e "$dir2c" ]] && [[ "$ctx" == *"deleted 1 worktree backup(s) older than 30 days that nobody restored: $dir2c"* ]]; then pass
+  else fail "c2c: RC=$RC OUT=$OUT ERR=$ERR"; fi
 
   echo "3. a dirty worktree inside the idle window is not listed"
   mk_case c3

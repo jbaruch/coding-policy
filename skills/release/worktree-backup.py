@@ -45,8 +45,8 @@ In the repository, `refs/worktree-backups/<id>/head` keeps HEAD and
 `refs/worktree-backups/<id>/stash` keeps the stash commit, so git's garbage
 collection keeps both. The stash entry `create` pushed is found by its
 unique tag (`worktree-backup <id>`), never by its position, and stays in
-refs/stash: git has no compare-and-swap drop, and dropping by index could
-delete an entry another actor pushed meanwhile. It is safe to drop by hand.
+refs/stash until `expire` drops it with the backup (below), checking the
+commit git reports dropping, so no other actor's entry is lost.
 
 Limits (constants below): every untracked file must fit UNTRACKED_BYTES and
 UNTRACKED_FILES, or nothing is changed and `create` exits 3, so the caller
@@ -60,16 +60,21 @@ cloud-synced
 storage (~/Library/CloudStorage, ~/Library/Mobile Documents), by its
 resolved path, is refused.
 
-Nothing expires a backup. `list` shows them; once one is no longer needed,
-delete its directory and its refs (`git update-ref -d
-refs/worktree-backups/<id>/head`, and `.../stash` when present) and drop its
-tagged refs/stash entry.
+`expire` deletes every backup created more than RETENTION_DAYS (30) days ago,
+restored or not (operator decision, 2026-12-16): its tagged refs/stash entry
+(dropped by the commit `git stash drop` reports, and any other entry a
+concurrent push shifted under it stored straight back), its refs
+(compare-and-swap `update-ref -d`), then its directory. A directory without
+a valid manifest goes by its modification time. Anything that cannot be
+removed safely is kept and named. `lib/prune-worktrees.sh` runs it on every
+live run.
 
 Contract:
   argv  : create <shared> <worktree> [--branch <name>] --head <sha>
           verify <backup-dir> <worktree>
           reapply <backup-dir> <worktree>
           list
+          expire [--dry-run] [--now <epoch seconds>]
           restore <backup-dir> [--to <path>]
   stdout: create  {"status": "created", "dir", "id", "head_ref",
                    "stash_ref"|null, "ignored": <int>, "ignored_skipped"}
@@ -81,6 +86,11 @@ Contract:
           reapply {"reapplied": <worktree>, "stash_applied": bool}
           list    {"root", "backups": [<manifest + "dir">],
                    "invalid": [{"dir", "error"}]}
+          expire  {"retention_days": 30, "dry_run": bool,
+                   "expired": [{"dir", "id", "created"}],
+                   "failed": [{"dir", "id", "created", "error"}]}
+                  (id and created are null for an invalid directory;
+                  exit 1 when anything failed)
           restore {"restored": <path>, "branch": <name>|null,
                    "stash_applied": bool, "ignored": <int>}
   stderr: diagnostics only; file contents are never printed.
@@ -105,6 +115,11 @@ import subprocess
 import sys
 
 SCHEMA_VERSION = 1
+#: A backup nobody restored within this many days is deleted by `expire`
+#: (operator decision, 2026-12-16: "if nobody asked for it, it can go").
+RETENTION_DAYS = 30
+#: Attempts to drop one stash entry when concurrent pushes keep shifting it.
+DROP_ATTEMPTS = 3
 UNTRACKED_BYTES = 50 * 1024 * 1024
 UNTRACKED_FILES = 5000
 IGNORED_FILE_BYTES = 64 * 1024
@@ -291,6 +306,33 @@ def own_stash(worktree, ident):
     if len(mine) > 1:
         raise Failure(f"refs/stash holds {len(mine)} entries tagged {tag!r}")
     return mine[0] if mine else None
+
+
+def drop_entry(repo, sha):
+    """Drop the refs/stash entry holding <sha>. `git stash drop` names the
+    commit it actually dropped; when a concurrent push shifted another entry
+    under the index, that entry is stored straight back and the drop retried.
+    Return None when dropped or absent, else what remains to do by hand."""
+    for _ in range(DROP_ATTEMPTS):
+        entries = stash_entries(repo)
+        index = next((i for i, (each, _subject) in enumerate(entries) if each == sha), None)
+        if index is None:
+            return None
+        done = run_git(repo, "stash", "drop", f"stash@{{{index}}}")
+        if done.returncode != 0:
+            err = done.stderr.decode("utf-8", "replace").strip().splitlines()
+            return f"`git stash drop stash@{{{index}}}` failed: {err[-1] if err else 'no message'}"
+        match = re.search(r"\(([0-9a-f]{40,64})\)", done.stdout.decode("utf-8", "replace"))
+        dropped = match.group(1) if match else None
+        if dropped == sha:
+            return None
+        if dropped is None:
+            return f"`git stash drop` did not name the entry it dropped; check `git -C {repo} stash list`"
+        subject = git(repo, "log", "-1", "--format=%s", dropped).strip()
+        if run_git(repo, "stash", "store", "-m", subject, dropped).returncode != 0:
+            return (f"another actor's stash entry {dropped} was dropped by a concurrent push and could not be "
+                    f"stored back: run `git -C {repo} stash store -m {json.dumps(subject)} {dropped}`")
+    return f"refs/stash kept moving; drop the entry for {sha} by hand"
 
 
 def undo(worktree, refs, target, stash):
@@ -502,6 +544,55 @@ def verify(target, worktree):
     return 0, {"unchanged": True}
 
 
+def expire(now, dry_run):
+    """Delete every backup created more than RETENTION_DAYS ago: its
+    refs/stash entry, its refs (compare-and-swap) and its directory. An
+    invalid backup directory goes by its modification time."""
+    cutoff = now - RETENTION_DAYS * 86400
+    expired, failed = [], []
+    listing = list_backups()
+    for manifest in listing["backups"]:
+        created = datetime.datetime.strptime(manifest["created"], "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=datetime.timezone.utc).timestamp()
+        if created > cutoff:
+            continue
+        row = {"dir": manifest["dir"], "id": manifest["id"], "created": manifest["created"]}
+        if dry_run:
+            expired.append(row)
+            continue
+        repo, problems = manifest["repository"], []
+        if os.path.isdir(repo):
+            if manifest["stash"]:
+                left = drop_entry(repo, manifest["stash"])
+                if left:
+                    problems.append(left)
+            for ref_key, sha_key in (("head_ref", "head"), ("stash_ref", "stash")):
+                if manifest[ref_key]:
+                    done = run_git(repo, "update-ref", "-d", manifest[ref_key], manifest[sha_key])
+                    if done.returncode != 0 and resolve(repo, manifest[ref_key]) is not None:
+                        problems.append(f"{manifest[ref_key]} moved; left in place")
+        if problems:
+            failed.append({**row, "error": "; ".join(problems) + "; the directory is kept"})
+            continue
+        try:
+            shutil.rmtree(manifest["dir"])
+        except OSError as exc:
+            failed.append({**row, "error": f"directory not removed: {exc}"})
+            continue
+        expired.append(row)
+    for bad in listing["invalid"]:
+        try:
+            if os.lstat(bad["dir"]).st_mtime > cutoff:
+                continue
+            row = {"dir": bad["dir"], "id": None, "created": None}
+            if not dry_run:
+                shutil.rmtree(bad["dir"])
+            expired.append(row)
+        except OSError as exc:
+            failed.append({"dir": bad["dir"], "id": None, "created": None, "error": f"directory not removed: {exc}"})
+    return {"retention_days": RETENTION_DAYS, "dry_run": dry_run, "expired": expired, "failed": failed}
+
+
 def list_backups():
     root = backup_root()
     found, invalid = [], []
@@ -560,6 +651,9 @@ def main(argv):
     again.add_argument("backup")
     again.add_argument("worktree")
     sub.add_parser("list")
+    old = sub.add_parser("expire")
+    old.add_argument("--dry-run", action="store_true")
+    old.add_argument("--now", type=float, help="epoch seconds; the current time when omitted")
     back = sub.add_parser("restore")
     back.add_argument("backup")
     back.add_argument("--to")
@@ -573,6 +667,9 @@ def main(argv):
             code, result = 0, reapply(os.path.abspath(args.backup), os.path.abspath(args.worktree))
         elif args.command == "list":
             code, result = 0, list_backups()
+        elif args.command == "expire":
+            result = expire(args.now if args.now is not None else datetime.datetime.now().timestamp(), args.dry_run)
+            code = 1 if result["failed"] else 0
         else:
             code, result = 0, restore(os.path.abspath(args.backup), args.to)
     except (Failure, OSError) as exc:

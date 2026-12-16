@@ -5,6 +5,7 @@ Each case builds a throwaway repository and worktree; PRUNE_BACKUP_ROOT and
 HOME point into the case's temp directory.
 """
 
+import importlib.util
 import json
 import os
 import shutil
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from typing import Any
 
 _SCRIPT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../skills/release/worktree-backup.py"))
 
@@ -174,6 +176,60 @@ class Backup(unittest.TestCase):
                 self.assertEqual(out.returncode, 1)
                 self.assertNotIn("Traceback", out.stderr)
                 self.assertFalse(os.path.exists(os.path.join(self.tmp, "elsewhere")))
+
+    def expire(self, days, *extra):
+        now = __import__("time").time() + days * 86400
+        out = self.run_script("expire", "--now", str(now), *extra)
+        self.assertIn(out.returncode, (0, 1), out.stderr)
+        return json.loads(out.stdout)
+
+    def test_expire_deletes_only_backups_past_30_days(self):
+        self.write(self.wt, "tracked.txt", "theirs\n")
+        self.git("-C", self.wt, "stash", "push", "-q", "-m", "someone else's work")
+        theirs = self.out("git", "-C", self.repo, "rev-parse", "refs/stash")
+        self.write(self.wt, "tracked.txt", "mine\n")
+        result = self.create()
+        os.makedirs(os.path.join(self.root, "repo", "half-done"))
+        os.utime(os.path.join(self.root, "repo", "half-done"), (0, 0))
+        dry = self.expire(31, "--dry-run")
+        self.assertEqual(sorted(e["dir"] for e in dry["expired"]),
+                         sorted([result["dir"], os.path.join(self.root, "repo", "half-done")]))
+        self.assertTrue(os.path.isdir(result["dir"]))
+        # At 29 days only the invalid directory (mtime 1970) goes.
+        self.assertEqual(self.expire(29)["expired"],
+                         [{"dir": os.path.join(self.root, "repo", "half-done"), "id": None, "created": None}])
+        self.assertTrue(os.path.isdir(result["dir"]))
+        report = self.expire(31)
+        self.assertEqual([e["id"] for e in report["expired"]], [result["id"]])
+        self.assertEqual(report["failed"], [])
+        self.assertFalse(os.path.exists(result["dir"]))
+        self.assertEqual(self.out("git", "-C", self.repo, "for-each-ref", "refs/worktree-backups"), "")
+        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list", "--format=%H"), theirs)
+
+    def test_drop_stores_back_an_entry_a_concurrent_push_shifted_in(self):
+        spec = importlib.util.spec_from_file_location("worktree_backup", _SCRIPT)
+        assert spec and spec.loader
+        module: Any = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.write(self.wt, "tracked.txt", "mine\n")
+        self.git("-C", self.wt, "stash", "push", "-q", "-m", "worktree-backup ours")
+        ours = self.out("git", "-C", self.repo, "rev-parse", "refs/stash")
+        real = module.run_git
+        pushed = []
+
+        def racing(cwd, *args):
+            if args[:2] == ("stash", "drop") and not pushed:
+                self.write(self.wt, "tracked.txt", "theirs\n")
+                self.git("-C", self.wt, "stash", "push", "-q", "-m", "pushed meanwhile")
+                pushed.append(self.out("git", "-C", self.repo, "rev-parse", "refs/stash"))
+            return real(cwd, *args)
+
+        old_env = dict(os.environ)
+        os.environ.update(self.env)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old_env)))
+        module.run_git = racing
+        self.assertIsNone(module.drop_entry(self.repo, ours))
+        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list", "--format=%H"), pushed[0])
 
     def test_restore_refuses_a_moved_ref(self):
         self.write(self.wt, "tracked.txt", "two\n")

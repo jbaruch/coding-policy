@@ -29,6 +29,8 @@
 #     2n. Late ignored write -> verify catches it; the work goes back.
 #     2o. Special file      -> a FIFO keeps a dirty or a clean worktree (special-files).
 #     2p. TERM after removal -> the exit trap names restore, which works.
+#     2q. Expiry            -> a backup past 30 days goes with its refs and
+#                             stash entry, and is reported; younger ones stay.
 #   3. Unpushed, idle      -> kept, reason unpushed; branch survives.
 #   4. Dirty (untracked)   -> merged: backed up, then removed.
 #   5. Dirty (modified)    -> merged: stashed into the backup, then removed.
@@ -591,6 +593,21 @@ main() {
   if (( RC == 143 )) && [[ ! -e "$ta" && -n "$bk2p" ]] && [[ "$ERRTEXT" == *"restore $bk2p"* ]] \
     && quiet "restore 2p failed" python3 "$(dirname "$SCRIPT")/../worktree-backup.py" restore "$bk2p" \
     && [[ "$(cat "$ta/mine")" == mine ]]; then pass; else fail "term after: rc=$RC bk=$bk2p err=$ERRTEXT"; fi
+
+  # --- 2q. a backup past 30 days is deleted by the run and reported.
+  mk_repo expiry
+  local ex="$ROOT/expiry-wt" exroot="$TMP/expiry-backups" exdir
+  add_wt "$SHARED" review/expiry "$ex"; printf 'old\n' > "$ex/old" || die "write old failed"
+  exdir="$(PRUNE_BACKUP_ROOT="$exroot" python3 "$(dirname "$SCRIPT")/../worktree-backup.py" create "$SHARED" "$ex" --branch review/expiry --head "$(git -C "$ex" rev-parse HEAD)" \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["dir"])')" || die "backup for 2q failed"
+  git -C "$ex" stash apply -q --index "$(git -C "$SHARED" rev-parse "refs/worktree-backups/$(basename "$exdir")/stash")" || die "reapply for 2q failed"
+  PRUNE_BACKUP_ROOT="$exroot" run "$SHARED" --dry-run
+  local dry_expired; dry_expired="$(field backups_expired)"
+  PRUNE_BACKUP_ROOT="$exroot" PRUNE_NOW="$(( $(date +%s) + 31 * 86400 ))" run "$SHARED"
+  echo "2q. a backup older than 30 days is deleted with its refs and stash entry, and reported"
+  if [[ "$dry_expired" == "[]" && "$(field backups_expired)" == *"$exdir"* && ! -e "$exdir" ]] \
+    && [[ -z "$(git -C "$SHARED" for-each-ref "refs/worktree-backups/$(basename "$exdir")")" ]] \
+    && ! grep -q "worktree-backup $(basename "$exdir")" <<<"$(git -C "$SHARED" stash list --format=%gs)"; then pass; else fail "expiry: out=$OUT err=$ERRTEXT"; fi
 
   # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight

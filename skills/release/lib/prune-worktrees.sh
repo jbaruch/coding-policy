@@ -158,6 +158,11 @@
 #            "branches_deleted":["<name>"],
 #            "branches_kept":[{"branch","reason"[,"unpushed_commits","age_hours","command"]}],
 #            "locks_released":[{"path","branch","lock_reason"}],
+#            "backups_expired":[{"dir","id","created"}],
+#           backups_expired lists the worktree backups `worktree-backup.py
+#           expire` deleted because they were older than its retention (30
+#           days); a dry run lists the ones a live run would delete, deleting
+#           none. id and created are null for an invalid backup directory.
 #            "failed":[{"target","error"}]}
 #           reason is one of: changed (it changed between judgment and
 #           removal, or origin's proof went away), checked-out (a worktree
@@ -458,6 +463,35 @@ network_failure() { # <exit> <shared> <git args...>
   # shellcheck disable=SC2016  # The backticks are literal text in the message, not a command substitution.
   printf '`git %s` exited %s; run `git -C %s %s` to see why (its output is not relayed: it can carry the remote URL with credentials)\n' \
     "$*" "$rc" "$shared" "$*" > "$ERRFILE"
+}
+
+# Delete backups past the helper's retention (operator decision,
+# 2026-12-16), or list them on a dry run, as `expired` rows; a backup the
+# helper could not remove safely becomes a failed row.
+expire_backups() { # <dry-run 0|1>
+  [[ -n "$BACKUP_HELPER" ]] || return 0
+  local out erc=0
+  local -a args=(expire)
+  (( $1 )) && args+=(--dry-run)
+  [[ -n "${PRUNE_NOW:-}" ]] && args+=(--now "$PRUNE_NOW")
+  out="$(python3 "$BACKUP_HELPER" "${args[@]}" 2>"$ERRFILE")" || erc=$?
+  if (( erc != 0 )) && [[ -z "$out" ]]; then
+    row failed "$(dirname "$BACKUP_HELPER")" "" "expiring old worktree backups failed: $(tr '\n' ' ' < "$ERRFILE")"; return 0
+  fi
+  if ! python3 -c '
+import json, sys
+report = json.loads(sys.argv[1])
+with open(sys.argv[2], "ab") as rows:
+    for entry in report["expired"]:
+        fields = ["expired", entry["dir"], "", "", entry["id"] or "", entry["created"] or ""]
+        rows.write(b"".join(f.encode("utf-8", "surrogateescape") + b"\0" for f in fields))
+    for entry in report["failed"]:
+        fields = ["failed", entry["dir"], "", "backup not expired: " + entry["error"], "", ""]
+        rows.write(b"".join(f.encode("utf-8", "surrogateescape") + b"\0" for f in fields))
+' "$out" "$ROWS" 2>"$ERRFILE"; then
+    row failed "$(dirname "$BACKUP_HELPER")" "" "the backup expiry report could not be read: $(tr '\n' ' ' < "$ERRFILE")"
+  fi
+  return 0
 }
 
 #: The worktree whose backup is in flight, and its backup directory once
@@ -1960,13 +1994,14 @@ main() {
   if ! rm -f "$inventory" "$branches"; then
     warn "could not remove temp inventories ${inventory} ${branches} — remove them by hand"
   fi
+  expire_backups "$dry"
 
   local rc=0
   python3 - "$abs_shared" "$db" "$dry" "$ROWS" <<'PY' || rc=$?
 import json, shlex, sys
 shared, db, dry, rows_path = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
 result = {"shared": shared, "default_branch": db, "dry_run": dry, "worktrees_removed": [], "worktrees_kept": [],
-          "branches_deleted": [], "branches_kept": [], "locks_released": [], "failed": []}
+          "branches_deleted": [], "branches_kept": [], "locks_released": [], "backups_expired": [], "failed": []}
 with open(rows_path, "rb") as handle:
     fields = handle.read().decode("utf-8", "surrogateescape").split("\0")
 if fields and fields[-1] == "":
@@ -2015,6 +2050,8 @@ for index in range(0, len(fields), 6):
                 kept["command"] = ("git -C {} push -u origin HEAD".format(where) if branch else
                                    "git -C {0} switch -c <branch> && git -C {0} push -u origin HEAD".format(where))
         result["worktrees_kept"].append(kept)
+    elif kind == "expired":
+        result["backups_expired"].append({"dir": target, "id": head or None, "created": extra or None})
     elif kind == "released":
         result["locks_released"].append({"path": target, "branch": branch or None, "lock_reason": reason})
     elif kind == "branch-deleted":
