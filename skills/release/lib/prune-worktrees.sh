@@ -513,7 +513,7 @@ cleanup() {
     elif [[ -n "$INFLIGHT_BACKUP" ]]; then
       warn "interrupted while removing ${INFLIGHT_PATH}, and putting its work back failed; the work is in ${INFLIGHT_BACKUP} — inspect \`git -C ${INFLIGHT_PATH} status\`, then run \`python3 ${BACKUP_HELPER} reapply ${INFLIGHT_BACKUP} ${INFLIGHT_PATH}\`"
     else
-      warn "interrupted while backing up ${INFLIGHT_PATH}; if its changes are gone, they are in refs/stash tagged 'worktree-backup' (\`git -C ${INFLIGHT_PATH} stash list\`) or, once its manifest is written, in a complete backup (\`python3 ${BACKUP_HELPER} list\`, then \`python3 ${BACKUP_HELPER} restore <dir>\`); refs/worktree-backups/<id>/stash holds the same commit"
+      warn "interrupted while backing up ${INFLIGHT_PATH}; if its changes are gone, they are in refs/stash tagged 'worktree-backup' (\`git -C ${INFLIGHT_PATH} stash list\`) or, once its manifest is written, in a complete backup (\`python3 ${BACKUP_HELPER} list\`, then \`python3 ${BACKUP_HELPER} reapply <dir> ${INFLIGHT_PATH}\`); refs/worktree-backups/<id>/stash holds the same commit"
     fi
   fi
   # An interrupted run still releases its own locks; the rows are gone with
