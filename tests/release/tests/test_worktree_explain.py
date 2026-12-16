@@ -98,6 +98,7 @@ class Explain(unittest.TestCase):
         entries = self.entries()
         self.assertEqual(entries["broken"]["kind"], "unreadable")
         self.assertIn("git rev-parse failed", entries["broken"]["what"])
+        self.assertIn(f"rerun `git -C {broken} rev-parse", entries["broken"]["what"])
         self.assertEqual(entries["fine"]["kind"], "worktree")
 
     def test_unreadable_lock_is_unreadable_with_its_cause(self):

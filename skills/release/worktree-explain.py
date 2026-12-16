@@ -53,6 +53,7 @@ Contract:
 import datetime
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -89,14 +90,15 @@ class Unreadable(Exception):
 
 def git(cwd, *args, ok=(0,)):
     """Return (exit code, stdout); raise Unreadable for any exit outside ok."""
+    rerun = "rerun `" + shlex.join(["git", "-C", cwd, *args]) + "` to see why"
     try:
         run = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "--no-optional-locks", "-C", cwd, *args],
                              capture_output=True, timeout=CALL_TIMEOUT)
     except subprocess.TimeoutExpired as exc:
-        raise Unreadable(f"git {args[0]} timed out after {CALL_TIMEOUT}s") from exc
+        raise Unreadable(f"git {args[0]} timed out after {CALL_TIMEOUT}s; {rerun}") from exc
     if run.returncode not in ok:
         err = run.stderr.decode("utf-8", "replace").strip().splitlines()
-        raise Unreadable(f"git {args[0]} failed (exit {run.returncode}): {err[-1] if err else 'no message'}")
+        raise Unreadable(f"git {args[0]} failed (exit {run.returncode}): {err[-1] if err else 'no message'}; {rerun}")
     return run.returncode, run.stdout.decode("utf-8", "surrogateescape").strip()
 
 
@@ -120,7 +122,7 @@ def gitdir_of(path):
 def lock_of(main, path):
     """The lock helper's report; raise Unreadable with the cause and the rerun."""
     helper = os.path.join(HERE, "worktree-lock.py")
-    rerun = f"rerun `python3 {helper} {path}` from {main} to see why"
+    rerun = "rerun `" + shlex.join(["cd", main]) + " && " + shlex.join(["python3", helper, path]) + "` to see why"
     try:
         run = subprocess.run([sys.executable, helper, path], cwd=main, capture_output=True, timeout=CALL_TIMEOUT)
     except subprocess.TimeoutExpired as exc:
