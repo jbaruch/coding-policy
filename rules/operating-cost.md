@@ -1,7 +1,3 @@
----
-alwaysApply: true
----
-
 # Operating Cost
 
 ## Required Read
@@ -10,8 +6,10 @@ alwaysApply: true
 
 ## Boundary
 
-- Covers the recurring cost shipped software incurs when it runs.
-- Price from current rates.
-- Never price from memory.
+- Covers shipped software's recurring running cost, subscriptions and quotas included.
+- Price from current rates, never from memory.
+- Compare each estimate with the provider's budget minus its current load.
 - Choose the cheapest design that meets the requirement.
 - Bound spend that grows with use.
+- Give each metered provider a burndown warning before its budget runs out.
+- Meet a projected overrun by pacing low-value work, never only by stopping or paying more.
