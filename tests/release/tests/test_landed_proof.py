@@ -70,7 +70,7 @@ class Repo(unittest.TestCase):
         self.assertEqual(out.returncode, expect, out.stderr)
         return out
 
-    def local(self, *args, steps="ancestor,tree-equal,cherry"):
+    def local(self, *args, steps="ancestor,tree-equal"):
         tip = self.git("rev-parse", "main")
         return self.proof(*args, "--default-branch", "main", "--default-tip", tip, "--steps", steps)
 
@@ -92,14 +92,21 @@ class Steps(Repo):
         self.assertEqual((result["landed"], result["step"]), (True, "tree-equal"))
         self.assertEqual(result["head"], head)
 
-    def test_cherry_when_later_changes_conflict(self):
+    def test_patch_landed_elsewhere_in_a_repeated_block_is_not_landed(self):
+        block = "x = 1\n"
+        self.commit("rep.txt", block + "sep\n" + block, "two identical blocks")
+        self.git("push", "-q", "origin", "main")
+        self.feature(name="rep.txt", text=block + "sep\n" + "x = 2\n")
+        self.commit("rep.txt", "x = 2\n" + "sep\n" + block, "the same edit to the other block")
+        result = self.local("--branch", "feat")
+        self.assertFalse(result["landed"])
+
+    def test_squash_then_conflicting_rework_is_not_landed(self):
         self.feature(name="base.txt", text="a\nB\nc\n")
         self.commit("other.txt", "x\n", "unrelated work first")
         self.git("cherry-pick", "feat")
         self.commit("base.txt", "a\nBB\nc\n", "rework the line")
-        result = self.local("--branch", "feat")
-        self.assertEqual((result["landed"], result["step"]), (True, "cherry"))
-        self.assertEqual([c["result"] for c in result["checks"]], ["no", "no", "proved"])
+        self.assertFalse(self.local("--branch", "feat")["landed"])
 
     def test_unmerged_work_is_not_landed(self):
         head = self.feature()
@@ -124,29 +131,6 @@ class Steps(Repo):
         result = self.local("--branch", "feat")
         self.assertFalse(result["landed"])
         self.assertIn("changes nothing", result["checks"][1]["detail"])
-
-    def test_whitespace_only_difference_is_not_cherry(self):
-        self.feature(name="base.txt", text="a\n    b\nc\n")
-        self.commit("other.txt", "x\n", "unrelated work first")
-        self.commit("base.txt", "a\n  b\nc\n", "different indentation")
-        self.commit("base.txt", "a\n  bb\nc\n", "rework the line")
-        result = self.local("--branch", "feat")
-        self.assertFalse(result["landed"])
-        self.assertIn("no exact patch-equivalent", result["checks"][2]["detail"])
-
-    def test_merge_commits_are_not_cherry(self):
-        self.feature(name="base.txt", text="a\nB\nc\n")
-        self.commit("other.txt", "x\n", "unrelated work first")
-        self.git("cherry-pick", "feat")
-        self.commit("base.txt", "a\nBB\nc\n", "rework the line")
-        self.git("switch", "-q", "-c", "side", "main~3")
-        self.commit("side.txt", "s\n", "side")
-        self.git("switch", "-q", "feat")
-        self.git("merge", "-q", "--no-edit", "side")
-        self.git("switch", "-q", "main")
-        result = self.local("--branch", "feat")
-        self.assertFalse(result["landed"])
-        self.assertIn("merge commits", result["checks"][2]["detail"])
 
     def test_reads_origin_default_when_not_given(self):
         head = self.feature()
@@ -223,6 +207,7 @@ class Refusals(Repo):
         self.refused(expect=2)
         self.refused("--head", "HEAD", "--steps", "bogus", expect=2)
         self.refused("--head", "HEAD", "--steps", "upstream-gone", expect=2)
+        self.refused("--head", "HEAD", "--steps", "cherry", expect=2)
         self.refused("--head", "HEAD", "--default-tip", "HEAD", expect=2)
 
     def test_unknown_branch(self):

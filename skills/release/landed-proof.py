@@ -13,19 +13,15 @@ Steps, in order; the first that proves it decides:
                 cleanly to the default tip's own tree: merging <head> would
                 change nothing (a squash or rebase merge). A head with its fork
                 point's tree, such as only empty commits, fails this step.
-  cherry        every non-empty commit <head> has beyond the default tip has a
-                commit on the default branch since their fork point with the
-                same exact patch: `git patch-id --verbatim` over full-index
-                binary diffs, so whitespace, indentation and binary content
-                all count (`git cherry` ignores whitespace, so it is not used).
-                A merge commit among them fails this step: its resolution has
-                no patch to compare.
   merged-pr     a pull request merged into the default branch, found by
                 <branch> (`gh pr list --head`) or by <head>
                 (`commits/<head>/pulls`), whose head commit is <head> or holds
                 it, so no local commit was made after it. The PR's head must be
                 present locally to compare; the detail names the fetch when it
                 is not.
+
+No patch-equivalence step: patch ids ignore where a hunk applies, so an
+edit to one of two identical blocks would match an edit to the other.
 
 `merge-tree --write-tree` adds tree objects to the object database; no ref,
 index, worktree or config changes. Nothing here fetches, pushes or deletes.
@@ -39,7 +35,7 @@ Contract:
           refs/heads/<branch>. Without --default-branch/--default-tip (given
           together), origin's default branch and tip are read with
           `git ls-remote --symref origin HEAD`. --steps limits the steps tried
-          (order is always the order above); the default is all four.
+          (order is always the order above); the default is all three.
   stdout: one JSON object —
           {"landed": bool, "step": "<step>"|null, "detail": "<text>",
            "head": "<sha>", "branch": "<name>"|null,
@@ -66,7 +62,7 @@ import os
 import subprocess
 import sys
 
-STEPS = ("ancestor", "tree-equal", "cherry", "merged-pr")
+STEPS = ("ancestor", "tree-equal", "merged-pr")
 
 #: The most merged pull requests read for one branch name.
 PR_LIMIT = 30
@@ -154,38 +150,6 @@ def step_tree_equal(ctx):
     return False, "merging it into the default branch would change its tree"
 
 
-def patch_ids(repo, include, exclude):
-    """Map each exact patch id to its commit, for non-merge commits in include ^exclude."""
-    log = subprocess.run(
-        ["git", "-c", "core.hooksPath=/dev/null", "--no-optional-locks", "-C", repo, "log", "-p", "--no-merges",
-         "--binary", "--full-index", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv",
-         "--format=commit %H", include, f"^{exclude}"],
-        capture_output=True,
-    )
-    if log.returncode != 0:
-        raise StepError(f"git log -p failed (exit {log.returncode})")
-    ids = subprocess.run(["git", "-C", repo, "patch-id", "--verbatim"], input=log.stdout, capture_output=True)
-    if ids.returncode != 0:
-        raise StepError(f"git patch-id --verbatim failed (exit {ids.returncode})")
-    pairs = [line.split() for line in ids.stdout.decode("ascii", "replace").splitlines() if line.strip()]
-    return {pid: sha for pid, sha in pairs}
-
-
-def step_cherry(ctx):
-    repo, tip, head = ctx["repo"], ctx["tip"], ctx["head"]
-    _, merges = git(repo, "rev-list", "--merges", head, f"^{tip}")
-    if merges.strip():
-        return False, "it holds merge commits, whose resolutions have no patch to compare"
-    ours = patch_ids(repo, head, tip)
-    if not ours:
-        return False, "no commit with changes outside the default branch"
-    theirs = patch_ids(repo, tip, head)
-    missing = [sha for pid, sha in ours.items() if pid not in theirs]
-    if not missing:
-        return True, f"all {len(ours)} commit(s) have exact patch-equivalents on origin/{ctx['default']}"
-    return False, f"{len(missing)} of {len(ours)} commit(s) have no exact patch-equivalent on the default branch"
-
-
 def gh_json(*args):
     try:
         run = subprocess.run(["gh", *args], capture_output=True)
@@ -251,7 +215,6 @@ def step_merged_pr(ctx):
 RUNNERS = {
     "ancestor": step_ancestor,
     "tree-equal": step_tree_equal,
-    "cherry": step_cherry,
     "merged-pr": step_merged_pr,
 }
 

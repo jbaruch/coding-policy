@@ -20,9 +20,9 @@
 #     'refs/pull/*/head'`), restricted to commits present locally: GitHub
 #     keeps a pull request's head after a squash or rebase merge deletes its
 #     branch. Failing both, its HEAD counts as merged when `../landed-proof.py`
-#     proves it landed on that same captured commit by its tree-equal or
-#     cherry step (a squash or rebase merge whose pull-request head origin no
-#     longer holds); its other steps are not used here. Removal is plain
+#     proves it landed on that same captured commit by its tree-equal step
+#     (a squash or rebase merge whose pull-request head origin no longer
+#     holds); its other steps are not used here. Removal is plain
 #     `git worktree remove`, never forced: git refuses a tree that turned
 #     dirty.
 #   * KEPT and reported as `dirty` (with its changed-file count) or `unpushed`
@@ -1111,7 +1111,7 @@ LANDED_HELPER=""
 
 #: The landed-proof steps a removal may rest on. merged-pr is left out
 #: because origin's pull-request heads are already among ORIGIN_TIPS.
-LANDED_STEPS="ancestor,tree-equal,cherry"
+LANDED_STEPS="ancestor,tree-equal"
 
 # 0 when `../landed-proof.py` proves <commit> landed on <default-tip> (origin's
 # <default> as captured), 1 when it does not or the helper is absent, 2 on a
