@@ -167,9 +167,9 @@
 #           backup-too-large (its untracked files exceed the backup
 #           helper's limits; with head, untracked_bytes, untracked_files and
 #           command),
-#           backup-unsupported (it holds a socket, FIFO or device no backup
-#           can hold; with head, special_entries (at most 10),
-#           special_count and command),
+#           special-files (it holds a socket, FIFO or device that git ignores,
+#           no backup can hold and removal would delete; with head,
+#           special_entries (at most 10), special_count and command),
 #           idle-unknown (the process probe could not run, returned an
 #           incomplete listing, or cannot print this path faithfully), in-use
 #           (a process works inside it), locked (with its lock_reason; a
@@ -1130,12 +1130,16 @@ PY
 #                                SSH private keys (id_rsa, id_dsa, id_ecdsa,
 #                                id_ed25519 and their _sk forms). Names only;
 #                                no file is opened.
+#   special-files <json>         a socket, FIFO or device anywhere outside
+#                                .git: git ignores them, no backup can hold
+#                                them, and removal would delete them.
 # Reason and detail are separated by a tab. Returns 1 on a tool failure.
 review_guard() { # <real>
   python3 - "$1" 2>"$ERRFILE" <<'PY'
 import fnmatch
 import json
 import os
+import stat
 import subprocess
 import sys
 
@@ -1179,6 +1183,18 @@ for extra in ((), ("--ignored",)):
     names.update(rel for rel in listing.split("\0") if rel and secret(rel))
 if names:
     print("credential-files\t" + json.dumps(sorted(names)[:LISTED]))
+    sys.exit(0)
+
+special = []
+for current, dirs, files in os.walk(path, followlinks=False):
+    if current == path:
+        dirs[:] = [d for d in dirs if d != ".git"]
+    for name in files:
+        if not (stat.S_ISREG(os.lstat(os.path.join(current, name)).st_mode)
+                or stat.S_ISLNK(os.lstat(os.path.join(current, name)).st_mode)):
+            special.append(os.path.relpath(os.path.join(current, name), path))
+if special:
+    print("special-files\t" + json.dumps({"entries": sorted(special)[:LISTED], "count": len(special)}))
 PY
 }
 
@@ -1487,7 +1503,7 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
       0) saved="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["dir"])' "$saved" 2>"$ERRFILE")" || {
            row failed "$path" "$branch" "the backup helper's result could not be read, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0; } ;;
       3) INFLIGHT_PATH=""; row kept "$path" "$branch" backup-too-large "$head" "$saved"; return 0 ;;
-      5) INFLIGHT_PATH=""; row kept "$path" "$branch" backup-unsupported "$head" "$saved"; return 0 ;;
+      5) INFLIGHT_PATH=""; row kept "$path" "$branch" special-files "$head" "$saved"; return 0 ;;
       *) INFLIGHT_PATH=""; row failed "$path" "$branch" "backing it up failed, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
     esac
     INFLIGHT_BACKUP="$saved"
@@ -1973,7 +1989,7 @@ for index in range(0, len(fields), 6):
             kept["lock_reason"] = extra or None
         if reason == "operation-in-progress":
             kept.update(head=head, operation=extra, command="git -C {} status".format(shlex.quote(target)))
-        if reason == "backup-unsupported":
+        if reason == "special-files":
             refusal = json.loads(extra)
             kept.update(head=head, special_entries=refusal["entries"], special_count=refusal["count"],
                         command="ls -l {}".format(" ".join(shlex.quote(target + "/" + e) for e in refusal["entries"])))

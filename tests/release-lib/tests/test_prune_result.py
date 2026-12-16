@@ -22,7 +22,7 @@ class PruneResultTest(unittest.TestCase):
                 {"path": "/w/e", "reason": "credential-files", "credential_files": [".env"], "command": "git -C /w/e status --ignored"},
                 {"path": "/w/f", "reason": "cloud-storage"},
                 {"path": "/w/g", "reason": "backup-too-large", "untracked_bytes": 9, "untracked_files": 1, "command": "c"},
-                {"path": "/w/h", "reason": "backup-unsupported", "special_entries": ["p"], "special_count": 1, "command": "c"}]
+                {"path": "/w/h", "reason": "special-files", "special_entries": ["p"], "special_count": 1, "command": "c"}]
         branches = [{"branch": "feat/x", "reason": "unpushed", "unpushed_commits": 1, "age_hours": 40, "command": "git push"}]
         self.assertIsNone(prune_schema_error(prune_doc(worktrees_kept=kept, branches_kept=branches,
                                                        failed=[{"target": "/w/c", "error": "busy"}])))
@@ -38,7 +38,7 @@ class PruneResultTest(unittest.TestCase):
             "a malformed operation-in-progress worktree entry": prune_doc(worktrees_kept=[{"path": "/w/a", "reason": "operation-in-progress"}]),
             "a malformed credential-files worktree entry": prune_doc(worktrees_kept=[
                 {"path": "/w/a", "reason": "credential-files", "credential_files": [1], "command": "c"}]),
-            "a malformed backup-unsupported worktree entry": prune_doc(worktrees_kept=[{"path": "/w/a", "reason": "backup-unsupported"}]),
+            "a malformed special-files worktree entry": prune_doc(worktrees_kept=[{"path": "/w/a", "reason": "special-files"}]),
             "a malformed backup-too-large worktree entry": prune_doc(worktrees_kept=[{"path": "/w/a", "reason": "backup-too-large"}]),
             "a malformed branches_kept entry": prune_doc(branches_kept=[{"reason": "unpushed"}]),
             "a malformed unpushed branch entry": prune_doc(branches_kept=[{"branch": "b", "reason": "unpushed"}]),

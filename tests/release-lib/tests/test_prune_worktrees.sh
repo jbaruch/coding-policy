@@ -27,7 +27,7 @@
 #                             backup restores the worktree and its files.
 #     2m. Late write        -> git refuses the plain removal; the work goes back.
 #     2n. Late ignored write -> verify catches it; the work goes back.
-#     2o. Special file      -> a FIFO keeps the worktree (backup-unsupported).
+#     2o. Special file      -> a FIFO keeps a dirty or a clean worktree (special-files).
 #     2p. TERM after removal -> the exit trap names restore, which works.
 #   3. Unpushed, idle      -> kept, reason unpushed; branch survives.
 #   4. Dirty (untracked)   -> merged: backed up, then removed.
@@ -565,10 +565,14 @@ main() {
   local sp="$ROOT/special-wt"
   add_wt "$SHARED" review/special "$sp"; printf 'mine\n' > "$sp/mine" || die "write mine failed"
   mkfifo "$sp/pipe" || die "mkfifo failed"
+  local spc="$ROOT/special-clean"
+  add_wt "$SHARED" review/special-clean "$spc"; mkfifo "$spc/sock" || die "mkfifo clean failed"
   run "$SHARED"
-  echo "2o. a worktree holding a FIFO is kept as backup-unsupported, its work untouched"
-  if [[ "$(kept_reason "$sp")" == backup-unsupported && "$(kept_field "$sp" special_entries)" == *pipe* ]] \
+  echo "2o. a dirty worktree holding a FIFO is kept as special-files, its work untouched"
+  if [[ "$(kept_reason "$sp")" == special-files && "$(kept_field "$sp" special_entries)" == *pipe* ]] \
     && [[ -p "$sp/pipe" && "$(cat "$sp/mine")" == mine ]]; then pass; else fail "special: out=$OUT err=$ERRTEXT"; fi
+  echo "2o2. a clean merged worktree whose only extra entry is a FIFO is kept as special-files"
+  if [[ "$(kept_reason "$spc")" == special-files ]] && [[ -p "$spc/sock" ]] && listed "$SHARED" "$spc"; then pass; else fail "special only: out=$OUT err=$ERRTEXT"; fi
 
   # --- 2p. TERM right after the removal: the exit trap points to restore, which brings it back.
   mk_repo termafter
