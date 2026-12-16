@@ -71,12 +71,11 @@ class Backup(unittest.TestCase):
         os.chmod(os.path.join(self.wt, "run.log"), 0o640)
         self.write(self.wt, "big.log", "x" * (65 * 1024))
         self.write(self.wt, "node_modules/pkg/index.log", "dep\n")
-        os.mkfifo(os.path.join(self.wt, "pipe.log"))
         result = self.create()
         manifest = self.manifest(result)
         self.assertEqual(manifest["schema_version"], 1)
         self.assertEqual(manifest["ignored"], [{"path": "run.log", "mode": 0o640}])
-        self.assertEqual(manifest["ignored_skipped"], 2)  # the FIFO is never listed by git
+        self.assertEqual(manifest["ignored_skipped"], 2)
         self.assertEqual(stat.S_IMODE(os.stat(result["dir"]).st_mode), 0o700)
         self.assertEqual(self.out("git", "-C", self.repo, "rev-parse", result["head_ref"]), self.head)
         self.assertEqual(self.out("git", "-C", self.repo, "show", f"{result['stash_ref']}:tracked.txt"), "two")
@@ -204,6 +203,14 @@ class Backup(unittest.TestCase):
         out = self.run_script("restore", result["dir"])
         self.assertEqual(out.returncode, 1)
         self.assertIn("already exists", out.stderr)
+
+    def test_special_file_refuses_before_anything_changes(self):
+        self.write(self.wt, "tracked.txt", "two\n")
+        os.mkfifo(os.path.join(self.wt, "pipe.log"))
+        result = self.create(expect=5)
+        self.assertEqual((result["status"], result["entries"]), ("unsupported", ["pipe.log"]))
+        self.assertFalse(os.path.exists(self.root))
+        self.assertEqual(self.out("git", "-C", self.wt, "status", "--porcelain"), "M tracked.txt")
 
     def test_too_many_untracked_bytes_writes_nothing(self):
         self.write(self.wt, "huge.bin", "x" * (50 * 1024 * 1024 + 1))

@@ -167,6 +167,9 @@
 #           backup-too-large (its untracked files exceed the backup
 #           helper's limits; with head, untracked_bytes, untracked_files and
 #           command),
+#           backup-unsupported (it holds a socket, FIFO or device no backup
+#           can hold; with head, special_entries (at most 10),
+#           special_count and command),
 #           idle-unknown (the process probe could not run, returned an
 #           incomplete listing, or cannot print this path faithfully), in-use
 #           (a process works inside it), locked (with its lock_reason; a
@@ -465,6 +468,8 @@ INFLIGHT_BACKUP=""
 
 cleanup() {
   local f
+  # Back to the caller's stderr (fd 9, saved before the traps were set).
+  if { true >&9; } 2>/dev/null; then exec 2>&9; fi
   if [[ -n "$INFLIGHT_PATH" ]]; then
     if [[ -n "$INFLIGHT_BACKUP" && -e "$INFLIGHT_PATH" ]] && python3 "$BACKUP_HELPER" reapply "$INFLIGHT_BACKUP" "$INFLIGHT_PATH" >/dev/null 2>&1; then
       warn "interrupted while removing ${INFLIGHT_PATH}; its work is back in place and also in ${INFLIGHT_BACKUP}"
@@ -1482,6 +1487,7 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
       0) saved="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["dir"])' "$saved" 2>"$ERRFILE")" || {
            row failed "$path" "$branch" "the backup helper's result could not be read, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0; } ;;
       3) INFLIGHT_PATH=""; row kept "$path" "$branch" backup-too-large "$head" "$saved"; return 0 ;;
+      5) INFLIGHT_PATH=""; row kept "$path" "$branch" backup-unsupported "$head" "$saved"; return 0 ;;
       *) INFLIGHT_PATH=""; row failed "$path" "$branch" "backing it up failed, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
     esac
     INFLIGHT_BACKUP="$saved"
@@ -1669,6 +1675,10 @@ main() {
     warn "cannot create a temporary directory under ${TMPDIR:-/tmp} — make it writable, then re-run"
     return 1
   fi
+  # The caller's stderr, kept on fd 9: a signal arriving while a command
+  # runs with stderr redirected (`2>"$ERRFILE"`) runs the traps under that
+  # redirection, which would bury the exit handler's warnings.
+  exec 9>&2
   trap cleanup EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
@@ -1963,6 +1973,10 @@ for index in range(0, len(fields), 6):
             kept["lock_reason"] = extra or None
         if reason == "operation-in-progress":
             kept.update(head=head, operation=extra, command="git -C {} status".format(shlex.quote(target)))
+        if reason == "backup-unsupported":
+            refusal = json.loads(extra)
+            kept.update(head=head, special_entries=refusal["entries"], special_count=refusal["count"],
+                        command="ls -l {}".format(" ".join(shlex.quote(target + "/" + e) for e in refusal["entries"])))
         if reason == "backup-too-large":
             refusal = json.loads(extra)
             kept.update(head=head, untracked_bytes=refusal["untracked_bytes"], untracked_files=refusal["untracked_files"],

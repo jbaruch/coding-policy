@@ -250,6 +250,9 @@ if local is not None:
         elif kept.get("reason") == "backup-too-large":
             items.append("worktree {}: {} untracked file(s), {} bytes, too large to back up before removal — `{}`".format(
                 where, kept["untracked_files"], kept["untracked_bytes"], kept["command"]))
+        elif kept.get("reason") == "backup-unsupported":
+            items.append("worktree {}: holds {} socket, FIFO or device file(s) no backup can hold ({}); kept — `{}`".format(
+                where, kept["special_count"], ", ".join(kept["special_entries"]), kept["command"]))
         elif kept.get("reason") == "cloud-storage":
             items.append("worktree {}: inside cloud-synced storage; never cleaned automatically".format(where))
     for kept in local.get("branches_kept", []):

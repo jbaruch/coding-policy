@@ -27,6 +27,8 @@
 #                             backup restores the worktree and its files.
 #     2m. Late write        -> git refuses the plain removal; the work goes back.
 #     2n. Late ignored write -> verify catches it; the work goes back.
+#     2o. Special file      -> a FIFO keeps the worktree (backup-unsupported).
+#     2p. TERM after removal -> the exit trap names restore, which works.
 #   3. Unpushed, idle      -> kept, reason unpushed; branch survives.
 #   4. Dirty (untracked)   -> merged: backed up, then removed.
 #   5. Dirty (modified)    -> merged: stashed into the backup, then removed.
@@ -557,6 +559,34 @@ main() {
   echo "2n. an ignored file written after the backup keeps the worktree, its work put back"
   if [[ "$(kept_reason "$li")" == changed ]] && [[ "$(cat "$li/mine")" == mine && "$(cat "$li/late.log")" == late ]] \
     && [[ "$ERRTEXT" == *"ignored files included"* ]]; then pass; else fail "late ignored: out=$OUT err=$ERRTEXT"; fi
+
+  # --- 2o. a FIFO in a dirty merged worktree: no backup can hold it, so it is kept untouched.
+  mk_repo special
+  local sp="$ROOT/special-wt"
+  add_wt "$SHARED" review/special "$sp"; printf 'mine\n' > "$sp/mine" || die "write mine failed"
+  mkfifo "$sp/pipe" || die "mkfifo failed"
+  run "$SHARED"
+  echo "2o. a worktree holding a FIFO is kept as backup-unsupported, its work untouched"
+  if [[ "$(kept_reason "$sp")" == backup-unsupported && "$(kept_field "$sp" special_entries)" == *pipe* ]] \
+    && [[ -p "$sp/pipe" && "$(cat "$sp/mine")" == mine ]]; then pass; else fail "special: out=$OUT err=$ERRTEXT"; fi
+
+  # --- 2p. TERM right after the removal: the exit trap points to restore, which brings it back.
+  mk_repo termafter
+  local ta="$ROOT/term-wt"
+  add_wt "$SHARED" review/term "$ta"; printf 'mine\n' > "$ta/mine" || die "write mine failed"
+  mkdir -p "$TMP/shim2p" || die "mkdir shim2p failed"
+  # shellcheck disable=SC2016  # "$*", $PPID and $rc must expand in the shim, not here.
+  printf '#!/usr/bin/env bash\nrc=0\n%q "$@" || rc=$?\nif [[ "$*" == *"worktree remove"* ]]; then kill -TERM "$PPID"; fi\nexit "$rc"\n' \
+    "$real_git" > "$TMP/shim2p/git" || die "shim2p write failed"
+  chmod +x "$TMP/shim2p/git" || die "chmod shim2p failed"
+  RUN_SEQ=$((RUN_SEQ+1))
+  OUT="$(env WORKTREE_ROOT="$ROOT" PRUNE_IDLE_HOURS=0 PATH="$TMP/shim2p:$PATH" bash "$SCRIPT" "$SHARED" 2>"$TMP/err.$RUN_SEQ")"; RC=$?; ERRTEXT="$(cat "$TMP/err.$RUN_SEQ")"
+  local bk2p
+  bk2p="$(sed -n 's/.*its work is in \(.*\) — `python3 .* restore .*/\1/p' <<<"$ERRTEXT" | head -n 1)"
+  echo "2p. TERM right after the removal names restore, and restore brings the work back"
+  if (( RC == 143 )) && [[ ! -e "$ta" && -n "$bk2p" ]] && [[ "$ERRTEXT" == *"restore $bk2p"* ]] \
+    && quiet "restore 2p failed" python3 "$(dirname "$SCRIPT")/../worktree-backup.py" restore "$bk2p" \
+    && [[ "$(cat "$ta/mine")" == mine ]]; then pass; else fail "term after: rc=$RC bk=$bk2p err=$ERRTEXT"; fi
 
   # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight

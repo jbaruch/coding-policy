@@ -53,8 +53,10 @@ UNTRACKED_FILES, or nothing is changed and `create` exits 3, so the caller
 keeps the worktree. Ignored files are reproducible by the ignore's own claim:
 only regular files or symlinks up to IGNORED_FILE_BYTES, outside CACHE_DIRS,
 up to IGNORED_FILES and IGNORED_BYTES in all, are copied; the rest are
-counted in ignored_skipped. Git never lists sockets, FIFOs or devices, so
-none is copied. A worktree or backup root inside cloud-synced
+counted in ignored_skipped. A worktree holding a socket, FIFO or device
+anywhere outside .git is refused before anything changes (exit 5): no backup
+can hold one, and removal would delete it. A worktree or backup root inside
+cloud-synced
 storage (~/Library/CloudStorage, ~/Library/Mobile Documents), by its
 resolved path, is refused.
 
@@ -73,6 +75,8 @@ Contract:
                    "stash_ref"|null, "ignored": <int>, "ignored_skipped"}
                   or, exit 3, {"status": "too-large", "untracked_bytes",
                    "untracked_files", "limit_bytes", "limit_files"}
+                  or, exit 5, {"status": "unsupported", "entries": [<rel>,
+                   at most 10], "count": <int>}
           verify  {"unchanged": true} or, exit 4, {"unchanged": false, "why"}
           reapply {"reapplied": <worktree>, "stash_applied": bool}
           list    {"root", "backups": [<manifest + "dir">],
@@ -84,7 +88,9 @@ Contract:
           (a create that fails after its stash puts the work back first, and
           keeps its refs and directory if it cannot); 2 usage; 3 create
           refused: untracked files exceed the limits, nothing changed;
-          4 verify: the worktree changed since its backup.
+          4 verify: the worktree changed since its backup; 5 create
+          refused: the worktree holds a socket, FIFO or device, nothing
+          changed.
 """
 
 import argparse
@@ -217,8 +223,28 @@ def tree_digest(worktree):
     return digest.hexdigest()
 
 
+#: The most unsupported entries named in a refusal.
+NAMED = 10
+
+
+def special_entries(worktree):
+    """Entries a backup cannot hold (sockets, FIFOs, devices), anywhere but .git."""
+    found = []
+    for current, dirs, files in os.walk(worktree, followlinks=False):
+        if current == worktree:
+            dirs[:] = [d for d in dirs if d != ".git"]
+        for name in files:
+            mode = os.lstat(os.path.join(current, name)).st_mode
+            if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+                found.append(os.path.relpath(os.path.join(current, name), worktree))
+    return sorted(found)
+
+
 def choose(worktree):
-    """(untracked modes, ignored files to copy, skipped count), or the too-large refusal."""
+    """(untracked modes, ignored files to copy, skipped count), or a refusal."""
+    special = special_entries(worktree)
+    if special:
+        return None, {"status": "unsupported", "entries": special[:NAMED], "count": len(special)}
     untracked = others(worktree, ignored=False)
     modes, total = untracked_dirs(worktree), 0
     for rel in untracked:
@@ -295,7 +321,7 @@ def create(shared, worktree, branch, head):
         raise Failure(f"HEAD of {worktree} is not {head}; judge it again")
     picked, refusal = choose(worktree)
     if refusal or picked is None:
-        return 3, refusal
+        return (5 if refusal and refusal["status"] == "unsupported" else 3), refusal
     untracked_modes, ignored, skipped = picked
     common = git(shared, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
     repo = os.path.basename(os.path.dirname(common) if os.path.basename(common) == ".git" else common)
