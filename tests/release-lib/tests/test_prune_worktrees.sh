@@ -14,6 +14,10 @@
 #   1. Merged + clean      -> worktree removed, branch deleted.
 #   2. Merged via origin   -> a branch whose commit landed on origin's default
 #                             branch is removed after the fetch.
+#  2b-2d. Squash-merged    -> a worktree and a worktree-less branch whose
+#                             never-pushed commit landed by squash are removed
+#                             and deleted; one commit beyond it keeps the
+#                             worktree as unpushed.
 #   3. Unpushed, idle      -> kept, reason unpushed; branch survives.
 #   4. Dirty (untracked)   -> kept, reason dirty.
 #   5. Dirty (modified)    -> kept, reason dirty.
@@ -416,6 +420,24 @@ main() {
   run "$SHARED"
   echo "2. a branch landed on origin's default branch is removed after the fetch"
   if (( RC == 0 )) && [[ "$(removed_paths)" == *"$ROOT/two-landed"* ]] && ! has_branch "$SHARED" feat/landed; then pass; else fail "rc=$RC out=$OUT err=$ERRTEXT"; fi
+
+  # --- 2b. squash-merged, never pushed: landed-proof's tree-equal step proves it.
+  mk_repo squash
+  add_wt "$SHARED" feat/squashed "$ROOT/squash-wt"; commit_in "$ROOT/squash-wt" sq
+  add_wt "$SHARED" feat/partial "$ROOT/squash-partial"; commit_in "$ROOT/squash-partial" sq; commit_in "$ROOT/squash-partial" extra
+  quiet "branch-only add failed" git -C "$SHARED" branch --no-track feat/branchonly origin/main
+  quiet "branch-only worktree failed" git -C "$SHARED" worktree add -q "$TMP/squash-bo" feat/branchonly
+  commit_in "$TMP/squash-bo" sq
+  quiet "branch-only worktree remove failed" git -C "$SHARED" worktree remove "$TMP/squash-bo"
+  commit_in "$SEED" sq
+  git -C "$SEED" push -q origin main || die "seed push failed"
+  run "$SHARED"
+  echo "2b. a squash-merged worktree that origin never held is removed, and its branch deleted"
+  if (( RC == 0 )) && [[ "$(removed_paths)" == *"$ROOT/squash-wt"* ]] && ! has_branch "$SHARED" feat/squashed; then pass; else fail "squash worktree: rc=$RC out=$OUT err=$ERRTEXT"; fi
+  echo "2c. a squash-merged branch with no worktree is deleted"
+  if [[ "$(branches_deleted)" == *feat/branchonly* ]] && ! has_branch "$SHARED" feat/branchonly; then pass; else fail "squash branch: out=$OUT"; fi
+  echo "2d. a worktree with one commit beyond the squash is kept as unpushed"
+  if [[ "$(kept_reason "$ROOT/squash-partial")" == unpushed ]] && has_branch "$SHARED" feat/partial; then pass; else fail "partial squash: out=$OUT"; fi
 
   # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight

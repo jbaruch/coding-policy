@@ -51,14 +51,15 @@
 - That script's docstring owns the holder lock format and its liveness test
 - Only its holder releases any other lock
 - The session-start hook `skills/release/hooks/check-leftover-worktrees.sh` cleans the session's own repository, natively and under tessl
-- It removes an idle clean worktree whose HEAD an origin branch or pull-request head holds, inside the worktree root or outside it
+- It removes an idle clean worktree whose HEAD an origin branch or pull-request head holds, or whose HEAD landed on origin's default branch by squash or rebase, inside the worktree root or outside it
 - It never judges the main worktree or the session's own checkout
 - It releases a holder lock whose holder is dead once the worktree is idle, then judges the worktree as unlocked
-- It deletes a local branch whose tip origin holds or whose tip origin's default branch contains
+- It deletes a local branch whose tip origin holds, whose tip origin's default branch contains, or whose tip landed there by squash or rebase
 - GitHub's delete-branch-on-merge setting handles merged PR branches on origin
 - The removal and deletion predicates live in `skills/release/lib/prune-worktrees.sh` (top-of-file docstring)
+- Whether work landed is `skills/release/landed-proof.py` (docstring); an orchestrator deciding that a task is done calls it instead of its own check
 - A dirty or unpushed idle worktree is reported, never removed automatically
-- A local branch holding commits origin lacks is never deleted automatically
+- A local branch holding work origin's default branch lacks is never deleted automatically
 - It is reported once idle
 - A protected branch on origin is never touched or reported
 - Leave no orphans in `git worktree list`
