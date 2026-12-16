@@ -166,6 +166,12 @@ def resolve(cwd, ref):
     raise Failure(f"git rev-parse {ref} in {cwd} failed (exit {done.returncode}): {err[-1] if err else 'no message'}")
 
 
+def unreadable(error):
+    """os.walk's error hook: a directory a scan cannot read fails the scan
+    instead of being skipped, so no check passes on a partial tree."""
+    raise Failure(f"cannot read {error.filename}: {error.strerror}")
+
+
 def in_cloud(path):
     real = os.path.realpath(path)
     for cloud in CLOUD_DIRS:
@@ -212,7 +218,7 @@ def untracked_dirs(worktree):
     listing = git(worktree, "ls-files", "-z", "--others", "--exclude-standard", "--directory")
     found = []
     for top in (rel.rstrip("/") for rel in listing.split("\0") if rel.endswith("/")):
-        for current, dirs, _files in os.walk(os.path.join(worktree, top), followlinks=False):
+        for current, dirs, _files in os.walk(os.path.join(worktree, top), followlinks=False, onerror=unreadable):
             found.append({"path": os.path.relpath(current, worktree), "mode": stat.S_IMODE(os.lstat(current).st_mode)})
             dirs.sort()
     return found
@@ -223,7 +229,7 @@ def tree_digest(worktree):
     permission bits, size and mtime, for files, directories and symlinks
     alike, so empty directories and permission-only changes count."""
     digest = hashlib.sha256()
-    for current, dirs, files in os.walk(worktree, followlinks=False):
+    for current, dirs, files in os.walk(worktree, followlinks=False, onerror=unreadable):
         dirs.sort()
         if current == worktree and ".git" in files:
             files = [name for name in files if name != ".git"]
@@ -245,7 +251,7 @@ NAMED = 10
 def special_entries(worktree):
     """Entries a backup cannot hold (sockets, FIFOs, devices), anywhere but .git."""
     found = []
-    for current, dirs, files in os.walk(worktree, followlinks=False):
+    for current, dirs, files in os.walk(worktree, followlinks=False, onerror=unreadable):
         if current == worktree:
             dirs[:] = [d for d in dirs if d != ".git"]
         for name in files:

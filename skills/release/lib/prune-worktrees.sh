@@ -1219,8 +1219,14 @@ if names:
     print("credential-files\t" + json.dumps(sorted(names)[:LISTED]))
     sys.exit(0)
 
+def unreadable(error):
+    # A directory the scan cannot read could hold a special file.
+    sys.stderr.write("cannot read {}: {}".format(error.filename, error.strerror))
+    sys.exit(1)
+
+
 special = []
-for current, dirs, files in os.walk(path, followlinks=False):
+for current, dirs, files in os.walk(path, followlinks=False, onerror=unreadable):
     if current == path:
         dirs[:] = [d for d in dirs if d != ".git"]
     for name in files:
@@ -1575,6 +1581,11 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
   # The removal happened: report it whatever the deletion does, so the JSON
   # matches the disk a retry would find (#405).
   INFLIGHT_PATH=""; INFLIGHT_BACKUP=""
+  # On stderr now, not only in the final JSON: a run cut off by the hook's
+  # time budget prints no JSON, and the hook relays stderr.
+  if [[ -n "$saved" ]]; then
+    warn "backed up and removed ${path}; its work is in ${saved} — \`python3 ${BACKUP_HELPER} restore ${saved}\` brings it back"
+  fi
   row removed "$path" "$branch" "" "$tip" "$saved"
   [[ -n "$branch" ]] || return 0
   local rc=0

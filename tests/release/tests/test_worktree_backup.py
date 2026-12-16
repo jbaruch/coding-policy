@@ -268,6 +268,19 @@ class Backup(unittest.TestCase):
         self.assertFalse(os.path.exists(self.root))
         self.assertEqual(self.out("git", "-C", self.wt, "status", "--porcelain"), "M tracked.txt")
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads any directory")
+    def test_unreadable_directory_fails_before_anything_changes(self):
+        self.write(self.wt, "tracked.txt", "two\n")
+        locked = os.path.join(self.wt, "locked")
+        os.makedirs(locked)
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o700)
+        out = self.run_script("create", self.repo, self.wt, "--branch", "feat/x", "--head", self.head)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("cannot read", out.stderr)
+        self.assertFalse(os.path.exists(self.root))
+        self.assertIn("M tracked.txt", self.out("git", "-C", self.wt, "status", "--porcelain"))
+
     def test_too_many_untracked_bytes_writes_nothing(self):
         self.write(self.wt, "huge.bin", "x" * (50 * 1024 * 1024 + 1))
         result = self.create(expect=3)
