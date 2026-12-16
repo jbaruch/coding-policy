@@ -1,3 +1,7 @@
+## 0.10.110 — 2026-12-16
+
+- feat(policy): add burndown signals and paced overruns to operating cost (#974)
+
 ## 0.10.109 — 2026-12-16
 
 - feat(worktrees): back up landed worktrees before removing them (#972)
