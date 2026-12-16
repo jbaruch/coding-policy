@@ -22,13 +22,16 @@
 #                             files (untracked or ignored; not templates) and
 #                             cloud-synced storage, directly or by symlink,
 #                             keep a worktree origin fully holds.
+#  2j-2l. Backups          -> a dry run plans without writing; untracked files
+#                             past the helper's limits keep the worktree; a
+#                             backup restores the worktree and its files.
 #   3. Unpushed, idle      -> kept, reason unpushed; branch survives.
-#   4. Dirty (untracked)   -> kept, reason dirty.
-#   5. Dirty (modified)    -> kept, reason dirty.
+#   4. Dirty (untracked)   -> merged: backed up, then removed.
+#   5. Dirty (modified)    -> merged: stashed into the backup, then removed.
 #   6. Detached, unpushed  -> kept, reason unpushed.
 #   7. Locked              -> kept, reason locked.
 #   8. Outside the root    -> judged by the same predicate: a merged clean one
-#                             is removed, a dirty one kept and reported.
+#                             is removed, a dirty one after its backup.
 #   9. Shared checkout     -> never listed, never removed; default branch kept.
 #  10. Branch, no worktree -> merged one deleted, unpushed one kept.
 #  11. Dry run             -> same decisions reported, nothing changes.
@@ -310,6 +313,7 @@ start_sleeper() { # <dir>
 }
 
 kept_field() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((r.get(sys.argv[2], "") for r in d["worktrees_kept"] if r["path"]==sys.argv[1]), ""))' "$1" "$2" <<<"$OUT"; }
+removed_backup() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((r.get("backup") or "" for r in d["worktrees_removed"] if r["path"]==sys.argv[1]), ""))' "$1" <<<"$OUT"; }
 removed_head() { python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((r["head"] for r in d["worktrees_removed"] if r["path"]==sys.argv[1]), ""))' "$1" <<<"$OUT"; }
 released_paths() { python3 -c 'import json,sys; print("\n".join(r["path"] for r in json.load(sys.stdin)["locks_released"]))' <<<"$OUT"; }
 # Echo the pid of a process that has already exited.
@@ -376,6 +380,8 @@ main() {
   export GIT_CONFIG_GLOBAL="$TMP/gitconfig" GIT_CONFIG_NOSYSTEM=1
   write_fake_lsof "$TMP/fake-lsof/lsof"
   export PRUNE_LSOF="$TMP/fake-lsof/lsof" FAKE_LSOF_CWDS="$TMP/fake-lsof/cwds"
+  # Backups go to the case's temp tree, never the operator's real backup root.
+  export PRUNE_BACKUP_ROOT="$TMP/backups"
   ROOT="$TMP/worktrees"
   mkdir -p "$ROOT" || die "mkdir root failed"
   real_git="$(command -v git)" || die "git not found on PATH — install git to run these tests"
@@ -401,10 +407,17 @@ main() {
   if (( RC == 0 )) && [[ "$(removed_paths)" == *"$ROOT/one-merged"* ]] && [[ ! -e "$ROOT/one-merged" ]] && ! has_branch "$SHARED" review/merged; then pass; else fail "rc=$RC out=$OUT err=$ERRTEXT"; fi
   echo "3. an idle worktree with unpushed commits is kept with reason unpushed"
   if [[ "$(kept_reason "$ROOT/one-unmerged")" == unpushed ]] && [[ -d "$ROOT/one-unmerged" ]] && has_branch "$SHARED" test/unmerged; then pass; else fail "out=$OUT"; fi
-  echo "4. untracked file keeps the worktree as dirty, even with status.showUntrackedFiles=no"
-  if [[ "$(kept_reason "$ROOT/one-untracked")" == dirty ]] && [[ -f "$ROOT/one-untracked/scratch" ]]; then pass; else fail "out=$OUT"; fi
-  echo "5. modified file keeps the worktree as dirty"
-  if [[ "$(kept_reason "$ROOT/one-modified")" == dirty ]] && [[ -d "$ROOT/one-modified" ]]; then pass; else fail "out=$OUT"; fi
+  local bk4 bk5
+  bk4="$(removed_backup "$ROOT/one-untracked")"; bk5="$(removed_backup "$ROOT/one-modified")"
+  echo "4. an untracked file in a merged worktree is backed up, then the worktree removed, even with status.showUntrackedFiles=no"
+  if [[ -n "$bk4" && -f "$bk4/files/scratch" && -f "$bk4/manifest.json" ]] && ! listed "$SHARED" "$ROOT/one-untracked" \
+    && [[ "$(stat -f %Lp "$bk4")" == 700 ]]; then pass; else fail "untracked backup: out=$OUT err=$ERRTEXT"; fi
+  echo "5. a modified file in a merged worktree is stashed into the backup, then the worktree removed"
+  if [[ -n "$bk5" ]] && ! listed "$SHARED" "$ROOT/one-modified" \
+    && [[ "$(git -C "$SHARED" show "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["stash_ref"])' "$bk5/manifest.json"):f")" == changed ]] \
+    && [[ -z "$(git -C "$SHARED" stash list)" ]]; then pass; else fail "modified backup: out=$OUT err=$ERRTEXT"; fi
+  echo "5b. a merged clean worktree needs no backup"
+  if [[ -z "$(removed_backup "$ROOT/one-merged")" ]]; then pass; else fail "clean backup: out=$OUT"; fi
   echo "6. a detached worktree holding an unpushed commit is kept"
   if [[ "$(kept_reason "$ROOT/one-detached")" == unpushed ]] && [[ -d "$ROOT/one-detached" ]]; then pass; else fail "out=$OUT"; fi
   echo "7. locked worktree is kept"
@@ -433,11 +446,17 @@ main() {
   quiet "branch-only worktree failed" git -C "$SHARED" worktree add -q "$TMP/squash-bo" feat/branchonly
   commit_in "$TMP/squash-bo" sq
   quiet "branch-only worktree remove failed" git -C "$SHARED" worktree remove "$TMP/squash-bo"
-  commit_in "$SEED" sq
+  # The squash commit carries its own message, so it can never be the same
+  # commit object as the worktrees' (same tree, parent and second otherwise).
+  printf 'y\n' > "$SEED/sq" || die "write seed sq failed"
+  git -C "$SEED" -c user.name=t -c user.email=t@t add sq || die "seed add failed"
+  git -C "$SEED" -c user.name=t -c user.email=t@t commit -q -m "squash of feat/squashed" || die "seed commit failed"
   git -C "$SEED" push -q origin main || die "seed push failed"
   run "$SHARED"
-  echo "2b. a squash-merged worktree that origin never held is removed, and its branch deleted"
-  if (( RC == 0 )) && [[ "$(removed_paths)" == *"$ROOT/squash-wt"* ]] && ! has_branch "$SHARED" feat/squashed; then pass; else fail "squash worktree: rc=$RC out=$OUT err=$ERRTEXT"; fi
+  echo "2b. a squash-merged worktree that origin never held is backed up (HEAD kept), removed, and its branch deleted"
+  local bk2b; bk2b="$(removed_backup "$ROOT/squash-wt")"
+  if (( RC == 0 )) && [[ "$(removed_paths)" == *"$ROOT/squash-wt"* ]] && ! has_branch "$SHARED" feat/squashed \
+    && [[ -n "$bk2b" ]] && ! git -C "$SHARED" merge-base --is-ancestor "$(git -C "$SHARED" for-each-ref --format='%(objectname)' 'refs/worktree-backups/*/head')" origin/main; then pass; else fail "squash worktree: rc=$RC out=$OUT err=$ERRTEXT"; fi
   echo "2c. a squash-merged branch with no worktree is deleted"
   if [[ "$(branches_deleted)" == *feat/branchonly* ]] && ! has_branch "$SHARED" feat/branchonly; then pass; else fail "squash branch: out=$OUT"; fi
   echo "2d. a worktree with one commit beyond the squash is kept as unpushed"
@@ -478,16 +497,35 @@ main() {
     && [[ -d "$fakehome/Library/Mobile Documents/wt" && -d "$fakehome/Library/Mobile Documents/moved" ]] && has_branch "$SHARED" review/cloud \
     && has_branch "$SHARED" review/linked && [[ "$(kept_reason "$fakehome/Library/Mobile Documents/locked")" == cloud-storage ]]; then pass; else fail "cloud: out=$OUT err=$ERRTEXT"; fi
 
+  # --- 2j-2l. backups: a dry run plans without writing; too large keeps the worktree.
+  mk_repo backups
+  add_wt "$SHARED" review/drydirty "$ROOT/backups-dry"; printf 'note\n' > "$ROOT/backups-dry/note" || die "write note failed"
+  local before_backups; before_backups="$(find "$PRUNE_BACKUP_ROOT" -name manifest.json 2>/dev/null | wc -l | tr -d ' ')"
+  run "$SHARED" --dry-run
+  echo "2j. a dry run marks the backup as planned and writes none"
+  if (( RC == 0 )) && [[ "$(python3 -c 'import json,sys; d=json.load(sys.stdin); print(next((r.get("backup_planned") for r in d["worktrees_removed"] if r["path"]==sys.argv[1]), ""))' "$ROOT/backups-dry" <<<"$OUT")" == True ]] \
+    && [[ "$(find "$PRUNE_BACKUP_ROOT" -name manifest.json 2>/dev/null | wc -l | tr -d ' ')" == "$before_backups" ]] && listed "$SHARED" "$ROOT/backups-dry"; then pass; else fail "dry backup: out=$OUT err=$ERRTEXT"; fi
+  add_wt "$SHARED" review/huge "$ROOT/backups-huge"
+  dd if=/dev/zero of="$ROOT/backups-huge/huge.bin" bs=1048576 count=51 2>/dev/null || die "write huge.bin failed"
+  run "$SHARED"
+  echo "2k. a merged worktree whose untracked files exceed the backup limits is kept as backup-too-large"
+  if [[ "$(kept_reason "$ROOT/backups-huge")" == backup-too-large && "$(kept_field "$ROOT/backups-huge" untracked_files)" == 1 ]] \
+    && [[ -f "$ROOT/backups-huge/huge.bin" ]]; then pass; else fail "too large: out=$OUT err=$ERRTEXT"; fi
+  echo "2l. the backup of a dirty worktree restores it with its files"
+  local bk2l; bk2l="$(removed_backup "$ROOT/backups-dry")"
+  if [[ -n "$bk2l" ]] && quiet "restore failed" python3 "$(dirname "$SCRIPT")/../worktree-backup.py" restore "$bk2l" \
+    && [[ "$(cat "$ROOT/backups-dry/note")" == note ]] && listed "$SHARED" "$ROOT/backups-dry"; then pass; else fail "restore: bk=$bk2l out=$OUT err=$ERRTEXT"; fi
+
   # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight
   quiet "outside add failed" git -C "$SHARED" worktree add -q -b review/outside "$TMP/eight-outside" origin/main
   quiet "outside dirty add failed" git -C "$SHARED" worktree add -q -b review/outside-dirty "$TMP/eight-dirty" origin/main
   printf 'scratch\n' > "$TMP/eight-dirty/scratch" || die "write eight-dirty scratch failed"
   run "$SHARED"
-  echo "8. a merged clean worktree outside the root is removed; a dirty one is kept and reported"
+  echo "8. merged worktrees outside the root are removed, a dirty one after its backup"
   if (( RC == 0 )) && grep -qxF "$TMP/eight-outside" <<<"$(removed_paths)" && ! listed "$SHARED" "$TMP/eight-outside" \
     && ! has_branch "$SHARED" review/outside \
-    && [[ "$(kept_reason "$TMP/eight-dirty")" == dirty ]] && [[ -e "$TMP/eight-dirty/scratch" ]] && has_branch "$SHARED" review/outside-dirty; then
+    && [[ -f "$(removed_backup "$TMP/eight-dirty")/files/scratch" ]] && ! listed "$SHARED" "$TMP/eight-dirty"; then
     pass; else fail "outside root: rc=$RC out=$OUT err=$ERRTEXT"; fi
 
   # --- 11. dry run.
@@ -1542,8 +1580,7 @@ SHIM
   echo "98. a dead holder's lock is released and the worktree judged; a live holder's and a free-text lock stay"
   if (( RC == 0 )) && ! listed "$SHARED" "$ROOT/dead98" && ! has_branch "$SHARED" feat/dead98 \
     && [[ "$(released_paths | sort | tr '\n' ' ')" == "$ROOT/dead98 $ROOT/dirty98 " ]] \
-    && [[ "$(lock_of "$SHARED" "$ROOT/dirty98")" == unlocked ]] && [[ "$(kept_reason "$ROOT/dirty98")" == dirty ]] \
-    && [[ -e "$ROOT/dirty98/scratch" ]] \
+    && [[ -f "$(removed_backup "$ROOT/dirty98")/files/scratch" ]] && ! listed "$SHARED" "$ROOT/dirty98" \
     && [[ "$live98_lock" == "locked:coding-policy-holder/v1 pid=$$ start="* ]] \
     && [[ "$(lock_of "$SHARED" "$ROOT/live98")" == "$live98_lock" ]] && [[ "$(kept_reason "$ROOT/live98")" == locked ]] \
     && [[ "$(lock_of "$SHARED" "$ROOT/free98")" == "locked:factory-98-writer-ab12" ]] && [[ "$(kept_reason "$ROOT/free98")" == locked ]]; then
