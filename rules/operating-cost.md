@@ -1,3 +1,7 @@
+---
+alwaysApply: true
+---
+
 # Operating Cost
 
 ## Required Read
@@ -11,5 +15,4 @@
 - Compare each estimate with the provider's budget minus its current load.
 - Choose the cheapest design that meets the requirement.
 - Bound spend that grows with use.
-- Give each metered provider a burndown warning before its budget runs out.
-- Meet a projected overrun by pacing low-value work, never only by stopping or paying more.
+- In unattended software, warn before a metered budget runs out, and answer a projected overrun by pacing low-value work, never only by stopping or paying more.

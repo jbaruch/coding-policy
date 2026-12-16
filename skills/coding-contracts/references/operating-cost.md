@@ -32,9 +32,14 @@
 - A cheaper option that misses the requirement is no saving.
 - Name the tradeoff for the owner to decide.
 
+## Unattended Software
+
+- Runtime Signal and Overrun Response apply to unattended software: software that spends on its own schedule or continuously rather than per human request, such as always-on services, schedulers, bots and cron jobs.
+- A library or plugin that only ships a client is covered by the signal of the software that runs it.
+
 ## Runtime Signal
 
-- Each metered provider has one runtime signal: utilization so far in the period, projection to period end at the current pace, the projected run-out date, and the top consumers.
+- Each metered provider of unattended software has one runtime signal: utilization so far in the period, projection to period end at the current pace, the projected run-out date, and the top consumers.
 - Alert the owner as soon as the current pace projects running out before the period ends, whatever the utilization, and repeat daily while it does.
 - Covers metered providers. Add flat-fee or soft-limited services once they start hitting limits.
 - Reuse the project's existing signal. Add a provider to it rather than building another.
@@ -43,7 +48,7 @@
 ## Overrun Response
 
 - Pace the remaining budget evenly across the remaining period.
-- Degrade the lowest-value work first. Each skill states what degrades first. Keep owner-facing and owner-requested work running.
+- Degrade the lowest-value work first. Software doing more than one kind of metered work states which degrades first. Keep owner-facing and owner-requested work running.
 - Never go dark for days, and never treat a hard stop or a higher cap as the fix by itself.
 - A cap or quota error stops the current pass and is reported the same day.
 
@@ -53,6 +58,6 @@
 - A reachable path that spends without bound, far beyond the stated load, or past the remaining budget is `[defect]`.
 - Name its trigger, cost driver and volume.
 - Material new recurring cost with no stated estimate, budget comparison or justification is `[policy mismatch]`.
-- A metered provider with no runtime signal is `[policy mismatch]`.
+- A metered provider of unattended software with no runtime signal is `[policy mismatch]`.
 - Recommend the smallest bounded remedy.
 - Unproven savings are `[optional hardening]`.
