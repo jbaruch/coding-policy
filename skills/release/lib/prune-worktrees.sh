@@ -33,7 +33,8 @@
 #     commands). The backup moves the work out with one `git stash push
 #     --include-untracked`, leaving the worktree clean; the removal is then
 #     a plain `git worktree remove`, never forced, after a fresh process
-#     probe. If git refuses (something was written since) or a process is
+#     probe and `worktree-backup.py verify` (nothing written since the
+#     backup, ignored files included). If git refuses (something was written since) or a process is
 #     inside, `worktree-backup.py reapply` puts the work back and the
 #     worktree is kept (`changed`). A backup the helper refuses as too large
 #     keeps the worktree untouched (`backup-too-large`); a failed backup
@@ -1471,8 +1472,16 @@ remove_worktree() { # <shared> <dry> <path> <branch> <tip> <mode> <head> <defaul
     local reason=""
     reprobe
     rc=0; in_use "$path" || rc=$?
+    local verdict="" vrc=0
     case "$rc" in
-      1) if ! git -C "$shared" worktree remove "$path" 2>"$ERRFILE"; then reason="git worktree remove refused it: $(tr '\n' ' ' < "$ERRFILE")"; fi ;;
+      1) verdict="$(python3 "$BACKUP_HELPER" verify "$saved" "$path" 2>"$ERRFILE")" || vrc=$?
+         if (( vrc == 4 )); then
+           reason="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["why"])' "$verdict" 2>/dev/null || printf 'it changed since its backup')"
+         elif (( vrc != 0 )); then
+           reason="verifying it against its backup failed: $(tr '\n' ' ' < "$ERRFILE")"
+         elif ! git -C "$shared" worktree remove "$path" 2>"$ERRFILE"; then
+           reason="git worktree remove refused it: $(tr '\n' ' ' < "$ERRFILE")"
+         fi ;;
       0) reason="a process is now working inside it" ;;
       *) reason="the process probe could not run" ;;
     esac

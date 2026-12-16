@@ -9,11 +9,13 @@ answer per worktree, so it lives here (`rules/script-delegation.md`).
 
 `create` moves the work out instead of copying it: `git stash push
 --include-untracked` takes every staged, unstaged and untracked change out of
-the worktree into one commit in a single git operation, with file modes, so
-nothing written before it is missed. The worktree is then clean, and the
-caller removes it with a plain `git worktree remove`, which git refuses if
-anything was written since. On that refusal the caller runs `reapply`, which
-puts the work back. Nothing is ever deleted that is not in the backup.
+the worktree into one commit in a single git operation, so nothing written
+before it is missed. The worktree is then clean. Right before removing it,
+the caller runs `verify`, which fails when anything was written since,
+ignored files included (compared by a digest of their paths, types, sizes,
+modes and mtimes taken before they were copied). The caller then removes it
+with a plain `git worktree remove`, which git also refuses for new changes.
+On either failure the caller runs `reapply`, which puts the work back.
 
 A backup is a directory `<root>/<repo>/<id>/`, mode 0700, where <root> is
 $PRUNE_BACKUP_ROOT or ~/.worktree-backups and <id> is
@@ -23,15 +25,21 @@ $PRUNE_BACKUP_ROOT or ~/.worktree-backups and <id> is
                  {"schema_version": 1, "id", "created", "repository": <shared
                  checkout>, "worktree": <path>, "branch": <name>|null,
                  "head": <sha>, "head_ref", "stash": <sha>|null,
-                 "stash_ref": <ref>|null, "ignored": [{"path", "mode"}],
-                 "ignored_skipped": <int>}
+                 "stash_ref": <ref>|null, "untracked": [{"path", "mode"}],
+                 "ignored": [{"path", "mode"}], "ignored_skipped": <int>,
+                 "ignored_digest": <sha256 hex>}
+                 untracked lists each untracked non-symlink file's full
+                 permission bits; the stash keeps only git's 0644/0755, so
+                 reapply and restore set them again.
   ignored/       small ignored files at their relative paths, mode 0600 here,
                  their own mode recorded and reapplied on restore; symlinks
                  are copied as symlinks, never followed.
 In the repository, `refs/worktree-backups/<id>/head` keeps HEAD and
 `refs/worktree-backups/<id>/stash` keeps the stash commit, so git's garbage
-collection keeps both. The stash entry `create` pushed is dropped from
-refs/stash once its ref exists; a failed drop is reported, never hidden.
+collection keeps both. The stash entry `create` pushed is found by its
+unique tag, never by its position, and dropped from refs/stash once its ref
+exists; any other entry a concurrent push shifted under the drop is stored
+back, and a failed drop is reported, never hidden.
 
 Limits (constants below): every untracked file must fit UNTRACKED_BYTES and
 UNTRACKED_FILES, or nothing is changed and `create` exits 3, so the caller
@@ -44,6 +52,7 @@ resolved path, is refused.
 
 Contract:
   argv  : create <shared> <worktree> [--branch <name>] --head <sha>
+          verify <backup-dir> <worktree>
           reapply <backup-dir> <worktree>
           list
           restore <backup-dir> [--to <path>]
@@ -51,6 +60,7 @@ Contract:
                    "stash_ref"|null, "ignored": <int>, "ignored_skipped"}
                   or, exit 3, {"status": "too-large", "untracked_bytes",
                    "untracked_files", "limit_bytes", "limit_files"}
+          verify  {"unchanged": true} or, exit 4, {"unchanged": false, "why"}
           reapply {"reapplied": <worktree>, "stash_applied": bool}
           list    {"root", "backups": [<manifest + "dir">],
                    "invalid": [{"dir", "error"}]}
@@ -58,13 +68,15 @@ Contract:
                    "stash_applied": bool, "ignored": <int>}
   stderr: diagnostics only; file contents are never printed.
   exit  : 0 done; 1 failure, with what was undone and what remains named
-          (a create that fails after its stash puts the work back first);
-          2 usage; 3 create refused: untracked files exceed the limits,
-          nothing changed.
+          (a create that fails after its stash puts the work back first, and
+          keeps its refs and directory if it cannot); 2 usage; 3 create
+          refused: untracked files exceed the limits, nothing changed;
+          4 verify: the worktree changed since its backup.
 """
 
 import argparse
 import datetime
+import hashlib
 import json
 import os
 import re
@@ -104,8 +116,14 @@ def git(cwd, *args):
 
 
 def resolve(cwd, ref):
-    done = run_git(cwd, "rev-parse", "--verify", "--quiet", ref)
-    return done.stdout.decode("ascii", "replace").strip() if done.returncode == 0 else None
+    """The object <ref> names, None when it names nothing; Failure on any other git error."""
+    done = run_git(cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", ref)
+    if done.returncode == 0:
+        return done.stdout.decode("ascii", "replace").strip()
+    if done.returncode == 1 and not done.stderr.strip():
+        return None
+    err = done.stderr.decode("utf-8", "replace").strip().splitlines()
+    raise Failure(f"git rev-parse {ref} in {cwd} failed (exit {done.returncode}): {err[-1] if err else 'no message'}")
 
 
 def in_cloud(path):
@@ -133,10 +151,27 @@ def others(worktree, ignored):
     return [rel for rel in listing.split("\0") if rel]
 
 
+def ignored_digest(worktree):
+    """A digest of every ignored file's path, type, size, mode and mtime."""
+    digest = hashlib.sha256()
+    for rel in sorted(others(worktree, ignored=True)):
+        try:
+            st = os.lstat(os.path.join(worktree, rel))
+        except FileNotFoundError:
+            continue
+        digest.update(f"{rel}\0{st.st_mode}\0{st.st_size}\0{st.st_mtime_ns}\n".encode("utf-8", "surrogateescape"))
+    return digest.hexdigest()
+
+
 def choose(worktree):
-    """(ignored files to copy, skipped count), or the too-large refusal."""
+    """(untracked modes, ignored files to copy, skipped count), or the too-large refusal."""
     untracked = others(worktree, ignored=False)
-    total = sum(os.lstat(os.path.join(worktree, rel)).st_size for rel in untracked)
+    modes, total = [], 0
+    for rel in untracked:
+        st = os.lstat(os.path.join(worktree, rel))
+        total += st.st_size
+        if not stat.S_ISLNK(st.st_mode):
+            modes.append({"path": rel, "mode": stat.S_IMODE(st.st_mode)})
     if total > UNTRACKED_BYTES or len(untracked) > UNTRACKED_FILES:
         return None, {"status": "too-large", "untracked_bytes": total, "untracked_files": len(untracked),
                       "limit_bytes": UNTRACKED_BYTES, "limit_files": UNTRACKED_FILES}
@@ -149,7 +184,7 @@ def choose(worktree):
             continue
         chosen.append({"path": rel, "mode": stat.S_IMODE(st.st_mode)})
         used += st.st_size
-    return (chosen, skipped), None
+    return (modes, chosen, skipped), None
 
 
 def copy_file(src, dst, mode):
@@ -161,22 +196,51 @@ def copy_file(src, dst, mode):
         os.chmod(dst, mode)
 
 
-def stash_entry(worktree, sha):
-    """The stash@{n} name of <sha> in refs/stash, or None."""
-    listing = git(worktree, "stash", "list", "--format=%H")
-    for index, line in enumerate(listing.splitlines()):
-        if line.strip() == sha:
-            return f"stash@{{{index}}}"
+def stash_entries(worktree):
+    """Every refs/stash entry as (sha, subject), newest first."""
+    if resolve(worktree, "refs/stash") is None:
+        return []
+    listing = git(worktree, "log", "-g", "--format=%H%x00%gs", "refs/stash")
+    return [tuple(line.split("\0", 1)) for line in listing.splitlines() if "\0" in line]
+
+
+def own_stash(worktree, ident):
+    """The sha of the one entry tagged with <ident>, or None; Failure if tagged twice."""
+    tag = f"worktree-backup {ident}"
+    mine = [sha for sha, subject in stash_entries(worktree) if subject.endswith(tag)]
+    if len(mine) > 1:
+        raise Failure(f"refs/stash holds {len(mine)} entries tagged {tag!r}")
+    return mine[0] if mine else None
+
+
+def drop_own(worktree, sha):
+    """Drop this backup's entry from refs/stash, restoring any other entry a
+    concurrent push shifted under it. Return a warning, or None."""
+    before = stash_entries(worktree)
+    index = next((i for i, (each, _) in enumerate(before) if each == sha), None)
+    if index is None:
+        return None
+    run_git(worktree, "stash", "drop", "--quiet", f"stash@{{{index}}}")
+    after = stash_entries(worktree)
+    lost = [(each, subject) for each, subject in before if each != sha and (each, subject) not in after]
+    for each, subject in lost:
+        if run_git(worktree, "stash", "store", "-m", subject, each).returncode != 0:
+            return f"stash entry {each} ({subject}) was dropped by mistake and could not be stored back; run `git -C {worktree} stash store {each}`"
+    if lost:
+        return f"refs/stash moved during the drop; {len(lost)} other entr(ies) were stored back on top"
+    if any(each == sha for each, _ in after):
+        return f"the stash entry {sha} stays in refs/stash; drop it by hand once the backup is confirmed"
     return None
 
 
 def undo(worktree, refs, target, stash):
     """Undo a failed create; return what could not be undone."""
     left = []
-    if stash:
-        if run_git(worktree, "stash", "apply", "--index", stash).returncode != 0:
-            left.append(f"the worktree's changes are not back in place; they are in commit {stash}: "
-                        f"run `git -C {worktree} stash apply --index {stash}`")
+    if stash and run_git(worktree, "stash", "apply", "--index", stash).returncode != 0:
+        left.append(f"the worktree's changes are not back in place; they stay in commit {stash}, under "
+                    f"{', '.join(refs) or 'refs/stash'}, with the backup directory {target}: "
+                    f"run `git -C {worktree} stash apply --index {stash}`")
+        return left
     for ref in refs:
         if run_git(worktree, "update-ref", "-d", ref).returncode != 0:
             left.append(f"ref {ref} remains")
@@ -198,7 +262,7 @@ def create(shared, worktree, branch, head):
     picked, refusal = choose(worktree)
     if refusal or picked is None:
         return 3, refusal
-    ignored, skipped = picked
+    untracked_modes, ignored, skipped = picked
     common = git(shared, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
     repo = os.path.basename(os.path.dirname(common) if os.path.basename(common) == ".git" else common)
     name = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(worktree.rstrip("/"))).strip(".") or "worktree"
@@ -213,30 +277,33 @@ def create(shared, worktree, branch, head):
         head_ref = f"{REF_PREFIX}/{ident}/head"
         git(worktree, "update-ref", head_ref, resolved)
         refs.append(head_ref)
+        snapshot = ignored_digest(worktree)
         for entry in ignored:
             copy_file(os.path.join(worktree, entry["path"]), os.path.join(target, "ignored", entry["path"]), 0o600)
-        before = resolve(worktree, "refs/stash")
-        git(worktree, "-c", "user.name=worktree-backup", "-c", "user.email=worktree-backup@localhost",
-            "stash", "push", "--quiet", "--include-untracked", "-m", f"worktree-backup {ident}")
-        after = resolve(worktree, "refs/stash")
+        if ignored_digest(worktree) != snapshot:
+            raise Failure("ignored files changed while they were being copied; judge it again")
+        pushed = run_git(worktree, "-c", "user.name=worktree-backup", "-c", "user.email=worktree-backup@localhost",
+                         "stash", "push", "--quiet", "--include-untracked", "-m", f"worktree-backup {ident}")
+        # Found by its unique tag, never by the shared stack's top: another
+        # push may land between these commands.
+        stash = own_stash(worktree, ident)
+        if pushed.returncode != 0:
+            err = pushed.stderr.decode("utf-8", "replace").strip().splitlines()
+            raise Failure(f"git stash push failed (exit {pushed.returncode}): {err[-1] if err else 'no message'}")
         stash_ref = None
-        if after and after != before:
-            subject = git(worktree, "log", "-1", "--format=%s", after).strip()
-            if not subject.endswith(f"worktree-backup {ident}"):
-                raise Failure("refs/stash moved to another entry during the backup; judge it again")
-            stash = after
+        if stash:
             stash_ref = f"{REF_PREFIX}/{ident}/stash"
             git(worktree, "update-ref", stash_ref, stash)
             refs.append(stash_ref)
-            entry_name = stash_entry(worktree, stash)
-            dropped = entry_name and run_git(worktree, "stash", "drop", "--quiet", entry_name).returncode == 0
-            if not dropped:
-                warnings.append(f"the stash entry {stash} stays in refs/stash; drop it by hand once the backup is confirmed")
+            warning = drop_own(worktree, stash)
+            if warning:
+                warnings.append(warning)
         manifest = {"schema_version": SCHEMA_VERSION, "id": ident,
                     "created": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "repository": os.path.abspath(shared), "worktree": os.path.abspath(worktree),
                     "branch": branch or None, "head": resolved, "head_ref": head_ref, "stash": stash,
-                    "stash_ref": stash_ref, "ignored": ignored, "ignored_skipped": skipped}
+                    "stash_ref": stash_ref, "untracked": untracked_modes, "ignored": ignored,
+                    "ignored_skipped": skipped, "ignored_digest": snapshot}
         partial = os.path.join(target, "manifest.json.tmp")
         with open(partial, "w", encoding="utf-8") as handle:
             json.dump(manifest, handle, indent=1, sort_keys=True)
@@ -266,10 +333,18 @@ def load_manifest(target):
         raise Failure(f"{target} has no manifest.json; it is not a complete backup") from exc
     except ValueError as exc:
         raise Failure(f"{path} is not valid JSON: {exc}") from exc
-    if not isinstance(manifest, dict) or manifest.get("schema_version") != SCHEMA_VERSION:
+    if not isinstance(manifest, dict) or type(manifest.get("schema_version")) is not int \
+            or manifest["schema_version"] != SCHEMA_VERSION:
         raise Failure(f"{path} is not schema_version {SCHEMA_VERSION}; this script reads only that version")
+    def entries(v):
+        return isinstance(v, list) and all(
+            isinstance(e, dict) and set(e) == {"path", "mode"} and isinstance(e["path"], str) and e["path"]
+            and not os.path.isabs(e["path"]) and ".." not in e["path"].split("/")
+            and type(e["mode"]) is int and 0 <= e["mode"] <= 0o7777 for e in v)
+
     checks = {
-        "id": lambda v: isinstance(v, str) and bool(v),
+        "id": lambda v: isinstance(v, str) and bool(re.fullmatch(r"[A-Za-z0-9._-]+", v)),
+        "created": lambda v: isinstance(v, str) and bool(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", v)),
         "repository": lambda v: isinstance(v, str) and os.path.isabs(v),
         "worktree": lambda v: isinstance(v, str) and os.path.isabs(v),
         "branch": lambda v: v is None or (isinstance(v, str) and bool(v)),
@@ -277,10 +352,10 @@ def load_manifest(target):
         "head_ref": lambda v: isinstance(v, str) and v.startswith(REF_PREFIX + "/"),
         "stash": lambda v: v is None or is_sha(v),
         "stash_ref": lambda v: v is None or (isinstance(v, str) and v.startswith(REF_PREFIX + "/")),
-        "ignored": lambda v: isinstance(v, list) and all(
-            isinstance(e, dict) and isinstance(e.get("path"), str) and e["path"] and not os.path.isabs(e["path"])
-            and ".." not in e["path"].split("/") and isinstance(e.get("mode"), int) for e in v),
-        "ignored_skipped": lambda v: isinstance(v, int) and not isinstance(v, bool),
+        "untracked": entries,
+        "ignored": entries,
+        "ignored_skipped": lambda v: type(v) is int and v >= 0,
+        "ignored_digest": lambda v: isinstance(v, str) and bool(re.fullmatch(r"[0-9a-f]{64}", v)),
     }
     bad = [key for key, ok in checks.items() if not ok(manifest.get(key))]
     if bad or (manifest["stash"] is None) != (manifest["stash_ref"] is None):
@@ -299,12 +374,33 @@ def verified_refs(repo, manifest):
                           f"the backup's {sha_key} is not reachable through it, so nothing was restored")
 
 
+def apply_stash(worktree, manifest):
+    """Apply the backup's stash, then give each untracked file its recorded mode."""
+    if not manifest["stash"]:
+        return False
+    git(worktree, "stash", "apply", "--index", manifest["stash"])
+    for entry in manifest["untracked"]:
+        path = os.path.join(worktree, entry["path"])
+        if os.path.lexists(path) and not os.path.islink(path):
+            os.chmod(path, entry["mode"])
+    return True
+
+
 def reapply(target, worktree):
     manifest = load_manifest(target)
     verified_refs(worktree, manifest)
-    if manifest["stash"]:
-        git(worktree, "stash", "apply", "--index", manifest["stash"])
-    return {"reapplied": os.path.abspath(worktree), "stash_applied": bool(manifest["stash"])}
+    return {"reapplied": os.path.abspath(worktree), "stash_applied": apply_stash(worktree, manifest)}
+
+
+def verify(target, worktree):
+    """Exit 4 unless the worktree is clean and its ignored files are as backed up."""
+    manifest = load_manifest(target)
+    status = git(worktree, "status", "--porcelain", "--untracked-files=all")
+    if status.strip():
+        return 4, {"unchanged": False, "why": "it has new changes since the backup"}
+    if ignored_digest(worktree) != manifest["ignored_digest"]:
+        return 4, {"unchanged": False, "why": "an ignored file was added, removed or written since the backup"}
+    return 0, {"unchanged": True}
 
 
 def list_backups():
@@ -340,14 +436,13 @@ def restore(target, to):
     else:
         git(repo, "worktree", "add", "--detach", dest, manifest["head"])
         branch = None
-    if manifest["stash"]:
-        git(dest, "stash", "apply", "--index", manifest["stash"])
+    apply_stash(dest, manifest)
     for entry in manifest["ignored"]:
         dst = os.path.join(dest, entry["path"])
         if os.path.lexists(dst):
             raise Failure(f"{entry['path']} already exists in {dest}; restore stopped before overwriting it")
         copy_file(os.path.join(target, "ignored", entry["path"]), dst, entry["mode"])
-    return {"restored": dest, "branch": branch, "stash_applied": bool(manifest["stash"]),
+    return {"restored": dest, "branch": branch, "stash_applied": manifest["stash"] is not None,
             "ignored": len(manifest["ignored"])}
 
 
@@ -359,6 +454,9 @@ def main(argv):
     make.add_argument("worktree")
     make.add_argument("--branch", default="")
     make.add_argument("--head", required=True)
+    check = sub.add_parser("verify")
+    check.add_argument("backup")
+    check.add_argument("worktree")
     again = sub.add_parser("reapply")
     again.add_argument("backup")
     again.add_argument("worktree")
@@ -370,6 +468,8 @@ def main(argv):
     try:
         if args.command == "create":
             code, result = create(args.shared, os.path.abspath(args.worktree), args.branch, args.head)
+        elif args.command == "verify":
+            code, result = verify(os.path.abspath(args.backup), os.path.abspath(args.worktree))
         elif args.command == "reapply":
             code, result = 0, reapply(os.path.abspath(args.backup), os.path.abspath(args.worktree))
         elif args.command == "list":

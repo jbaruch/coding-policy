@@ -111,6 +111,46 @@ class Backup(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.wt, "run.sh")).st_mode) & 0o111, 0o111)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.wt, "run.log")).st_mode), 0o640)
 
+    def test_private_untracked_mode_survives_reapply(self):
+        self.write(self.wt, "secret-notes.txt", "mine\n")
+        os.chmod(os.path.join(self.wt, "secret-notes.txt"), 0o600)
+        result = self.create()
+        self.assertEqual(self.manifest(result)["untracked"], [{"path": "secret-notes.txt", "mode": 0o600}])
+        out = self.run_script("reapply", result["dir"], self.wt)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.wt, "secret-notes.txt")).st_mode), 0o600)
+
+    def test_verify_catches_an_ignored_write_after_the_backup(self):
+        self.write(self.wt, "notes.txt", "draft\n")
+        result = self.create()
+        self.assertEqual(self.run_script("verify", result["dir"], self.wt).returncode, 0)
+        self.write(self.wt, "late.log", "written after\n")
+        out = self.run_script("verify", result["dir"], self.wt)
+        self.assertEqual(out.returncode, 4)
+        self.assertIn("ignored file", json.loads(out.stdout)["why"])
+
+    def test_someone_elses_stash_is_untouched(self):
+        self.write(self.wt, "tracked.txt", "theirs\n")
+        self.git("-C", self.wt, "stash", "push", "-q", "-m", "someone else's work")
+        theirs = self.out("git", "-C", self.repo, "rev-parse", "refs/stash")
+        self.write(self.wt, "tracked.txt", "mine\n")
+        self.create()
+        self.assertEqual(self.out("git", "-C", self.repo, "stash", "list", "--format=%H"), theirs)
+
+    def test_out_of_range_mode_is_refused_before_anything_happens(self):
+        self.write(self.wt, "run.log", "small\n")
+        result = self.create()
+        path = os.path.join(result["dir"], "manifest.json")
+        manifest = self.manifest(result)
+        for bad in ({"ignored": [{"path": "run.log", "mode": -1}]}, {"schema_version": True}):
+            with self.subTest(bad=bad):
+                with open(path, "w") as handle:
+                    json.dump({**manifest, **bad}, handle)
+                out = self.run_script("restore", result["dir"], "--to", os.path.join(self.tmp, "elsewhere"))
+                self.assertEqual(out.returncode, 1)
+                self.assertNotIn("Traceback", out.stderr)
+                self.assertFalse(os.path.exists(os.path.join(self.tmp, "elsewhere")))
+
     def test_restore_refuses_a_moved_ref(self):
         self.write(self.wt, "tracked.txt", "two\n")
         result = self.create()

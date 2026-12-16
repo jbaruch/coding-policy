@@ -26,6 +26,7 @@
 #                             past the helper's limits keep the worktree; a
 #                             backup restores the worktree and its files.
 #     2m. Late write        -> git refuses the plain removal; the work goes back.
+#     2n. Late ignored write -> verify catches it; the work goes back.
 #   3. Unpushed, idle      -> kept, reason unpushed; branch survives.
 #   4. Dirty (untracked)   -> merged: backed up, then removed.
 #   5. Dirty (modified)    -> merged: stashed into the backup, then removed.
@@ -538,6 +539,22 @@ main() {
   echo "2m. a file written after the backup makes git refuse the removal; the backed-up work is put back and the worktree kept"
   if [[ "$(kept_reason "$lw")" == changed ]] && listed "$SHARED" "$lw" && [[ "$(cat "$lw/mine")" == mine && "$(cat "$lw/late")" == late ]] \
     && [[ "$ERRTEXT" == *"its work is back in place"* ]]; then pass; else fail "late write: out=$OUT err=$ERRTEXT"; fi
+
+  # --- 2n. an ignored file written after the backup: verify keeps the worktree.
+  mk_repo lateignored
+  local li="$ROOT/late-ignored"
+  add_wt "$SHARED" review/lateignored "$li"; printf 'mine\n' > "$li/mine" || die "write mine failed"
+  printf '*.log\n' >> "$(git -C "$SHARED" rev-parse --path-format=absolute --git-common-dir)/info/exclude" || die "exclude failed"
+  mkdir -p "$TMP/shim2n" || die "mkdir shim2n failed"
+  # shellcheck disable=SC2016  # "$*" must expand in the shim, not here.
+  printf '#!/usr/bin/env bash\nset -euo pipefail\nif [[ "$*" == *"stash push"* ]]; then printf "late\\n" > %q; fi\nexec %q "$@"\n' \
+    "$li/late.log" "$real_git" > "$TMP/shim2n/git" || die "shim2n write failed"
+  chmod +x "$TMP/shim2n/git" || die "chmod shim2n failed"
+  RUN_SEQ=$((RUN_SEQ+1))
+  OUT="$(env WORKTREE_ROOT="$ROOT" PRUNE_IDLE_HOURS=0 PATH="$TMP/shim2n:$PATH" bash "$SCRIPT" "$SHARED" 2>"$TMP/err.$RUN_SEQ")"; RC=$?; ERRTEXT="$(cat "$TMP/err.$RUN_SEQ")"
+  echo "2n. an ignored file written after the backup keeps the worktree, its work put back"
+  if [[ "$(kept_reason "$li")" == changed ]] && [[ "$(cat "$li/mine")" == mine && "$(cat "$li/late.log")" == late ]] \
+    && [[ "$ERRTEXT" == *"ignored file"* ]]; then pass; else fail "late ignored: out=$OUT err=$ERRTEXT"; fi
 
   # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight
