@@ -138,6 +138,12 @@ class ReplayTest(unittest.TestCase):
         out = replay_mod.replay(lowered, new, cases_of("c"), Scripted({("m", "c"): ("opus", 0.95)}))
         self.assertEqual([(f["old"]["routed"], f["new"]["routed"]) for f in out["flips"]], [("low_confidence", "opus")])
 
+    def test_a_declared_unsure_route_replays_as_the_live_route(self):
+        old = version("m")
+        new = version("m", unsure="unsure", reasoning="operator", actions={"unsure": "cheap"})
+        out = replay_mod.replay(old, new, cases_of("c"), Scripted({("m", "c"): "unsure"}))
+        self.assertEqual([(f["old"]["routed"], f["new"]["routed"]) for f in out["flips"]], [("unsure", "operator")])
+
     def test_flips_compare_mapped_actions(self):
         old = version("m", actions={"haiku": "cheap", "opus": "deep"})
         new = version("m", actions={"haiku": "cheap", "opus": "cheap"})

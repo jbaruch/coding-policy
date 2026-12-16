@@ -6,7 +6,7 @@
 
 | Script | Input → successful output |
 | --- | --- |
-| `jev-client.py` | library: `ask(state, questions, *, model, ...)`, with a choice option described by a string or a JSON object → id → P(yes) or `{"choice", "probabilities", "confidence"}`; `nouls` and `choice` shortcuts. CLI: `--model --state --question [--criteria]` → one JSON object |
+| `jev-client.py` | library: `ask(state, questions, *, model, ...)`, with a choice option described by a string or a JSON object → id → P(yes) or `{"choice", "probabilities", "confidence"}`; `nouls` and `choice` shortcuts; `route(version, state, *, incomplete=False, ...)` → `{"action", "reason", "answer"}` plus `"error"` when no answer came back; `check_version(doc)` → the validated version. CLI: `--model --state --question [--criteria]` → one JSON object |
 | `jev-replay.py` | `--old`, `--new` version files (model, question, caller routing and optional `long_context`) and `--cases` JSON Lines (shared or per-version state) → JSON `{"cases", "compared", "flips", "unavailable"}`; exit 1 when any answer was unavailable |
 
 Each script's docstring is canonical for its arguments, auth, outputs and exit codes.
@@ -20,6 +20,7 @@ Each script's docstring is canonical for its arguments, auth, outputs and exit c
 - `JevUnavailable.outage` is true only when Jev could not answer at all: a network failure or timeout, HTTP 429 or a 5xx. It is false for every other failure, including an answer that came back unusable.
 - `ValueError` means the call was malformed and nothing was sent.
 - The client never retries. It never returns a default answer.
+- `route` takes the approved version's `reasoning` route for an unsure, low-confidence, unavailable or incomplete-input case, and for an outage unless the version declares an `outage_fallback`. It raises `ValueError` before sending when the version lacks `approval`, `reasoning`, a choice's `unsure` option or a `rationale` for its cutoffs.
 
 ## Lookup Scope
 

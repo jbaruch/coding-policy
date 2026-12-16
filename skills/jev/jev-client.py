@@ -4,7 +4,9 @@
 Standard library only. One request per call, never retried. `ask` sends one
 System One request with any mix of `noul` and `choice` questions and returns
 each question's validated answer. `nouls` and `choice` are shortcuts for the
-common single-type requests.
+common single-type requests. `route` asks one approved question version and
+returns the action its routing maps the answer to, including the unsure,
+low-confidence, unavailable and outage routes.
 
 Answers are checked against the documented contract before they are returned:
 the response names the requested model, answers exactly the questions asked
@@ -342,6 +344,153 @@ def choice(state: dict, qid: str, instructions: str, criteria: dict, *, model: s
     `criteria` maps each option to its description."""
     asked = {qid: {"type": "choice", "instructions": instructions, "criteria": criteria}}
     return ask(state, asked, model=model, **kwargs)[qid]
+
+
+ROUTE_QID = "q"
+
+
+def check_version(doc: object, where: str = "version") -> dict:
+    """Validate one approved question version and return it with its cutoffs
+    normalized. This is the format `jev-replay.py` version files use:
+    `{"model", "question", ...routing}`. Raises ValueError naming `where`.
+
+    Routing keys, all optional here (`route` requires some of them):
+      noul: "cutoff" in [0, 1]; P(yes) >= cutoff routes "yes", else "no".
+      choice: "min_confidence" in [0, 1]; "min_probability" {option: p};
+        "actions" {option: action}, default the option name; "unsure", the
+        offered option that means "not enough evidence to tell".
+      "reasoning": the route an unsure, low-confidence or unavailable answer
+        takes, such as "reasoning_model" or "operator".
+      "outage_fallback": {"action", "reason"}, an approved Outage Fallback
+        (skills/jev/references/question-quality.md); it applies only on an
+        outage.
+      "approval": the citation of the standing approval for these bounds.
+      "rationale": why the cutoffs are where they are.
+      "long_context": false or omitted for the standard window, true to
+        force long context, "auto" to select by request size."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("question"), dict):
+        raise ValueError(f'{where}: needs a "model" string and a "question" object')
+    model = doc.get("model")
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError(f'{where}: "model" must be a nonempty string')
+    long_context = doc.get("long_context", False)
+    if not isinstance(long_context, bool) and long_context != "auto":
+        raise ValueError(f'{where}: "long_context" must be a boolean or "auto"')
+    question = doc["question"]
+    _check_questions({ROUTE_QID: question})
+    doc = dict(doc)
+    if question["type"] == "noul":
+        cutoff = _unit(doc.get("cutoff"))
+        if cutoff is None:
+            raise ValueError(f'{where}: a noul question needs a "cutoff" in [0, 1]')
+        doc["cutoff"] = cutoff
+    else:
+        if "min_confidence" in doc:
+            floor = _unit(doc["min_confidence"])
+            if floor is None:
+                raise ValueError(f'{where}: "min_confidence" must be in [0, 1]')
+            doc["min_confidence"] = floor
+        options = question["criteria"]
+        thresholds = doc.get("min_probability", {})
+        if not isinstance(thresholds, dict) or not set(thresholds) <= set(options) or any(
+            _unit(p) is None for p in thresholds.values()
+        ):
+            raise ValueError(f'{where}: "min_probability" maps offered options to values in [0, 1]')
+        actions = doc.get("actions", {})
+        if not isinstance(actions, dict) or not set(actions) <= set(options) or not all(
+            isinstance(a, str) and a for a in actions.values()
+        ):
+            raise ValueError(f'{where}: "actions" maps offered options to nonempty action names')
+        if "unsure" in doc and doc["unsure"] not in options:
+            raise ValueError(f'{where}: "unsure" must name an offered option')
+    for key in ("reasoning", "approval", "rationale"):
+        if key in doc and not (isinstance(doc[key], str) and doc[key].strip()):
+            raise ValueError(f'{where}: "{key}" must be a nonempty string')
+    fallback = doc.get("outage_fallback")
+    if fallback is not None and not (
+        isinstance(fallback, dict)
+        and set(fallback) == {"action", "reason"}
+        and all(isinstance(v, str) and v.strip() for v in fallback.values())
+    ):
+        raise ValueError(f'{where}: "outage_fallback" must be {{"action", "reason"}} nonempty strings')
+    return doc
+
+
+def routed(version: dict, result) -> tuple[str, str]:
+    """The (action, reason) a checked version routes one answer to.
+
+    Without a declared "reasoning" route, an unsure or low-confidence pick
+    routes to the label "low_confidence", which replay compares as is."""
+    if version["question"]["type"] == "noul":
+        return ("yes" if result >= version["cutoff"] else "no"), "answered"
+    reasoning = version.get("reasoning", "low_confidence")
+    pick = result["choice"]
+    if pick == version.get("unsure"):
+        return reasoning, "unsure"
+    floor = version.get("min_confidence")
+    threshold = version.get("min_probability", {}).get(pick)
+    if (floor is not None and result["confidence"] < floor) or (
+        threshold is not None and result["probabilities"][pick] < threshold
+    ):
+        return reasoning, "low_confidence"
+    return version.get("actions", {}).get(pick, pick), "answered"
+
+
+def route(
+    version: dict,
+    state: object,
+    *,
+    incomplete: bool = False,
+    transport: Transport | None = None,
+    timeout: float = TIMEOUT_SECONDS,
+    images: dict | None = None,
+) -> dict:
+    """Ask one approved question version about `state` and return the action
+    its routing maps the answer to, applying skills/jev/references/
+    question-quality.md Unsure and Unavailable and Outage Fallbacks.
+
+    `version` is the `check_version` format. Routing needs "approval",
+    "reasoning", a "rationale" when it sets any cutoff, and for a choice an
+    "unsure" option. Raises ValueError for a version or call that lacks them.
+
+    Returns `{"action", "reason", "answer"}`, plus `"error"` when no answer
+    came back. `reason` is one of:
+      "answered": an answer within the approved bounds; `action` is mapped.
+      "unsure", "low_confidence": the "reasoning" route.
+      "incomplete_inputs": the caller passed `incomplete=True` because its
+        inputs miss evidence the decision depends on (for example, they were
+        truncated); nothing is sent and the "reasoning" route is taken.
+      "unavailable": no usable answer; the "reasoning" route.
+      "outage": Jev could not answer; the "reasoning" route, unless an
+        "outage_fallback" is declared, whose action and reason are returned.
+    The caller records the result. A Staged Evidence re-ask calls `route`
+    again with the supporting evidence only when the first reason is in its
+    recorded unsure band; it never re-asks an unavailable answer."""
+    version = check_version(version)
+    for key in ("approval", "reasoning"):
+        if key not in version:
+            raise ValueError(f'route needs the version\'s "{key}"')
+    question = version["question"]
+    if question["type"] == "choice" and "unsure" not in version:
+        raise ValueError('route needs a choice version\'s "unsure" option')
+    if any(key in version for key in ("cutoff", "min_confidence", "min_probability")) and "rationale" not in version:
+        raise ValueError('route needs the version\'s "rationale" for its cutoffs')
+    reasoning = version["reasoning"]
+    if incomplete:
+        return {"action": reasoning, "reason": "incomplete_inputs", "answer": None}
+    long_context = version.get("long_context", False)
+    try:
+        result = ask(
+            state, {ROUTE_QID: question}, model=version["model"], transport=transport, timeout=timeout,
+            images=images, long_context=None if long_context == "auto" else long_context,
+        )[ROUTE_QID]
+    except JevUnavailable as exc:
+        fallback = version.get("outage_fallback")
+        if exc.outage and fallback:
+            return {"action": fallback["action"], "reason": fallback["reason"], "answer": None, "error": str(exc)}
+        return {"action": reasoning, "reason": "outage" if exc.outage else "unavailable", "answer": None, "error": str(exc)}
+    action, reason = routed(version, result)
+    return {"action": action, "reason": reason, "answer": result}
 
 
 def main(argv: list[str]) -> int:
