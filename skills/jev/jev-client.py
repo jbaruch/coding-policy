@@ -451,7 +451,7 @@ def route(
 
     `version` is the `check_version` format. Routing needs "approval",
     "reasoning", a "rationale" for its cutoffs, and for a choice an "unsure"
-    option and a "min_confidence" floor, so no answer routes directly
+    option and a positive "min_confidence" floor, so no answer routes directly
     without a threshold. Raises ValueError for a version or call that lacks them.
 
     Returns `{"action", "reason", "answer"}`, plus `"error"` when no answer
@@ -476,6 +476,8 @@ def route(
         for key in ("unsure", "min_confidence"):
             if key not in version:
                 raise ValueError(f'route needs a choice version\'s "{key}"')
+        if version["min_confidence"] <= 0:
+            raise ValueError('route needs a positive "min_confidence"; a zero floor routes every answer directly')
     if any(key in version for key in ("cutoff", "min_confidence", "min_probability")) and "rationale" not in version:
         raise ValueError('route needs the version\'s "rationale" for its cutoffs')
     reasoning = version["reasoning"]

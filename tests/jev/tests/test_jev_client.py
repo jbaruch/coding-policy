@@ -370,6 +370,7 @@ class RouteTest(Base):
             "no reasoning route": version(reasoning=None),
             "no unsure option": version(unsure=None),
             "no confidence floor": version(min_confidence=None),
+            "zero confidence floor": version(min_confidence=0.0),
             "unsure not a string": version(unsure=["unsure"]),
             "unsure not offered": version(unsure="maybe"),
             "cutoffs without rationale": version(rationale=None),

@@ -20,7 +20,7 @@ Each script's docstring is canonical for its arguments, auth, outputs and exit c
 - `JevUnavailable.outage` is true only when Jev could not answer at all: a network failure or timeout, HTTP 429 or a 5xx. It is false for every other failure, including an answer that came back unusable.
 - `ValueError` means the call was malformed and nothing was sent.
 - The client never retries. It never returns a default answer.
-- `route` takes the approved version's `reasoning` route for an unsure, low-confidence, unavailable or incomplete-input case, and for an outage unless the version declares an `outage_fallback`. It raises `ValueError` before sending when the version lacks `approval`, `reasoning`, a `rationale` for its cutoffs, or a choice's `unsure` option and `min_confidence` floor.
+- `route` takes the approved version's `reasoning` route for an unsure, low-confidence, unavailable or incomplete-input case, and for an outage unless the version declares an `outage_fallback`. It raises `ValueError` before sending when the version lacks `approval`, `reasoning`, a `rationale` for its cutoffs, or a choice's `unsure` option and positive `min_confidence` floor.
 
 ## Lookup Scope
 
