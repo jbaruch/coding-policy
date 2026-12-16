@@ -193,6 +193,20 @@ class MergedPr(Repo):
         self.fake_gh([{"number": 7, "headRefOid": head, "baseRefName": "release"}], [])
         self.assertFalse(self.merged("--branch", "feat")["landed"])
 
+    def test_copy_without_its_sibling_names_the_fix(self):
+        head = self.feature()
+        self.fake_gh([{"number": 7, "headRefOid": head, "baseRefName": "main"}], [])
+        alone = os.path.join(self.tmp, "alone")
+        os.mkdir(alone)
+        shutil.copy(_SCRIPT, alone)
+        tip = self.git("rev-parse", "main")
+        out = subprocess.run([sys.executable, os.path.join(alone, "landed-proof.py"), self.clone, "--branch", "feat",
+                              "--default-branch", "main", "--default-tip", tip, "--steps", "merged-pr"],
+                             env=self.env, capture_output=True, text=True)
+        result = json.loads(out.stdout)
+        self.assertFalse(result["complete"])
+        self.assertIn("origin-repo.py not found beside landed-proof.py", result["checks"][0]["detail"])
+
     def test_gh_failure_is_incomplete(self):
         self.feature()
         self.fake_gh([], [], fail=True)
