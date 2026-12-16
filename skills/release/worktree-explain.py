@@ -44,9 +44,8 @@ Contract:
   stderr: diagnostics only.
   exit  : 0 every entry described (one that could not be read, including a
           git or lock-helper call that failed or ran past CALL_TIMEOUT
-          seconds, is described as kind "unreadable" with the reason in
-          "what"; a worktree whose lock alone could not be read says so in
-          "what"),
+          seconds, is described as kind "unreadable" with the cause and the
+          command to rerun in "what"),
           1 precondition unmet (usage, <root> not a readable directory,
             git or the lock helper missing).
 """
@@ -119,19 +118,25 @@ def gitdir_of(path):
 
 
 def lock_of(main, path):
-    """The lock helper's report, or None when it cannot be read."""
+    """The lock helper's report; raise Unreadable with the cause and the rerun."""
+    helper = os.path.join(HERE, "worktree-lock.py")
+    rerun = f"rerun `python3 {helper} {path}` from {main} to see why"
     try:
-        run = subprocess.run([sys.executable, os.path.join(HERE, "worktree-lock.py"), path], cwd=main,
-                             capture_output=True, timeout=CALL_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+        run = subprocess.run([sys.executable, helper, path], cwd=main, capture_output=True, timeout=CALL_TIMEOUT)
+    except subprocess.TimeoutExpired as exc:
+        raise Unreadable(f"worktree-lock.py timed out after {CALL_TIMEOUT}s; {rerun}") from exc
+    except OSError as exc:
+        raise Unreadable(f"worktree-lock.py could not start: {exc.strerror}; {rerun}") from exc
     if run.returncode != 0:
-        return None
+        err = run.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise Unreadable(f"worktree-lock.py failed (exit {run.returncode}): {err[-1] if err else 'no message'}; {rerun}")
     try:
         lock = json.loads(run.stdout.decode("utf-8"))
-    except ValueError:
-        return None
-    return lock if isinstance(lock, dict) and isinstance(lock.get("locked"), bool) else None
+    except ValueError as exc:
+        raise Unreadable(f"worktree-lock.py printed malformed JSON; {rerun}") from exc
+    if not isinstance(lock, dict) or not isinstance(lock.get("locked"), bool):
+        raise Unreadable(f"worktree-lock.py printed an unexpected report; {rerun}")
+    return lock
 
 
 def describe_worktree(entry, path, gitdir):
@@ -147,9 +152,6 @@ def describe_worktree(entry, path, gitdir):
                  owner=main, owner_source="repository",
                  what=f"worktree of {main} on {branch or 'a detached HEAD'}")
     lock = lock_of(main, path)
-    if lock is None:
-        entry["what"] += "; its lock could not be read"
-        return
     entry.update(locked=lock["locked"], lock_reason=lock.get("reason"))
     holder = lock.get("holder")
     if isinstance(holder, dict) and {"pid", "run_id", "alive"} <= holder.keys():

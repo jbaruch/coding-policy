@@ -100,6 +100,22 @@ class Explain(unittest.TestCase):
         self.assertIn("git rev-parse failed", entries["broken"]["what"])
         self.assertEqual(entries["fine"]["kind"], "worktree")
 
+    def test_unreadable_lock_is_unreadable_with_its_cause(self):
+        path = os.path.join(self.root, "wt")
+        self.git("-C", self.repo, "worktree", "add", "-q", "-b", "feat/x", path)
+        helper_dir = os.path.join(self.tmp, "helper")
+        os.mkdir(helper_dir)
+        script = os.path.join(helper_dir, "worktree-explain.py")
+        shutil.copy(_SCRIPT, script)
+        with open(os.path.join(helper_dir, "worktree-lock.py"), "w") as handle:
+            handle.write("import sys\nsys.stderr.write('lock listing broke\\n')\nsys.exit(1)\n")
+        out = subprocess.run([sys.executable, script, self.root], env=self.env, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        entry = json.loads(out.stdout)["entries"][0]
+        self.assertEqual(entry["kind"], "unreadable")
+        self.assertIn("lock listing broke", entry["what"])
+        self.assertIn("rerun", entry["what"])
+
     def test_missing_git_is_a_precondition(self):
         bare_path = os.path.join(self.tmp, "nogit")
         os.mkdir(bare_path)
