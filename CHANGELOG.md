@@ -1,3 +1,7 @@
+## 0.10.108 — 2026-12-16
+
+- fix(worktrees): say when landed-proof runs without origin-repo.py (#973)
+
 ## 0.10.107 — 2026-12-16
 
 - feat(worktrees): keep worktrees needing review and explain the worktree root (#971)
