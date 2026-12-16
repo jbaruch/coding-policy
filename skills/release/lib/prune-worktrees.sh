@@ -150,6 +150,13 @@
 #           (a process works inside it), locked (with its lock_reason; a
 #           stale lock is released instead, see above),
 #           nested-repo, not-idle (activity within IDLE_HOURS),
+#           cloud-storage (its path resolves inside iCloud Drive or
+#           ~/Library/CloudStorage; judged before anything walks it),
+#           operation-in-progress (a bisect, rebase, merge, cherry-pick or
+#           revert is under way; with head, operation and command),
+#           credential-files (untracked or ignored files named like
+#           credentials; with head, credential_files, at most 10 names,
+#           never contents, and command),
 #           prunable (its directory is gone, or git annotates it prunable
 #           and its enterable directory holds no .git entry;
 #           a live run drops its registration, never the directory's
@@ -1044,6 +1051,93 @@ proof_holds() { # <shared> <mode> <tip> <head> <default>
   fi
 }
 
+#: Directories cleanup never walks, backs up from or removes inside: macOS
+#: cloud-synced storage, where a walk can download every file and a removal
+#: deletes on every synced device. Judged on the resolved path, so a symlink
+#: into them counts.
+CLOUD_DIRS=("$HOME/Library/CloudStorage" "$HOME/Library/Mobile Documents")
+
+# Echo `cloud-storage` when <path> resolves inside CLOUD_DIRS, else nothing.
+# The worktree inventory runs it on each resolved path before the stale-lock
+# judgment and `decide_worktree`, so nothing reads a cloud worktree. Returns 1
+# on a tool failure.
+in_cloud_storage() { # <path>
+  python3 - "$1" "${CLOUD_DIRS[@]}" 2>"$ERRFILE" <<'PY'
+import os
+import sys
+
+real = os.path.realpath(sys.argv[1])
+for cloud in sys.argv[2:]:
+    for root in {cloud, os.path.realpath(cloud)}:
+        if real == root or real.startswith(root.rstrip(os.sep) + os.sep):
+            print("cloud-storage")
+            sys.exit(0)
+PY
+}
+
+# Echo a keep reason for a worktree whose removal would lose state git and
+# origin cannot restore, else nothing:
+#   operation-in-progress <op>   a bisect, rebase, merge, cherry-pick or
+#                                revert is under way in its gitdir
+#   credential-files <json list> untracked or ignored files whose names look
+#                                like credentials: .env and .env.* (not
+#                                .env.example, .env.sample, .env.template),
+#                                *.p12, *.p8, *.jks, *.keystore, *.key, and
+#                                SSH private keys (id_rsa, id_dsa, id_ecdsa,
+#                                id_ed25519 and their _sk forms). Names only;
+#                                no file is opened.
+# Reason and detail are separated by a tab. Returns 1 on a tool failure.
+review_guard() { # <real>
+  python3 - "$1" 2>"$ERRFILE" <<'PY'
+import fnmatch
+import json
+import os
+import subprocess
+import sys
+
+path = sys.argv[1]
+OPERATIONS = (("rebase-merge", "rebase"), ("rebase-apply", "rebase"), ("MERGE_HEAD", "merge"),
+              ("CHERRY_PICK_HEAD", "cherry-pick"), ("REVERT_HEAD", "revert"), ("BISECT_LOG", "bisect"),
+              ("sequencer", "cherry-pick or revert"))
+SECRET_NAMES = {".env", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ecdsa_sk", "id_ed25519_sk"}
+SECRET_GLOBS = (".env.*", "*.p12", "*.p8", "*.jks", "*.keystore", "*.key")
+TEMPLATES = {".env.example", ".env.sample", ".env.template"}
+#: The most credential-named files listed in one row.
+LISTED = 10
+
+
+def git(*args):
+    run = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "--no-optional-locks", "-C", path, *args],
+                         capture_output=True)
+    if run.returncode != 0:
+        sys.stderr.write(run.stderr.decode("utf-8", "replace"))
+        sys.exit(1)
+    return run.stdout.decode("utf-8", "surrogateescape")
+
+
+gitdir = git("rev-parse", "--absolute-git-dir").strip()
+for marker, name in OPERATIONS:
+    if os.path.lexists(os.path.join(gitdir, marker)):
+        print("operation-in-progress\t" + name)
+        sys.exit(0)
+
+
+def secret(rel):
+    base = os.path.basename(rel)
+    if base in TEMPLATES:
+        return False
+    return base in SECRET_NAMES or any(fnmatch.fnmatchcase(base, glob) for glob in SECRET_GLOBS)
+
+
+names = set()
+for extra in ((), ("--ignored",)):
+    listing = git("ls-files", "-z", "--others", "--exclude-standard", *extra)
+    names.update(rel for rel in listing.split("\0") if rel and secret(rel))
+if names:
+    print("credential-files\t" + json.dumps(sorted(names)[:LISTED]))
+PY
+}
+
 # Echo a keep reason when the worktree at <real> holds another repository's
 # checkout that a removal would destroy, else nothing:
 #   submodule-dirty  a gitlink (mode 160000, found from the index, never from
@@ -1226,6 +1320,13 @@ decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detac
   if [[ -n "$nested" ]]; then
     row kept "$path" "$branch" "$nested"; return 0
   fi
+  local guard
+  if ! guard="$(review_guard "$path")"; then
+    row failed "$path" "$branch" "cannot check it for an operation in progress or credential files, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0
+  fi
+  if [[ -n "$guard" ]]; then
+    row kept "$path" "$branch" "${guard%%$'\t'*}" "$head" "${guard#*$'\t'}"; return 0
+  fi
   # Dirty: work git does not hold at all. Kept and reported, never removed.
   if [[ -n "$status" ]]; then
     local files; files="$(printf '%s\n' "$status" | grep -c .)"
@@ -1266,6 +1367,14 @@ decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detac
   # promises only what the live run would do.
   if ! recheck "$shared" "$path" "$branch" "$state" "$IDLE_HOURS"; then
     row kept "$path" "$branch" changed; warn "kept ${path}: ${RECHECK_WHY}"; return 0
+  fi
+  # Ignored files are outside the status recheck: a credential file or an
+  # operation started since the judgment keeps the worktree.
+  if ! guard="$(review_guard "$path")"; then
+    row failed "$path" "$branch" "cannot re-check it for an operation in progress or credential files, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"; return 0
+  fi
+  if [[ -n "$guard" ]]; then
+    row kept "$path" "$branch" changed; warn "kept ${path}: it now holds ${guard%%$'\t'*}"; return 0
   fi
   # The proof is remote state a concurrent fetch can change: re-derive it last.
   rc=0; proof_holds "$shared" "$mode" "$tip" "$head" "$db" || rc=$?
@@ -1611,6 +1720,22 @@ main() {
         fi
       fi
       if [[ -n "$branch" ]]; then seen_branches+=("$branch"); fi
+      # Cloud-synced storage is classified before anything reads the
+      # worktree: the stale-lock judgment and every check below walk it.
+      if (( stanza > 1 )) && [[ "$real" != "$abs_shared" ]]; then
+        local cloud="" crc=0
+        cloud="$(in_cloud_storage "$real")" || crc=$?
+        if (( crc != 0 )) || [[ -n "$cloud" ]]; then
+          if (( crc != 0 )); then
+            row failed "$real" "$branch" "cannot tell whether it is in cloud-synced storage, so it was kept: $(tr '\n' ' ' < "$ERRFILE")"
+          else
+            row kept "$real" "$branch" cloud-storage
+          fi
+          if (( ! locked )); then live_paths+=("$path"); fi
+          path=""; branch=""; detached=0; locked=0; lock_reason=""; git_prunable=0
+          return 0
+        fi
+      fi
       if (( locked && stanza > 1 )) && [[ "$real" != "$abs_shared" ]] \
         && release_stale_lock "$shared" "$db" "$dry" "$path" "$real" "$branch" "$lock_reason"; then
         locked=0; lock_reason=""
@@ -1723,6 +1848,12 @@ for index in range(0, len(fields), 6):
         kept = {"path": target, "branch": branch or None, "reason": reason}
         if reason == "locked":
             kept["lock_reason"] = extra or None
+        if reason == "operation-in-progress":
+            kept.update(head=head, operation=extra, command="git -C {} status".format(shlex.quote(target)))
+        if reason == "credential-files":
+            # Names only: the operator reviews them; nothing here reads them.
+            kept.update(head=head, credential_files=json.loads(extra),
+                        command="git -C {} status --ignored".format(shlex.quote(target)))
         if reason in ("dirty", "unpushed"):
             # Work git or origin does not hold: the operator decides.
             where = shlex.quote(target)

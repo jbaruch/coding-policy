@@ -59,6 +59,9 @@
 - The removal and deletion predicates live in `skills/release/lib/prune-worktrees.sh` (top-of-file docstring)
 - Whether work landed is `skills/release/landed-proof.py` (docstring); an orchestrator deciding that a task is done calls it instead of its own check
 - A dirty or unpushed idle worktree is reported, never removed automatically
+- An idle worktree eligible for cleanup judgment (not locked, in use or holding a nested repository) is kept and reported for review when a bisect, rebase, merge, cherry-pick or revert is in progress in it, or when it holds untracked or ignored credential-named files; only file names are read
+- Cleanup never walks, backs up from or removes anything that resolves into cloud-synced storage (`~/Library/CloudStorage`, iCloud's `~/Library/Mobile Documents`), including through symlinks
+- `skills/release/worktree-explain.py <root>` says what each entry of the worktree root is and who owns it (docstring), including entries no repository's cleanup sees
 - A local branch holding work origin's default branch lacks is never deleted automatically
 - It is reported once idle
 - A protected branch on origin is never touched or reported

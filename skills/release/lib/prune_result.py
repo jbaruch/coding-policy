@@ -24,6 +24,9 @@ def entries_ok(entries, fields):
 KEPT_BY_REASON = {
     "dirty": {"path": is_str, "age_hours": is_int, "dirty_files": is_int, "command": is_str},
     "unpushed": {"path": is_str, "age_hours": is_int, "unpushed_commits": is_int, "command": is_str},
+    "operation-in-progress": {"path": is_str, "operation": is_str, "command": is_str},
+    "credential-files": {"path": is_str, "credential_files": lambda v: isinstance(v, list) and all(is_str(n) for n in v),
+                         "command": is_str},
 }
 FAILED = {"target": is_str, "error": is_str}
 
