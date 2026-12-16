@@ -19,8 +19,12 @@
 #     its pull-request heads (`git ls-remote origin 'refs/heads/*'
 #     'refs/pull/*/head'`), restricted to commits present locally: GitHub
 #     keeps a pull request's head after a squash or rebase merge deletes its
-#     branch. Removal is plain `git worktree remove`, never forced: git
-#     refuses a tree that turned dirty.
+#     branch. Failing both, its HEAD counts as merged when `../landed-proof.py`
+#     proves it landed on that same captured commit by its tree-equal or
+#     cherry step (a squash or rebase merge whose pull-request head origin no
+#     longer holds); its other steps are not used here. Removal is plain
+#     `git worktree remove`, never forced: git refuses a tree that turned
+#     dirty.
 #   * KEPT and reported as `dirty` (with its changed-file count) or `unpushed`
 #     (with the count of commits no origin branch holds) when idle but holding
 #     work that exists nowhere else, with the one-line command for the
@@ -77,10 +81,13 @@
 # A fetch or default-branch lookup that fails is a precondition failure, never
 # a judgment from stale refs. Every removal is restorable from origin:
 # `git worktree add <path> <head>`, after `git fetch origin pull/<n>/head`
-# when only a pull-request head holds it.
+# when only a pull-request head holds it. A removal proven by landed-proof
+# restores its content from origin's default branch; its own commits stay in
+# the local object store until git's garbage collection expires them.
 # A local branch with no worktree is DELETED iff it is not the default branch
-# and either is an ancestor of origin's default branch or has its tip held by
-# a branch origin holds, the proof re-read with `ls-remote` immediately before
+# and is an ancestor of origin's default branch, has its tip held by a tip
+# origin holds (a branch or a pull-request head), or has its tip proven landed
+# by `../landed-proof.py` as above, the proof re-read with `ls-remote` immediately before
 # the deletion (and before a dry run's preview). That check is the safety, and
 # it judges a captured commit rather than a name that can move. A branch with
 # unpushed commits is KEPT: once idle for IDLE_HOURS (its tip commit and its
@@ -1008,7 +1015,7 @@ origin_head_name() { # <shared>
 }
 
 proof_holds() { # <shared> <mode> <tip> <head> <default>
-  if [[ "$2" == merged ]]; then
+  if [[ "$2" == merged || "$2" == landed ]]; then
     # Origin's default as it is now: a force-push since the run started can
     # drop the merge, and a new default need not hold it at all.
     local now_tip now_db trc=0
@@ -1020,6 +1027,10 @@ proof_holds() { # <shared> <mode> <tip> <head> <default>
       3) return 1 ;;
       *) return 2 ;;
     esac
+    if [[ "$2" == landed ]]; then
+      landed_on "$1" "$4" "$5" "$now_tip"
+      return
+    fi
     git -C "$1" merge-base --is-ancestor "$3" "$now_tip" 2>"$ERRFILE" || trc=$?
     case "$trc" in
       0) return 0 ;;
@@ -1093,6 +1104,28 @@ PY
 #: `../worktree-lock.py`, the owner of the holder lock format; empty when it
 #: cannot be found, and then no lock is judged stale.
 LOCK_HELPER=""
+
+#: `../landed-proof.py`, the owner of the landed proof; empty when it cannot
+#: be found, and then only ancestry and origin's tips prove a removal.
+LANDED_HELPER=""
+
+#: The landed-proof steps a removal may rest on. merged-pr is left out
+#: because origin's pull-request heads are already among ORIGIN_TIPS;
+#: upstream-gone is left out because a branch deleted unmerged also passes it.
+LANDED_STEPS="ancestor,tree-equal,cherry"
+
+# 0 when `../landed-proof.py` proves <commit> landed on <default-tip> (origin's
+# <default> as captured), 1 when it does not or the helper is absent, 2 on a
+# failure (ERRFILE says why).
+landed_on() { # <shared> <commit> <default> <default-tip>
+  [[ -n "$LANDED_HELPER" ]] || return 1
+  local out rc=0
+  out="$(python3 "$LANDED_HELPER" "$1" --head "$2" --default-branch "$3" --default-tip "$4" --steps "$LANDED_STEPS" 2>"$ERRFILE")" || rc=$?
+  (( rc == 0 )) || return 2
+  rc=0
+  python3 -c 'import json, sys; sys.exit(0 if json.loads(sys.argv[1])["landed"] is True else 1)' "$out" 2>"$ERRFILE" || rc=$?
+  case "$rc" in 0) return 0 ;; 1) return 1 ;; *) return 2 ;; esac
+}
 
 # 0 when the lock on the worktree registered at <path> (resolved <real>) is
 # stale (see the top-of-file docstring): a live run has just unlocked it, a
@@ -1214,6 +1247,14 @@ decide_worktree() { # <shared> <default> <dry-run 0|1> <path> <branch|""> <detac
       *) row failed "$path" "$branch" "cannot read which origin branches hold ${head}: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
     esac
   fi
+  if [[ -z "$mode" ]]; then
+    rc=0; landed_on "$shared" "$head" "$db" "$ORIGIN_DEFAULT" || rc=$?
+    case "$rc" in
+      0) mode=landed ;;
+      1) ;;
+      *) row failed "$path" "$branch" "cannot judge whether ${head} landed on ${db}: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
+    esac
+  fi
   # Unpushed: commits origin does not hold. Kept and reported, never removed.
   if [[ -z "$mode" ]]; then
     local ahead
@@ -1321,6 +1362,14 @@ decide_branch() { # <shared> <default> <dry-run 0|1> <branch>
     esac
   fi
   if [[ -z "$mode" ]]; then
+    rc=0; landed_on "$shared" "$tip" "$db" "$ORIGIN_DEFAULT" || rc=$?
+    case "$rc" in
+      0) mode=landed ;;
+      1) ;;
+      *) row failed "$branch" "$branch" "cannot judge whether ${branch} landed on ${db}: $(tr '\n' ' ' < "$ERRFILE")"; return 0 ;;
+    esac
+  fi
+  if [[ -z "$mode" ]]; then
     # Unpushed commits: kept, and reported once idle, never deleted.
     local age ahead
     if ! age="$(branch_idle_hours "$shared" "$branch" "$tip")"; then
@@ -1391,6 +1440,10 @@ main() {
   if here="$(CDPATH='' cd -- "${dir:-/}" && pwd -P && printf x)"; then
     here="${here%x}"; here="${here%$'\n'}"
     if [[ -f "${here}/../worktree-lock.py" ]]; then LOCK_HELPER="${here}/../worktree-lock.py"; fi
+    if [[ -f "${here}/../landed-proof.py" ]]; then LANDED_HELPER="${here}/../landed-proof.py"; fi
+  fi
+  if [[ -z "$LANDED_HELPER" ]]; then
+    warn "landed-proof.py not found beside ${dir:-/} — squash and rebase merges are not recognized; reinstall the plugin"
   fi
   if [[ -z "$LOCK_HELPER" ]]; then
     warn "worktree-lock.py not found beside ${dir:-/} — no lock is judged stale; reinstall the plugin"
