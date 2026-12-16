@@ -18,6 +18,10 @@
 #                             never-pushed commit landed by squash are removed
 #                             and deleted; one commit beyond it keeps the
 #                             worktree as unpushed.
+#  2e-2i. Review guards   -> an operation in progress, credential-named
+#                             files (untracked or ignored; not templates) and
+#                             cloud-synced storage, directly or by symlink,
+#                             keep a worktree origin fully holds.
 #   3. Unpushed, idle      -> kept, reason unpushed; branch survives.
 #   4. Dirty (untracked)   -> kept, reason dirty.
 #   5. Dirty (modified)    -> kept, reason dirty.
@@ -438,6 +442,39 @@ main() {
   if [[ "$(branches_deleted)" == *feat/branchonly* ]] && ! has_branch "$SHARED" feat/branchonly; then pass; else fail "squash branch: out=$OUT"; fi
   echo "2d. a worktree with one commit beyond the squash is kept as unpushed"
   if [[ "$(kept_reason "$ROOT/squash-partial")" == unpushed ]] && has_branch "$SHARED" feat/partial; then pass; else fail "partial squash: out=$OUT"; fi
+
+  # --- 2e-2i. review guards: kept even though origin holds every commit.
+  mk_repo guards
+  add_wt "$SHARED" review/picking "$ROOT/guards-op"
+  git -C "$ROOT/guards-op" rev-parse HEAD > "$(git -C "$ROOT/guards-op" rev-parse --git-path CHERRY_PICK_HEAD)" || die "write CHERRY_PICK_HEAD failed"
+  add_wt "$SHARED" review/key "$ROOT/guards-key"
+  printf 'k\n' > "$ROOT/guards-key/id_ed25519" || die "write key failed"
+  add_wt "$SHARED" review/env "$ROOT/guards-env"
+  printf '.env\n.env.example\n' >> "$(git -C "$SHARED" rev-parse --path-format=absolute --git-common-dir)/info/exclude" || die "write exclude failed"
+  printf 'S=1\n' > "$ROOT/guards-env/.env" || die "write .env failed"
+  add_wt "$SHARED" review/template "$ROOT/guards-template"
+  printf 'S=\n' > "$ROOT/guards-template/.env.example" || die "write .env.example failed"
+  local fakehome="$TMP/guards-home"
+  mkdir -p "$fakehome/Library/Mobile Documents" || die "mkdir fake iCloud failed"
+  quiet "cloud worktree add failed" git -C "$SHARED" worktree add -q -b review/cloud "$fakehome/Library/Mobile Documents/wt" origin/main
+  # A registered path that became a symlink into iCloud after it was added;
+  # git lists it by its resolved path.
+  quiet "linked worktree add failed" git -C "$SHARED" worktree add -q -b review/linked "$ROOT/guards-link" origin/main
+  mv "$ROOT/guards-link" "$fakehome/Library/Mobile Documents/moved" || die "move into fake iCloud failed"
+  ln -s "$fakehome/Library/Mobile Documents/moved" "$ROOT/guards-link" || die "symlink failed"
+  HOME="$fakehome" run "$SHARED"
+  echo "2e. a worktree with a cherry-pick in progress is kept as operation-in-progress"
+  if [[ "$(kept_reason "$ROOT/guards-op")" == operation-in-progress && "$(kept_field "$ROOT/guards-op" operation)" == cherry-pick ]] && [[ -d "$ROOT/guards-op" ]]; then pass; else fail "operation: out=$OUT err=$ERRTEXT"; fi
+  echo "2f. an untracked SSH private key keeps the worktree for review, named not read"
+  if [[ "$(kept_reason "$ROOT/guards-key")" == credential-files && "$(kept_field "$ROOT/guards-key" credential_files)" == *id_ed25519* ]] && [[ -f "$ROOT/guards-key/id_ed25519" ]]; then pass; else fail "key: out=$OUT"; fi
+  echo "2g. an ignored .env keeps an otherwise clean worktree for review"
+  if [[ "$(kept_reason "$ROOT/guards-env")" == credential-files ]] && [[ -f "$ROOT/guards-env/.env" ]]; then pass; else fail "env: out=$OUT"; fi
+  echo "2h. an ignored .env.example alone does not keep the worktree"
+  if [[ "$(removed_paths)" == *"$ROOT/guards-template"* ]]; then pass; else fail "template: out=$OUT"; fi
+  echo "2i. worktrees inside iCloud, directly or through a symlink, are kept as cloud-storage and untouched"
+  if [[ "$(kept_reason "$fakehome/Library/Mobile Documents/wt")" == cloud-storage && "$(kept_reason "$fakehome/Library/Mobile Documents/moved")" == cloud-storage ]] \
+    && [[ -d "$fakehome/Library/Mobile Documents/wt" && -d "$fakehome/Library/Mobile Documents/moved" ]] && has_branch "$SHARED" review/cloud \
+    && has_branch "$SHARED" review/linked; then pass; else fail "cloud: out=$OUT err=$ERRTEXT"; fi
 
   # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight

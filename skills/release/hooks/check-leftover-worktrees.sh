@@ -9,7 +9,9 @@
 # the owner script's, never this hook's (rules/script-as-black-box.md):
 #   - lib/prune-worktrees.sh — worktrees and local branches
 # What it keeps because it exists nowhere else is listed for the operator:
-# idle dirty or unpushed worktrees and idle local branches with unpushed commits.
+# idle dirty or unpushed worktrees, worktrees kept for review (an operation in
+# progress, credential-named files, cloud-synced storage) and idle local
+# branches with unpushed commits.
 # Nothing else is listed: no removals, no counts, no other repository.
 # GitHub's delete-branch-on-merge setting handles merged PR branches on origin.
 #
@@ -238,6 +240,13 @@ if local is not None:
         elif kept.get("reason") == "unpushed":
             items.append("worktree {}: {} commit(s) origin does not hold, idle {}h — `{}`".format(
                 where, kept["unpushed_commits"], kept["age_hours"], kept["command"]))
+        elif kept.get("reason") == "operation-in-progress":
+            items.append("worktree {}: a {} is in progress — `{}`".format(where, kept["operation"], kept["command"]))
+        elif kept.get("reason") == "credential-files":
+            items.append("worktree {}: holds credential-named files {} — review them; never removed automatically — `{}`".format(
+                where, ", ".join(kept["credential_files"]), kept["command"]))
+        elif kept.get("reason") == "cloud-storage":
+            items.append("worktree {}: inside cloud-synced storage; never cleaned automatically".format(where))
     for kept in local.get("branches_kept", []):
         if kept.get("reason") == "unpushed":
             items.append("local branch {}: {} unpushed commit(s), idle {}h — `{}`".format(

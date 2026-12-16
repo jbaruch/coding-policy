@@ -17,7 +17,10 @@ def prune_doc(**over):
 class PruneResultTest(unittest.TestCase):
     def test_whole_prune_result_passes(self):
         kept = [{"path": "/w/a", "reason": "dirty", "age_hours": 30, "dirty_files": 2, "command": "git -C /w/a status"},
-                {"path": "/w/b", "reason": "locked"}]
+                {"path": "/w/b", "reason": "locked"},
+                {"path": "/w/d", "reason": "operation-in-progress", "operation": "rebase", "command": "git -C /w/d status"},
+                {"path": "/w/e", "reason": "credential-files", "credential_files": [".env"], "command": "git -C /w/e status --ignored"},
+                {"path": "/w/f", "reason": "cloud-storage"}]
         branches = [{"branch": "feat/x", "reason": "unpushed", "unpushed_commits": 1, "age_hours": 40, "command": "git push"}]
         self.assertIsNone(prune_schema_error(prune_doc(worktrees_kept=kept, branches_kept=branches,
                                                        failed=[{"target": "/w/c", "error": "busy"}])))
@@ -30,6 +33,9 @@ class PruneResultTest(unittest.TestCase):
             "a malformed branches_deleted entry": prune_doc(branches_deleted=[{}]),
             "a malformed worktrees_kept entry": prune_doc(worktrees_kept=[None]),
             "a malformed dirty worktree entry": prune_doc(worktrees_kept=[{"path": "/w/a", "reason": "dirty"}]),
+            "a malformed operation-in-progress worktree entry": prune_doc(worktrees_kept=[{"path": "/w/a", "reason": "operation-in-progress"}]),
+            "a malformed credential-files worktree entry": prune_doc(worktrees_kept=[
+                {"path": "/w/a", "reason": "credential-files", "credential_files": [1], "command": "c"}]),
             "a malformed branches_kept entry": prune_doc(branches_kept=[{"reason": "unpushed"}]),
             "a malformed unpushed branch entry": prune_doc(branches_kept=[{"branch": "b", "reason": "unpushed"}]),
             "a malformed failed entry": prune_doc(failed=[{"target": "/w/a"}]),
