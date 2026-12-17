@@ -51,6 +51,8 @@
 - That script's docstring owns the holder lock format and its liveness test
 - Only its holder releases any other lock
 - The session-start hook `skills/release/hooks/check-leftover-worktrees.sh` cleans the session's own repository, natively and under tessl
+- When a session ends inside a linked worktree, `skills/release/hooks/worktree-closeout.py` (docstring) retires that worktree once the session lets go of it, under the same removal predicates with the idle window waived; Antigravity has no session-end event, so there the session-start hook is the only cleanup
+- A worktree holding `.factory-input` belongs to the software-factory foreman, which owns its closeout; the session-end closeout leaves it alone
 - It removes an idle clean worktree whose HEAD an origin branch or pull-request head holds, or whose HEAD landed on origin's default branch by squash or rebase, inside the worktree root or outside it
 - It never judges the main worktree or the session's own checkout
 - It releases a holder lock whose holder is dead once the worktree is idle, then judges the worktree as unlocked

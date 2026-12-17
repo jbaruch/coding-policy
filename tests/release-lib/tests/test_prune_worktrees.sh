@@ -29,6 +29,8 @@
 #     2n. Late ignored write -> verify catches it; the work goes back.
 #     2o. Special file      -> a FIFO keeps a dirty or a clean worktree (special-files).
 #     2p. TERM after removal -> the exit trap names restore, which works.
+#     2r. --only            -> one worktree judged; others, branch-only branches
+#                             and stray paths are left alone.
 #     2q. Expiry            -> a backup past 30 days goes with its refs and
 #                             stash entry, and is reported; younger ones stay.
 #   3. Unpushed, idle      -> kept, reason unpushed; branch survives.
@@ -611,6 +613,21 @@ main() {
   if [[ "$dry_expired" == "[]" && "$(field backups_expired)" == *"$exdir"* && ! -e "$exdir" ]] \
     && [[ -z "$(git -C "$SHARED" for-each-ref "refs/worktree-backups/$(basename "$exdir")")" ]] \
     && ! grep -q "worktree-backup $(basename "$exdir")" <<<"$(git -C "$SHARED" stash list --format=%gs)"; then pass; else fail "expiry: out=$OUT err=$ERRTEXT"; fi
+
+  # --- 2r. --only judges one worktree and leaves every other decision alone.
+  mk_repo only
+  add_wt "$SHARED" review/only-a "$ROOT/only-a"; add_wt "$SHARED" review/only-b "$ROOT/only-b"
+  quiet "only branch failed" git -C "$SHARED" branch --no-track merged-only origin/main
+  run "$SHARED" --only "$ROOT/only-a"
+  echo "2r. --only removes just that worktree; other worktrees and branch-only branches stay unjudged"
+  if (( RC == 0 )) && ! listed "$SHARED" "$ROOT/only-a" && listed "$SHARED" "$ROOT/only-b" && has_branch "$SHARED" merged-only \
+    && ! mentions_path "$ROOT/only-b" && ! has_branch "$SHARED" review/only-a && has_branch "$SHARED" review/only-b; then pass; else fail "only: rc=$RC out=$OUT err=$ERRTEXT"; fi
+  run "$SHARED" --only "$TMP"
+  echo "2r2. --only on a path that is no linked worktree is a failed row, nothing judged"
+  if (( RC == 2 )) && listed "$SHARED" "$ROOT/only-b" && [[ "$OUT" == *"not a linked worktree"* ]]; then pass; else fail "only stray: rc=$RC out=$OUT err=$ERRTEXT"; fi
+  run "$SHARED" --only
+  echo "2r3. --only without a path is usage, exit 1"
+  if (( RC == 1 )) && [[ -z "$OUT" && "$ERRTEXT" == *usage* ]]; then pass; else fail "only usage: rc=$RC out=$OUT err=$ERRTEXT"; fi
 
   # --- 8. outside the root: the same predicate as inside it.
   mk_repo eight
