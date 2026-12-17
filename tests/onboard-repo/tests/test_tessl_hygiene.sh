@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Outcome-based tests for tessl-hygiene.sh: pins jbaruch/* deps to latest and
-# ensures the .gitignore block, without touching third-party pins or the
-# committed AGENTS.md/CLAUDE.md/GEMINI.md entrypoints.
+# ensures the .gitignore block, without touching third-party pins or listing
+# AGENTS.md/CLAUDE.md/GEMINI.md; --check reports the block's state, writing
+# nothing.
 #
 # Each case builds a throwaway git repo (the script requires a worktree) — no
 # shared mutable state, order-independent.
@@ -199,6 +200,32 @@ JSON
     if [[ $rc -ne 0 ]] && after=$(cat "$d/.gitignore") && [[ "$after" == "$before" ]]; then pass
     else fail "embedded marker: rc=$rc out=$out"; fi
   else fail "case 12 setup: fixture write or snapshot failed"; fi
+
+  # 13. --check reports without writing: absent, stale, current, malformed.
+  d="$TMP/13"; mkrepo "$d"
+  out="$(cd "$d" && PATH=/usr/bin:/bin bash "$SCRIPT" --check 2>/dev/null)"; rc=$?
+  if [[ $rc -eq 0 && "$out" == '{"gitignore":"absent"}' && ! -e "$d/.gitignore" ]]; then pass; else fail "check absent: rc=$rc out=$out"; fi
+  old_block > "$d/.gitignore" || setup_fail "case 13 old block"
+  before=$(cat "$d/.gitignore")
+  out="$(cd "$d" && bash "$SCRIPT" --check 2>/dev/null)"; rc=$?
+  if [[ $rc -eq 0 && "$out" == '{"gitignore":"stale"}' && "$(cat "$d/.gitignore")" == "$before" ]]; then pass; else fail "check stale: rc=$rc out=$out"; fi
+  (cd "$d" && bash "$SCRIPT" >/dev/null 2>&1) || setup_fail "case 13 refresh"
+  out="$(cd "$d" && bash "$SCRIPT" --check 2>/dev/null)"; rc=$?
+  if [[ $rc -eq 0 && "$out" == '{"gitignore":"current"}' ]]; then pass; else fail "check current: rc=$rc out=$out"; fi
+  printf '# === Tessl-generated artifacts (managed by jbaruch/coding-policy) ===\n.tessl/\n' > "$d/.gitignore" || setup_fail "case 13 malformed"
+  out="$(cd "$d" && bash "$SCRIPT" --check 2>/dev/null)"; rc=$?
+  if [[ $rc -eq 0 && "$out" == '{"gitignore":"malformed"}' ]]; then pass; else fail "check malformed: rc=$rc out=$out"; fi
+  old_block > "$d/.gitignore" || setup_fail "case 13 tool failure"
+  out="$(cd "$d" && TMPDIR="$d/no-such-dir" bash "$SCRIPT" --check 2>/dev/null)"; rc=$?
+  if [[ $rc -eq 1 && "$out" != *malformed* ]]; then pass; else fail "check tool failure: rc=$rc out=$out"; fi
+  out="$(cd "$d" && bash "$SCRIPT" --bogus 2>/dev/null)"; rc=$?
+  if [[ $rc -eq 2 && -z "$out" ]]; then pass; else fail "usage: rc=$rc out=$out"; fi
+
+  # 14. The block no longer claims AGENTS.md never churns, and names ACR's own exclude section.
+  d="$TMP/14"; mkrepo "$d"
+  (cd "$d" && bash "$SCRIPT" >/dev/null 2>&1) || setup_fail "case 14 onboard"
+  if grep -q "ACR's own exclude section covers them" "$d/.gitignore" && ! grep -q "they don't churn" "$d/.gitignore" \
+     && ! grep -qx 'AGENTS.md' "$d/.gitignore"; then pass; else fail "block wording: $(cat "$d/.gitignore")"; fi
 
   echo "─────────────────────────────────────────────" >&2
   if [[ $FAIL -gt 0 ]]; then echo "FAILED: ${FAIL} failed, ${PASS} passed" >&2; exit 1; fi

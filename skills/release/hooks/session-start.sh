@@ -31,7 +31,7 @@ set -euo pipefail
 #: {"additionalContext": ...} object and exiting 0. check-acr-latest runs before
 #: check-tessl-latest: a renewed tessl.json pin dirties the tree, and the ACR
 #: hook updates only a clean checkout.
-HOOKS=(check-git-sync check-acr-latest check-tessl-latest check-leftover-worktrees)
+HOOKS=(check-git-sync check-acr-latest check-tessl-latest check-tessl-block check-leftover-worktrees)
 
 warn() { printf 'session-start: %s\n' "$1" >&2; }
 
