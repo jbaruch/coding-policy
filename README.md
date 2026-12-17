@@ -100,6 +100,7 @@ Tessl imports. Combined native-session acceptance lives in
 | Scope | [external-repo-contributions](rules/external-repo-contributions.md) | Default deny on issues, PRs, comments, reactions, and discussions in repos the operator does not own; explicit permission required per repo and action type |
 | Communication | [response-clarity](rules/response-clarity.md) | Lead with the answer or action. Give verifiable outcomes and plain errors. Confirm destructive actions. |
 | Discipline | [ship-on-green](rules/ship-on-green.md) | Merge authorized work once required gates pass, without asking twice. |
+| Docs | [documentation](rules/documentation.md) | Keep docs and comments current, concise and readable; comments only instruct or clarify; wording is advisory in review |
 | Automation | [hook-action-reporting](rules/hook-action-reporting.md) | Summarize actionable startup findings and leave reported work alone without authorization. |
 
 ## Skills

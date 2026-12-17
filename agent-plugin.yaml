@@ -139,6 +139,10 @@ artifacts:
       path: rules/hook-action-reporting.md
       activation:
         mode: always
+    - id: documentation
+      path: rules/documentation.md
+      activation:
+        mode: always
   skills:
     - id: release
       path: skills/release
