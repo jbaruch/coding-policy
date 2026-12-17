@@ -115,7 +115,7 @@ class Closeout(unittest.TestCase):
         report = {"worktrees_removed": [{"path": self.wt, "branch": "review/task", "head": "x", "backup": None}],
                   "worktrees_kept": [], "failed": [{"target": "review/task", "error": "branch moved"}]}
         with open(fake, "w") as handle:
-            handle.write("#!/bin/sh\ncat <<'JSON'\n" + json.dumps(report) + "\nJSON\nexit 2\n")
+            handle.write("#!/usr/bin/env bash\nset -euo pipefail\ncat <<'JSON'\n" + json.dumps(report) + "\nJSON\nexit 2\n")
         module.PRUNE = fake
         outcome, detail = module.judge(self.shared, self.wt)
         self.assertEqual(outcome, "failed")
