@@ -56,7 +56,7 @@ main() {
     emit "Session-start status — could not check the Tessl .gitignore block: tessl-hygiene.sh is not installed beside the release skill; reinstall coding-policy."
     return 0
   fi
-  if ! err="$(mktemp "${TMPDIR:-/tmp}/check-tessl-block.XXXXXX" 2>/dev/null)"; then
+  if ! err="$(mktemp "${TMPDIR:-/tmp}/check-tessl-block.XXXXXX")"; then
     emit "Session-start status — could not check the Tessl .gitignore block: no temporary file under ${TMPDIR:-/tmp}; free space or fix its permissions."
     return 0
   fi
