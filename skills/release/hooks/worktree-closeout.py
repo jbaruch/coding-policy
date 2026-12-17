@@ -132,13 +132,16 @@ def judge(shared, worktree):
         tail = done.stderr.strip().splitlines()
         return "failed", f"prune-worktrees.sh exited {done.returncode}: {tail[-1] if tail else 'no diagnostic'}"
     real = os.path.realpath(worktree)
+    failures = [row.get("error", "") for row in result.get("failed", [])]
     for row in result.get("worktrees_removed", []):
+        if os.path.realpath(row.get("path", "")) == real and failures:
+            # Removed, but something after it failed (its branch deletion).
+            return "failed", "removed, then: " + "; ".join(failures)
         if os.path.realpath(row.get("path", "")) == real:
             return "removed", row.get("backup") or "no backup needed"
     for row in result.get("worktrees_kept", []):
         if os.path.realpath(row.get("path", "")) == real:
             return "kept", row.get("reason", "")
-    failures = [row.get("error", "") for row in result.get("failed", [])]
     return "failed", "; ".join(failures) or "the worktree was not judged"
 
 

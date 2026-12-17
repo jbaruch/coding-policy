@@ -109,6 +109,18 @@ class Closeout(unittest.TestCase):
         self.assertEqual(module.run(self.shared, self.wt), 0)
         self.assertEqual([os.path.realpath(p) for p in seen], [os.path.realpath(self.shared)])
 
+    def test_removal_with_a_failed_branch_deletion_is_a_failure(self):
+        module = load()
+        fake = os.path.join(self.tmp, "fake-prune.sh")
+        report = {"worktrees_removed": [{"path": self.wt, "branch": "review/task", "head": "x", "backup": None}],
+                  "worktrees_kept": [], "failed": [{"target": "review/task", "error": "branch moved"}]}
+        with open(fake, "w") as handle:
+            handle.write("#!/usr/bin/env bash\nset -euo pipefail\ncat <<'JSON'\n" + json.dumps(report) + "\nJSON\nexit 2\n")
+        module.PRUNE = fake
+        outcome, detail = module.judge(self.shared, self.wt)
+        self.assertEqual(outcome, "failed")
+        self.assertIn("branch moved", detail)
+
     def test_failed_judgment_exits_nonzero(self):
         module = load()
         module.judge = lambda _shared, _worktree: ("failed", "prune-worktrees.sh exited 1: boom")
