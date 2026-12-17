@@ -1,3 +1,7 @@
+## 0.10.112 — 2026-12-17
+
+- fix(worktrees): report a closeout whose branch deletion failed (#976)
+
 ## 0.10.111 — 2026-12-17
 
 - feat(worktrees): retire a session's own worktree when the session ends (#975)
