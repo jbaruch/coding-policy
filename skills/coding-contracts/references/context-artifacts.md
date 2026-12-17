@@ -38,7 +38,7 @@
 - Compose by reference (`see rules/foo.md`), don't duplicate content across rules — if you want to state the same point in two rules, one states it and the other references it
 - Text governing only one skill's workflow lives in that skill's `references/` and is reached from that skill
 - A rule that retains a governing obligation keeps a binding pointer to its moved detail
-- A moved carve-out follows `rules/context-writing-style.md` Structure
+- A moved carve-out follows `rules/context-writing-style.md` Carve-outs
 - The coding-policy plugin's own `rules/` total stays within the byte budget `scripts/check-rules-budget.sh` owns (top-of-file constant)
 
 ## Rule Format
@@ -46,7 +46,7 @@
 - H1 title matching the filename concept (e.g., `# Commit Conventions` for `commit-conventions.md`)
 - No code blocks unless demonstrating a specific command
 - Frontmatter fields, passthrough behavior, and scoping with `applyTo:` — see `rules/rule-frontmatter.md`
-- Section count, line budget, prose discipline (what to cut, what to keep, carve-out format) — see `rules/context-writing-style.md`
+- Writing guidelines and carve-out format — see `rules/context-writing-style.md`
 
 ## Mandatory Review
 

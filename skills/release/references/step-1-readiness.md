@@ -38,9 +38,7 @@ new-PR path.
 - Run the test suite — all tests must pass
 - Run the linter — no warnings or errors
 - Self-audit the diff against every governing rule or skill whose domain covers the touched paths (e.g., auto-loaded prose in `rules/` or `skills/` → `rules/context-writing-style.md`; new scripts → `rules/script-delegation.md` and `rules/testing-standards.md`)
-- Grep the diff for the literal markers each governing rule or skill names:
-  - banned connectives `because`, `therefore`, `since`, etc. per `rules/context-writing-style.md`
-  - the `outer-boundary-process-contract` token per `rules/error-handling.md`
+- Grep the diff for the literal markers each governing rule or skill names, such as the `outer-boundary-process-contract` token per `rules/error-handling.md`
 - Run any local check the rule or skill prescribes:
   - `bash -n <script>` must exit 0 on shell scripts
   - the script's own fixture test must pass

@@ -85,7 +85,7 @@ Tessl imports. Combined native-session acceptance lives in
 | Style | [code-formatting](rules/code-formatting.md) | Use project's formatter, don't mix style with logic |
 | Types | [language-diagnostics](rules/language-diagnostics.md) | Enable the project's language server; its findings are non-dismissible without cause; gate the headless checker in CI at zero findings |
 | Authoring | [context-artifacts](rules/context-artifacts.md) | Plugin structure, rule format, review iteration, surface sync, consistency checks |
-| Authoring | [context-writing-style](rules/context-writing-style.md) | Prose discipline for rules, skills, and READMEs — what to cut, what to keep, structural format. PR descriptions carry the archive |
+| Authoring | [context-writing-style](rules/context-writing-style.md) | Guidelines for compact rules, skills and READMEs, carve-out format, and moving contracts to references. Style findings are advisory |
 | Authoring | [rule-frontmatter](rules/rule-frontmatter.md) | Frontmatter conventions for rule files — passthrough, tiered host filtering of conditional rules, when to path-scope |
 | Authoring | [skill-authoring](rules/skill-authoring.md) | SKILL.md structure, step numbering, typed calls, plugin.json reference |
 | Authoring | [script-delegation](rules/script-delegation.md) | Deterministic → script, fixed answers read by meaning → bounded classification, everything else → LLM. Standing operator approval permits direct routing within recorded question, model, score and action bounds. Script stdout carve-outs for paths, versions and wrapped commands |
@@ -100,6 +100,7 @@ Tessl imports. Combined native-session acceptance lives in
 | Scope | [external-repo-contributions](rules/external-repo-contributions.md) | Default deny on issues, PRs, comments, reactions, and discussions in repos the operator does not own; explicit permission required per repo and action type |
 | Communication | [response-clarity](rules/response-clarity.md) | Lead with the answer or action. Give verifiable outcomes and plain errors. Confirm destructive actions. |
 | Discipline | [ship-on-green](rules/ship-on-green.md) | Merge authorized work once required gates pass, without asking twice. |
+| Docs | [documentation](rules/documentation.md) | Keep docs and comments current, concise and readable; comments only instruct or clarify; wording is advisory in review |
 | Automation | [hook-action-reporting](rules/hook-action-reporting.md) | Summarize actionable startup findings and leave reported work alone without authorization. |
 
 ## Skills
