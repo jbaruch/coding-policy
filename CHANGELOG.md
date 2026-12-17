@@ -1,3 +1,7 @@
+## 0.10.114 — 2026-12-17
+
+- docs(rules): turn writing bans into guidelines, add docs rule (#978)
+
 ## 0.10.113 — 2026-12-17
 
 - feat(onboarding): report stale Tessl blocks and correct the AGENTS.md claim (#977)
