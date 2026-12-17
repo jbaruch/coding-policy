@@ -1,3 +1,7 @@
+## 0.10.111 — 2026-12-17
+
+- feat(worktrees): retire a session's own worktree when the session ends (#975)
+
 ## 0.10.110 — 2026-12-16
 
 - feat(policy): add burndown signals and paced overruns to operating cost (#974)
