@@ -8,7 +8,9 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from typing import Any
 
@@ -36,6 +38,15 @@ class Closeout(unittest.TestCase):
         os.environ.update(self.env)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         os.makedirs(self.env["WORKTREE_ROOT"])
+        # A fake process probe that sees no process: the tests never depend on
+        # the host's lsof or on which processes happen to run.
+        fake = os.path.join(self.tmp, "bin", "lsof")
+        os.makedirs(os.path.dirname(fake))
+        with open(fake, "w") as handle:
+            handle.write("#!/bin/sh\nexit 0\n")
+        os.chmod(fake, 0o755)
+        os.environ["PRUNE_LSOF"] = fake
+        self.addCleanup(os.chdir, os.getcwd())
         self.origin = os.path.join(self.tmp, "origin.git")
         self.shared = os.path.join(self.tmp, "shared")
         self.git("init", "-q", "--bare", "-b", "main", self.origin)
@@ -55,16 +66,16 @@ class Closeout(unittest.TestCase):
     def test_launch_starts_a_run_only_for_a_linked_worktree(self):
         module = load()
         started = []
-        module.spawn = lambda argv, _log: started.append(argv)
+        module.spawn = lambda argv, _log, cwd: started.append((argv, cwd))
         self.assertEqual(module.launch(json.dumps({"cwd": self.shared})), 0)
         self.assertEqual(started, [])
         self.assertEqual(module.launch(json.dumps({"cwd": os.path.join(self.wt)})), 0)
-        self.assertEqual([a[-3:] for a in started], [["run", self.shared, self.wt]])
+        self.assertEqual([(argv[-3:], cwd) for argv, cwd in started], [(["run", self.shared, self.wt], self.shared)])
 
     def test_launch_leaves_a_factory_worktree_alone(self):
         module = load()
         started = []
-        module.spawn = lambda argv, _log: started.append(argv)
+        module.spawn = lambda argv, _log, _cwd: started.append(argv)
         os.makedirs(os.path.join(self.wt, ".factory-input"))
         self.assertEqual(module.launch(json.dumps({"cwd": self.wt})), 0)
         self.assertEqual(started, [])
@@ -76,6 +87,32 @@ class Closeout(unittest.TestCase):
         with open(module.log_path()) as handle:
             lines = [json.loads(line) for line in handle]
         self.assertEqual([(entry["worktree"], entry["outcome"]) for entry in lines], [(self.wt, "removed")])
+
+    def test_spawn_runs_the_child_outside_the_worktree(self):
+        module = load()
+        out = os.path.join(self.tmp, "child-cwd")
+        os.chdir(self.wt)
+        with open(os.path.join(self.tmp, "spawn.log"), "w") as log:
+            module.spawn([sys.executable, "-c", f"import os; open({out!r}, 'w').write(os.getcwd())"], log, self.shared)
+        for _ in range(100):
+            if os.path.exists(out) and os.path.getsize(out):
+                break
+            time.sleep(0.05)
+        with open(out) as handle:
+            self.assertEqual(os.path.realpath(handle.read()), os.path.realpath(self.shared))
+
+    def test_run_started_inside_the_worktree_judges_from_outside_it(self):
+        module = load()
+        seen = []
+        module.judge = lambda _shared, _worktree: (seen.append(os.getcwd()), ("removed", "no backup needed"))[1]
+        os.chdir(self.wt)
+        self.assertEqual(module.run(self.shared, self.wt), 0)
+        self.assertEqual([os.path.realpath(p) for p in seen], [os.path.realpath(self.shared)])
+
+    def test_failed_judgment_exits_nonzero(self):
+        module = load()
+        module.judge = lambda _shared, _worktree: ("failed", "prune-worktrees.sh exited 1: boom")
+        self.assertEqual(module.run(self.shared, self.wt), 1)
 
     def test_run_only_judges_its_own_worktree(self):
         module = load()

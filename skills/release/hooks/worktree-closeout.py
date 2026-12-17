@@ -28,7 +28,10 @@ Contract:
           run <shared> <worktree>
   stderr: diagnostics only, never input contents.
   exit  : 0 launched or nothing to do; 1 the closeout could not start
-          (stderr says why); `run` exits 0 once it logged its outcome.
+          (stderr says why). `run` exits 0 once it logged removed, kept or
+          gave-up, and 1 with a stderr diagnostic (into the same log) when
+          the worktree could not be judged.
+  cwd   : `run` works in the shared checkout, never the worktree it retires.
 """
 
 import datetime
@@ -75,9 +78,12 @@ def session_worktree(payload):
     return os.path.dirname(common), top
 
 
-def spawn(argv, log):
-    """Start <argv> detached from the hook: its own session, no stdin, output to <log>."""
-    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True)
+def spawn(argv, log, cwd):
+    """Start <argv> detached from the hook: its own session, no stdin, output to
+    <log>, working in <cwd>. Never the worktree being retired: a process whose
+    cwd is inside it makes the in-use probe keep it."""
+    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True,
+                     cwd=cwd)
 
 
 def launch(raw):
@@ -101,7 +107,7 @@ def launch(raw):
         return 1
     with log:
         try:
-            spawn([sys.executable, os.path.abspath(__file__), "run", shared, worktree], log)
+            spawn([sys.executable, os.path.abspath(__file__), "run", shared, worktree], log, shared)
         except OSError as exc:
             print(f"worktree-closeout: cannot start the closeout for {worktree}: {exc.strerror}; the next "
                   "session-start cleanup judges it instead", file=sys.stderr)
@@ -137,6 +143,9 @@ def judge(shared, worktree):
 
 
 def run(shared, worktree, clock=time.monotonic, sleep=time.sleep):
+    # Out of the worktree first, whatever started us: our own cwd inside it
+    # would read as a process still working there.
+    os.chdir(shared)
     deadline = clock() + WAIT_SECONDS
     attempt = 0
     os.makedirs(os.path.dirname(log_path()), mode=0o700, exist_ok=True)
@@ -151,6 +160,10 @@ def run(shared, worktree, clock=time.monotonic, sleep=time.sleep):
             if outcome == "kept" and detail in RETRY:
                 outcome, detail = "gave-up", f"still {detail} after {WAIT_SECONDS}s; left to the next session-start cleanup"
             record(log, worktree, attempt, outcome, detail)
+            if outcome == "failed":
+                print(f"worktree-closeout: could not judge {worktree}: {detail}; the next session-start cleanup "
+                      "tries again", file=sys.stderr)
+                return 1
             return 0
 
 
