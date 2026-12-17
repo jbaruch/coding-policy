@@ -1,3 +1,7 @@
+## 0.10.113 — 2026-12-17
+
+- feat(onboarding): report stale Tessl blocks and correct the AGENTS.md claim (#977)
+
 ## 0.10.112 — 2026-12-17
 
 - fix(worktrees): report a closeout whose branch deletion failed (#976)
