@@ -127,6 +127,38 @@ Both `.tessl-plugin/plugin.json` and `agent-plugin.yaml` package the new rule an
 `skills/coding-contracts`. The Codex-rendered AGENTS.md is 23,851 bytes, under
 Antigravity's 24,000-byte limit. The fixture was removed after the run.
 
+Adds the always-on `rules/documentation.md` and widens the
+`context-writing-style` router's activation to reviewing, moving, judging,
+debugging and auditing rules (#978). This probe covers coding-policy alone.
+
+A fresh fixture installed the candidate head with Tessl CLI 0.130.0 and
+`tessl install --agent claude-code --yes file:<path>`. The installed `rules/`
+and `skills/` trees matched the source byte for byte, apart from an untracked
+`__pycache__`. Observed with Claude Code 2.1.345, Haiku 5.5, low effort:
+
+| Observation | Result |
+| --- | --- |
+| Startup inventory | All 29 coding-policy rules imported through `.tessl/RULES.md`, including `rules/documentation.md` and `rules/context-writing-style.md`; no reference file |
+| Documentation rule loaded | A no-tool probe quoted its first bullet verbatim |
+| One-turn READY probe input + cache tokens | 16,497 |
+| READY probe output | 4 tokens, success |
+| Rule-audit task-selection tool trace | `rules/simplicity.md`, then all of `references/context-writing-style.md`, then simplicity's own calibration reference |
+| Rule-writing task-selection tool trace | All of `references/context-writing-style.md`, then all of `references/rule-frontmatter.md` |
+
+Both probes allowed only `Read`, named the installed rules directory but not
+the governing rule, and made no write. Each read the writing-style reference
+whole, without offset or limit.
+
+Contract retention: the eight router preconditions are retained verbatim under
+the reference's Moving a Contract to a Reference section, and the carve-out
+format under Carve-outs. The owner-authorized removals are the word and
+punctuation bans and the section and line budgets. Style findings are advisory.
+Both `.tessl-plugin/plugin.json` and `agent-plugin.yaml` package the new rule.
+The Codex-rendered AGENTS.md is 23,868 bytes, under Antigravity's 24,000-byte
+limit. A fixture under the session's temporary directory loaded no project
+instructions (READY 4,351 tokens), so the probe ran from an owned directory
+under the home directory. The fixture was removed after the run.
+
 ## Repeating acceptance
 
 Rebuild fresh disposable installations from the exact candidate artifacts.
