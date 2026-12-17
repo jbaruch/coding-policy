@@ -36,8 +36,17 @@ hygiene_script() {
   printf '%s' "$skill/tessl-hygiene.sh"
 }
 
+# Print {"additionalContext": <text>} with python3, else jq; with neither,
+# say it on stderr, the hook's only other channel.
 emit() { # <status text>
-  python3 -c 'import json, sys; print(json.dumps({"additionalContext": sys.argv[1]}))' "$1"
+  if command -v python3 >/dev/null 2>&1 \
+    && python3 -c 'import json, sys; print(json.dumps({"additionalContext": sys.argv[1]}))' "$1"; then
+    return 0
+  fi
+  if command -v jq >/dev/null 2>&1 && jq -n --arg c "$1" '{additionalContext: $c}'; then
+    return 0
+  fi
+  printf 'check-tessl-block: %s (install python3 or jq to report this as session status)\n' "$1" >&2
 }
 
 main() {
@@ -47,9 +56,13 @@ main() {
     emit "Session-start status — could not check the Tessl .gitignore block: tessl-hygiene.sh is not installed beside the release skill; reinstall coding-policy."
     return 0
   fi
-  err="$(mktemp "${TMPDIR:-/tmp}/check-tessl-block.XXXXXX")" || return 0
+  if ! err="$(mktemp "${TMPDIR:-/tmp}/check-tessl-block.XXXXXX" 2>/dev/null)"; then
+    emit "Session-start status — could not check the Tessl .gitignore block: no temporary file under ${TMPDIR:-/tmp}; free space or fix its permissions."
+    return 0
+  fi
   out="$(bash "$script" --check 2>"$err")" || rc=$?
-  local why; why="$(tr '\n' ' ' < "$err")"
+  local why quoted; why="$(tr '\n' ' ' < "$err")"
+  quoted="$(printf '%q' "$script")"
   rm -f "$err" || printf 'check-tessl-block: could not remove %s\n' "$err" >&2
   if (( rc != 0 )); then
     emit "Session-start status — could not check the Tessl .gitignore block (exit ${rc}): ${why}"
@@ -57,9 +70,9 @@ main() {
   fi
   case "$out" in
     *'"stale"'*)
-      emit "Session-start status — this repository's Tessl .gitignore block is older than coding-policy's. Refresh it with \`bash ${script}\` in a branch and commit .gitignore through a pull request." ;;
+      emit "Session-start status — this repository's Tessl .gitignore block is older than coding-policy's. Refresh it with \`bash ${quoted}\` in a branch and commit .gitignore through a pull request." ;;
     *'"malformed"'*)
-      emit "Session-start status — this repository's Tessl .gitignore block is malformed: ${why}Fix it, then refresh with \`bash ${script}\` through a pull request." ;;
+      emit "Session-start status — this repository's Tessl .gitignore block is malformed: ${why}Fix it, then refresh with \`bash ${quoted}\` through a pull request." ;;
   esac
   return 0
 }

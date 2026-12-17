@@ -215,6 +215,9 @@ JSON
   printf '# === Tessl-generated artifacts (managed by jbaruch/coding-policy) ===\n.tessl/\n' > "$d/.gitignore" || setup_fail "case 13 malformed"
   out="$(cd "$d" && bash "$SCRIPT" --check 2>/dev/null)"; rc=$?
   if [[ $rc -eq 0 && "$out" == '{"gitignore":"malformed"}' ]]; then pass; else fail "check malformed: rc=$rc out=$out"; fi
+  old_block > "$d/.gitignore" || setup_fail "case 13 tool failure"
+  out="$(cd "$d" && TMPDIR="$d/no-such-dir" bash "$SCRIPT" --check 2>/dev/null)"; rc=$?
+  if [[ $rc -eq 1 && "$out" != *malformed* ]]; then pass; else fail "check tool failure: rc=$rc out=$out"; fi
   out="$(cd "$d" && bash "$SCRIPT" --bogus 2>/dev/null)"; rc=$?
   if [[ $rc -eq 2 && -z "$out" ]]; then pass; else fail "usage: rc=$rc out=$out"; fi
 

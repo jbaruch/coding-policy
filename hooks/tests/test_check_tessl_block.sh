@@ -49,5 +49,26 @@ echo "5. outside a repository the hook is silent"
 out="$(cd "$TMP/norepo" && GIT_CEILING_DIRECTORIES="$TMP" bash "$HOOK")"; rc=$?
 if (( rc == 0 )) && [[ -z "$out" ]]; then pass; else fail "norepo: rc=$rc out=$out"; fi
 
+echo "6. with jq but no python3, a stale block is still reported as JSON"
+nopy="$TMP/nopy-bin"; mkdir -p "$nopy" || die "mkdir nopy failed"
+for tool in bash git jq grep awk mktemp cmp tail tr rm cat dirname head sed env; do
+  real="$(command -v "$tool")" || die "$tool not found"
+  ln -s "$real" "$nopy/$tool" || die "link $tool failed"
+done
+out="$(cd "$TMP/stale" && PATH="$nopy" bash "$HOOK")"; rc=$?
+if (( rc == 0 )) && jq -e '.additionalContext | test("older than coding-policy")' <<<"$out" >/dev/null; then pass; else fail "jq only: rc=$rc out=$out"; fi
+
+echo "7. without a usable TMPDIR the hook says it could not check"
+out="$(cd "$TMP/stale" && TMPDIR="$TMP/no-such-dir" bash "$HOOK")"; rc=$?
+if (( rc == 0 )) && [[ "$out" == *"could not check the Tessl .gitignore block"* ]]; then pass; else fail "no tmpdir: rc=$rc out=$out"; fi
+
+echo "8. an install path with spaces is quoted in the refresh command"
+spaced="$TMP/plugin dir/skills"; mkdir -p "$spaced" || die "mkdir spaced failed"
+cp -R "${HERE}/../../skills/release" "${HERE}/../../skills/onboard-repo" "$spaced/" || die "copy skills failed"
+out="$(cd "$TMP/stale" && bash "$spaced/release/hooks/check-tessl-block.sh")"; rc=$?
+# shellcheck disable=SC2016  # the backticks are a literal regex, not an expansion
+cmd="$(python3 -c 'import json,re,sys; m=re.search(r"`bash (.+?)`", json.loads(sys.argv[1])["additionalContext"]); print(m.group(1) if m else "")' "$out")"
+if (( rc == 0 )) && [[ -n "$cmd" ]] && eval "test -f $cmd"; then pass; else fail "spaced: rc=$rc cmd=$cmd out=$out"; fi
+
 echo "passed=$PASS failed=$FAIL"
 (( FAIL == 0 ))

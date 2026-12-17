@@ -20,12 +20,16 @@
 #        --check changes nothing and needs no jq; it reports only the block:
 #          {"gitignore":"current|stale|absent|malformed"}
 #        (absent: no .gitignore or no block, a repo never onboarded;
-#        malformed: the block refresh_block would refuse, reason on stderr).
+#        malformed: a block whose markers write mode refuses, reason on
+#        stderr). --check exits 0 for all four states, malformed included,
+#        and 1 when a tool failed (a read, mktemp or comparison), so a caller
+#        never mistakes a failure for a malformed block.
 #        The session-start hook `check-tessl-block.sh` runs it, so repos
 #        onboarded earlier learn when their block is out of date.
-# Exit:  0 on success; non-zero with a stderr diagnostic on failure, including a
-#        malformed block (duplicate start marker or missing end marker), which
-#        is left untouched.
+# Exit:  0 on success; non-zero with a stderr diagnostic on failure. Write mode
+#        refuses a malformed block (duplicate start marker or missing end
+#        marker) with exit 1 and leaves it untouched; --check reports it
+#        (above). Usage is exit 2.
 set -euo pipefail
 
 MARKER="=== Tessl-generated artifacts (managed by jbaruch/coding-policy) ==="
@@ -80,7 +84,10 @@ EOF
 # Prints "updated" when the bytes changed, "unchanged" otherwise. Writes back
 # through the existing file so its mode is kept.
 refresh_block() { # [check]  — with "check", compare only: print current or stale
-  local mode="${1:-}"
+  local mode="${1:-}" malformed=1
+  # Check mode tells a structurally malformed block (exit 3) from a tool
+  # failure (exit 1); write mode refuses both with exit 1.
+  [[ "$mode" == check ]] && malformed=3
   # One pass counts standalone start-marker lines and every line containing the
   # marker, and finds the first start line and the first end line after it.
   # Trailing whitespace and CR are ignored, so a CRLF or hand-edited .gitignore
@@ -98,15 +105,15 @@ refresh_block() { # [check]  — with "check", compare only: print current or st
     || { echo "error: could not parse the .gitignore scan (${scan}) — report this with the file attached" >&2; exit 1; }
   if (( count > 1 )); then
     echo "error: .gitignore has ${count} '# ${MARKER}' lines, expected 1 — delete the duplicate Tessl block and re-run" >&2
-    exit 1
+    exit "$malformed"
   fi
   if (( count == 0 || any != count )); then
     echo "error: a Tessl marker in .gitignore is not on a line of its own — keep only the '# ${MARKER}' line that opens the block and re-run" >&2
-    exit 1
+    exit "$malformed"
   fi
   if (( end == 0 )); then
     echo "error: the Tessl block at .gitignore line ${start} has no '${BLOCK_END}' line — restore the end marker or delete the block, then re-run" >&2
-    exit 1
+    exit "$malformed"
   fi
 
   local tmp
@@ -151,7 +158,13 @@ check() {
   if [[ -f .gitignore ]]; then
     grep -qF "$MARKER" .gitignore || grc=$?
     case "$grc" in
-      0) state=$( (refresh_block check) ) || state="malformed" ;;
+      0) local brc=0
+         state=$( (refresh_block check) ) || brc=$?
+         case "$brc" in
+           0) ;;
+           3) state="malformed" ;;
+           *) exit 1 ;;  # a tool failure; refresh_block named it on stderr
+         esac ;;
       1) ;;
       *) echo "error: reading .gitignore failed (grep exit ${grc}) — check it is a readable text file and re-run" >&2; exit 1 ;;
     esac
