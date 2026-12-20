@@ -12,7 +12,8 @@
 - A single **owner component** responsible for shape changes: a skill, runtime or service
 - A runtime-owned database table's versioned migrations are its schema of record
 - Skill readers of runtime-owned tables cite an installed contract naming those migrations and the reader contract
-- A `schema_version` field on every record so migrations are auditable
+- A `schema_version` on every record so migrations are auditable: a field on the record, or, for a runtime-owned database table, the version of its applied migrations (for example SQLite `user_version`). Those rows carry no per-row `schema_version` field
+- A shape change to that table still requires a new versioned migration documented by the owner, and the reader contract still names the fields
 - A **writer / reader contract** — which components write, which read, what each promises about field presence, defaults, and format
 
 ## Read-Only Legacy Runtime Tables
@@ -45,7 +46,7 @@
 
 ## Migration Policy
 
-- Bump `schema_version` for any shape change — don't repurpose a field silently
+- Bump `schema_version` for any shape change — don't repurpose a field silently. For a runtime-owned database table, bump the applied migration version, which is that record's `schema_version`
 - Only the owner migrates: detect accepted older versions, upgrade and rewrite through its documented migration path
 - Non-owner readers must not migrate
 - On an older record, a reader treats it as read-only "no usable prior state" — the next owner run upgrades it
@@ -67,7 +68,7 @@
 
 - Applies when the writer and its readers deploy through separate pipelines: different repos, registries, or release cadences
 - Treat the bump as non-atomic — production runs mixed versions for the rollout window
-- A single-exact-version reader gate takes its no-prior-state path (see Migration Policy) only for records stamped with a version it doesn't accept — matching-version records still read normally
+- A single-exact-version reader gate takes its no-prior-state path (see Migration Policy) only for records whose `schema_version` it doesn't accept — matching-version records still read normally
 - That no-prior-state fallback MUST be safe and non-disruptive — never a path that escalates work (wake-always, full recompute, alert storm)
 - A zero-skew rollout requires readers that parse both old and new shapes for the window: deploy those dual-accept readers (read-only, never migrating) first → flip the writer → drop the old version from the readers' accepted set
 - Additive (backward-compatible) bumps always allow dual-accept — the new reader reads old records via field defaults
