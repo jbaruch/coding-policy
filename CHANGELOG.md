@@ -1,3 +1,7 @@
+## 0.10.116 — 2026-12-20
+
+- Refresh NanoClaw Core authority to 0.1.195 (#983)
+
 ## 0.10.115 — 2026-12-20
 
 - fix(stateful-artifacts): let migrations version runtime-owned table rows (#982)
