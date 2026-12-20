@@ -1,3 +1,7 @@
+## 0.10.115 — 2026-12-20
+
+- fix(stateful-artifacts): let migrations version runtime-owned table rows (#982)
+
 ## 0.10.114 — 2026-12-17
 
 - docs(rules): turn writing bans into guidelines, add docs rule (#978)
