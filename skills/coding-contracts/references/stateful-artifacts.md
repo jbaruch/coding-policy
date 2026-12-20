@@ -68,7 +68,7 @@
 
 - Applies when the writer and its readers deploy through separate pipelines: different repos, registries, or release cadences
 - Treat the bump as non-atomic — production runs mixed versions for the rollout window
-- A single-exact-version reader gate takes its no-prior-state path (see Migration Policy) only for records stamped with a version it doesn't accept — matching-version records still read normally
+- A single-exact-version reader gate takes its no-prior-state path (see Migration Policy) only for records whose `schema_version` it doesn't accept — matching-version records still read normally
 - That no-prior-state fallback MUST be safe and non-disruptive — never a path that escalates work (wake-always, full recompute, alert storm)
 - A zero-skew rollout requires readers that parse both old and new shapes for the window: deploy those dual-accept readers (read-only, never migrating) first → flip the writer → drop the old version from the readers' accepted set
 - Additive (backward-compatible) bumps always allow dual-accept — the new reader reads old records via field defaults
