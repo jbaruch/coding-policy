@@ -79,6 +79,17 @@
             }
           ]
         }
+      ],
+      "PreToolUse": [
+        {
+          "matcher": "Bash",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "python3 \"${TESSL_PLUGIN_DIR}/skills/release/hooks/merge-guard.py\""
+            }
+          ]
+        }
       ]
     },
     "codex": {
@@ -98,6 +109,17 @@
             {
               "type": "command",
               "command": "bash \"${TESSL_PLUGIN_DIR}/skills/release/native-hook.sh\" session-end"
+            }
+          ]
+        }
+      ],
+      "PreToolUse": [
+        {
+          "matcher": "Bash",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "python3 \"${TESSL_PLUGIN_DIR}/skills/release/hooks/merge-guard.py\""
             }
           ]
         }

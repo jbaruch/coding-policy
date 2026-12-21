@@ -165,3 +165,6 @@ artifacts:
       event: session-end
       path: skills/release/native-hook.sh
       args: [session-end]
+    - id: coding-merge-guard
+      event: pre-tool-use
+      path: skills/release/hooks/merge-guard.py
