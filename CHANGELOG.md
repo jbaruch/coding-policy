@@ -1,3 +1,7 @@
+## 0.10.117 — 2026-12-21
+
+- fix(release): keep gh stderr out of the poller's checks JSON (#987)
+
 ## 0.10.116 — 2026-12-20
 
 - Refresh NanoClaw Core authority to 0.1.195 (#983)
