@@ -1,3 +1,7 @@
+## 0.10.118 — 2026-12-21
+
+- feat(release): single merge path with merge-pr.sh and a merge guard (#988)
+
 ## 0.10.117 — 2026-12-21
 
 - fix(release): keep gh stderr out of the poller's checks JSON (#987)
