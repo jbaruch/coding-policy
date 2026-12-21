@@ -9,6 +9,15 @@ A `COMMENTED` review never gates the merge on its state alone — but its body m
 
 Once these conditions hold, merge under `rules/ship-on-green.md`. Do not ask for a second confirmation for work already authorized to ship.
 
+**Merge only through `merge-pr.sh`.** A pre-tool-use hook denies a raw `gh pr merge` or `gh api .../pulls/N/merge`. Pass the `head_sha` of the Step 5 snapshot whose bodies you read:
+
+```bash
+KS=.tessl/plugins/jbaruch/coding-policy/skills/release/; [ -d "$KS" ] || KS="$HOME/$KS"; [ -d "$KS" ] || case "$(git config --get remote.origin.url)" in git@github.com:jbaruch/coding-policy|git@github.com:jbaruch/coding-policy.git|https://github.com/jbaruch/coding-policy|https://github.com/jbaruch/coding-policy.git|ssh://git@github.com/jbaruch/coding-policy|ssh://git@github.com/jbaruch/coding-policy.git) KS=skills/release/ ;; *) echo "coding-policy skill not found: run tessl install jbaruch/coding-policy" >&2; exit 1 ;; esac
+bash "$KS/merge-pr.sh" <owner> <repo> <pr-number> <head-sha> [--delete-branch]
+```
+
+The script re-runs the issue-declaration check and the Step 5 watch on the current head, then merges with `--match-head-commit <head-sha>`. It prints one JSON object: `{"merged": true, ...}`, or `{"merged": false, "gate", "result"}` with exit 1 when a gate refuses, naming the gate (`closing_issues`, `reviews` or `head`). A refusal returns you to the release step the gate names. Exit 2 is a usage, setup or tool failure; fix the reported cause and re-run. See the script header for its contract.
+
 **Settle legacy review gates when present.** Ordinary policy App approvals supersede that App's earlier requests natively. Run the compatibility helper only for a legacy gate:
 
 ```bash
@@ -32,8 +41,9 @@ Pick the right cleanup path based on where you ran the skill from.
 **(A) From the base checkout (no additional worktree):**
 
 ```bash
+KS=.tessl/plugins/jbaruch/coding-policy/skills/release/; [ -d "$KS" ] || KS="$HOME/$KS"; [ -d "$KS" ] || case "$(git config --get remote.origin.url)" in git@github.com:jbaruch/coding-policy|git@github.com:jbaruch/coding-policy.git|https://github.com/jbaruch/coding-policy|https://github.com/jbaruch/coding-policy.git|ssh://git@github.com/jbaruch/coding-policy|ssh://git@github.com/jbaruch/coding-policy.git) KS=skills/release/ ;; *) echo "coding-policy skill not found: run tessl install jbaruch/coding-policy" >&2; exit 1 ;; esac
 # Merge
-gh pr merge <N> --merge --delete-branch
+bash "$KS/merge-pr.sh" <owner> <repo> <N> <head-sha> --delete-branch
 
 # Update local
 git checkout main && git pull --ff-only
@@ -48,8 +58,9 @@ git remote prune origin
 **(B) From an additional worktree** (per `rules/agent-worktree-isolation.md`):
 
 ```bash
+KS=.tessl/plugins/jbaruch/coding-policy/skills/release/; [ -d "$KS" ] || KS="$HOME/$KS"; [ -d "$KS" ] || case "$(git config --get remote.origin.url)" in git@github.com:jbaruch/coding-policy|git@github.com:jbaruch/coding-policy.git|https://github.com/jbaruch/coding-policy|https://github.com/jbaruch/coding-policy.git|ssh://git@github.com/jbaruch/coding-policy|ssh://git@github.com/jbaruch/coding-policy.git) KS=skills/release/ ;; *) echo "coding-policy skill not found: run tessl install jbaruch/coding-policy" >&2; exit 1 ;; esac
 # Merge (running from inside the worktree is fine)
-gh pr merge <N> --merge
+bash "$KS/merge-pr.sh" <owner> <repo> <N> <head-sha>
 
 # Return to the base checkout, fast-forward main
 cd <path-to-base-checkout>
