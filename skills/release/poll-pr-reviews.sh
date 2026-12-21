@@ -225,8 +225,12 @@ main() {
   require_quality_selector || exit 2
 
   # gh pr checks exits 8 when no checks are configured — distinguish that from real errors.
-  local checks_json checks_raw rc=0
-  checks_raw=$(gh pr checks "$pr_number" --repo "${owner}/${repo}" --json name,bucket 2>&1) || rc=$?
+  # stderr goes to its own file: gh prints hints there on success (#986).
+  local checks_json checks_raw checks_err err_file rc=0
+  err_file=$(mktemp "${TMPDIR:-/tmp}/poll-pr-reviews.XXXXXX") || { echo "error: mktemp failed; set TMPDIR to a writable directory" >&2; exit 1; }
+  checks_raw=$(gh pr checks "$pr_number" --repo "${owner}/${repo}" --json name,bucket 2>"$err_file") || rc=$?
+  checks_err=$(cat "$err_file")
+  rm -f "$err_file"
   if [[ $rc -eq 0 ]]; then
     checks_json="$checks_raw"
   # Here-string, not `echo | grep -qi`: `-q` makes grep exit at the first
@@ -234,10 +238,10 @@ main() {
   # pipeline can carry echo's SIGPIPE (141) while grep matched — turning this
   # no-checks branch false and routing a valid state into the error exit
   # below (rules/error-handling.md Shell Error Handling).
-  elif [[ $rc -eq 8 ]] || grep -qi "no check" <<<"$checks_raw"; then
+  elif [[ $rc -eq 8 ]] || grep -qi "no check" <<<"$checks_err"; then
     checks_json='[]'
   else
-    echo "error: gh pr checks failed (rc=${rc}): ${checks_raw}" >&2
+    echo "error: gh pr checks failed (rc=${rc}): ${checks_err}" >&2
     exit 1
   fi
 
