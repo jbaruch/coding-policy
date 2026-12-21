@@ -17,10 +17,10 @@ reinstall if incomplete. Restart the watcher from the verified root.
 
 ```bash
 KS=.tessl/plugins/jbaruch/coding-policy/skills/release/; [ -d "$KS" ] || KS="$HOME/$KS"; [ -d "$KS" ] || case "$(git config --get remote.origin.url)" in git@github.com:jbaruch/coding-policy|git@github.com:jbaruch/coding-policy.git|https://github.com/jbaruch/coding-policy|https://github.com/jbaruch/coding-policy.git|ssh://git@github.com/jbaruch/coding-policy|ssh://git@github.com/jbaruch/coding-policy.git) KS=skills/release/ ;; *) echo "coding-policy skill not found: run tessl install jbaruch/coding-policy" >&2; exit 1 ;; esac
-bash "$KS/watch-pr-reviews.sh" <owner> <repo> <pr-number>
+bash "$KS/watch-pr-reviews.sh" <owner> <repo> <pr-number> > <snapshot-file>
 ```
 
-It returns the full `poll-pr-reviews.sh` snapshot plus a `watch` object — `{"result": ..., "attempts": N, "elapsed_seconds": N}`. The result meanings and readiness predicate belong to `skills/release/watch-pr-reviews.sh` — its top-of-file result matrix. The actions below consume those results without duplicating their conditions. Branch on `.watch.result`:
+Save its stdout to a file; Step 7 passes that file to `merge-pr.sh`. It returns the full `poll-pr-reviews.sh` snapshot plus a `watch` object — `{"result": ..., "attempts": N, "elapsed_seconds": N}`. The result meanings and readiness predicate belong to `skills/release/watch-pr-reviews.sh` — its top-of-file result matrix. The actions below consume those results without duplicating their conditions. Branch on `.watch.result`:
 
 - `ready` (exit 0) — the script reports merge readiness. Proceed to Step 6 to read every review body and inline comment before acting.
 - `changes_requested` (exit 0) — go to Step 6, address blocking findings from either reviewer, push and re-run the watcher.

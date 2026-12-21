@@ -68,9 +68,9 @@ def main():
         target = f"PR #{pr}" if pr else "the PR"
         print(
             f"Merges go through the release skill. Re-invoke it for {target} and "
-            "continue at Steps 5-7: read every review body on the ready head, "
-            "then merge with skills/release/merge-pr.sh <owner> <repo> <pr> "
-            "<head-sha>.",
+            "continue at Steps 5-7: save the ready watch snapshot, read all its "
+            "feedback, then merge with skills/release/merge-pr.sh <owner> "
+            "<repo> <pr> <snapshot-file>.",
             file=sys.stderr,
         )
         return 2
