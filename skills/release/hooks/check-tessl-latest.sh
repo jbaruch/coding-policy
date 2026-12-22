@@ -95,7 +95,7 @@ manifest_sum() { # <manifest>
 run_update() {
   # tessl's output can carry a credential-bearing registry URL or token, so it
   # is discarded and the status names the exit code and the command to rerun
-  # (rules/no-secrets.md Logging).
+  # (rules/no-secrets.md).
   local rc=0
   if ! command -v tessl >/dev/null 2>&1; then
     update_failed=1

@@ -38,7 +38,7 @@ set -euo pipefail
 warn() { printf 'check-acr-latest: %s\n' "$1" >&2; }
 
 # Echo <text> with credentials masked: URL userinfo, GitHub tokens, OpenAI-style
-# keys, and Bearer/Basic authorization values in any casing (rules/no-secrets.md Logging). Pure bash, so it needs
+# keys, and Bearer/Basic authorization values in any casing (rules/no-secrets.md). Pure bash, so it needs
 # no tool that could be missing.
 # No length floor on any pattern: a short credential is still a credential, and
 # masking an ordinary word that happens to follow "Basic" is the safe failure.
@@ -170,7 +170,7 @@ unsafe_reason() {
   "${NET_CMD[@]}" >/dev/null 2>&1 || frc=$?
   if (( frc != 0 )); then
     # git's message can carry a credential-bearing remote URL, so it stays out
-    # of the status (rules/no-secrets.md Logging).
+    # of the status (rules/no-secrets.md).
     printf 'fetching origin failed (exit %s); run %sgit fetch origin%s to see why' "$frc" '`' '`'
     return 0
   fi
