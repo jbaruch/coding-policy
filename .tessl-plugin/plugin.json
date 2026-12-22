@@ -86,7 +86,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "python3 \"${TESSL_PLUGIN_DIR}/skills/release/hooks/merge-guard.py\""
+              "command": "\"${TESSL_PLUGIN_DIR}/skills/release/hooks/merge-guard.py\""
             }
           ]
         }
@@ -119,7 +119,7 @@
           "hooks": [
             {
               "type": "command",
-              "command": "python3 \"${TESSL_PLUGIN_DIR}/skills/release/hooks/merge-guard.py\""
+              "command": "\"${TESSL_PLUGIN_DIR}/skills/release/hooks/merge-guard.py\""
             }
           ]
         }
