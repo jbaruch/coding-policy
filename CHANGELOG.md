@@ -1,3 +1,7 @@
+## 0.10.119 — 2026-12-22
+
+- fix(rules): define ship authorization and report skipped startup checks (#989)
+
 ## 0.10.118 — 2026-12-21
 
 - feat(release): single merge path with merge-pr.sh and a merge guard (#988)
