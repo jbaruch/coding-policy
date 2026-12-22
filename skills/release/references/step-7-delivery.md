@@ -7,7 +7,7 @@ Merge only when:
 
 A `COMMENTED` review never gates the merge on its state alone — but its body must be read before merge, zero inline comments included. Every inline comment must also be read. Advisory findings (either reviewer's `## Advisory findings` section) do not block the merge or require thread closure. Only a blocking finding gates.
 
-Once these conditions hold, merge under `rules/ship-on-green.md`. Do not ask for a second confirmation for work already authorized to ship.
+Once these conditions hold, merge under `rules/ship-on-green.md`. Do not ask for confirmation of work authorized to ship.
 
 **Merge only through `merge-pr.sh`.** A pre-tool-use hook denies a raw `gh pr merge` or `gh api .../pulls/N/merge`. Save the Step 5 watch's stdout to a file and read its feedback from there, then pass that file:
 

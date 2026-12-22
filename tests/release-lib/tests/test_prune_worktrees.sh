@@ -1852,7 +1852,7 @@ SHIM
   (( FAIL == 0 ))
 }
 
-# Entry-point guard (rules/file-hygiene.md Standalone Scripts).
+# Entry-point guard (rules/file-hygiene.md).
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   main "$@"
 fi
