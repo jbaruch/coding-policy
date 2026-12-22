@@ -1,3 +1,7 @@
+## 0.10.121 — 2026-12-22
+
+- fix(hooks): run merge-guard directly in the Tessl manifest (#991)
+
 ## 0.10.120 — 2026-12-22
 
 - feat(hooks): show session-start statuses to the user (#990)
