@@ -1,3 +1,7 @@
+## 0.10.120 — 2026-12-22
+
+- feat(hooks): show session-start statuses to the user (#990)
+
 ## 0.10.119 — 2026-12-22
 
 - fix(rules): define ship authorization and report skipped startup checks (#989)
