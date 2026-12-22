@@ -16,6 +16,7 @@
 - Upkeep does not wait for workers to finish. An orchestrator never assigns a worker the main checkout as its working directory
 - Other agents change the main checkout only through the safe fast-forward in `rules/sync-before-work.md` and the post-merge order under Cleanup
 - The owner's own task work follows When to Isolate
+- If the main checkout is on the owner's own task branch, the owner moves that work to a worktree and, when the checkout is clean, returns it to the default branch. Otherwise it reports the state and asks
 
 ## How to Isolate
 
