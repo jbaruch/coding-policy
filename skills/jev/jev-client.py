@@ -17,6 +17,7 @@ option and no other.
 Endpoint, picked from the environment on every request: `JEV_ENDPOINT` when
 set and non-empty, such as a host's local Jev gateway; otherwise the public
 TypeSafe endpoint, `ENDPOINT`. The host or launcher sets it, never task input.
+`TYPESAFE_API_KEY` is sent only to the public endpoint, never to an override.
 
 Auth, picked from the environment on every request:
   - `TYPESAFE_API_KEY` set and non-empty: sent as `Authorization: Bearer`.
@@ -289,8 +290,10 @@ def ask(
             }
         request["assets"] = assets
         headers[IMAGES_HEADER] = "true"
-    key = os.environ.get(KEY_ENV, "")
-    via = "directly" if key else "through the key-injecting gateway"
+    endpoint = os.environ.get(ENDPOINT_ENV) or ENDPOINT
+    # A host gateway holds its own credential, so the key goes only to TypeSafe.
+    key = "" if endpoint != ENDPOINT else os.environ.get(KEY_ENV, "")
+    via = "directly" if key else "through the gateway"
     if key:
         headers["Authorization"] = "Bearer " + key
     try:
@@ -304,7 +307,7 @@ def ask(
         raise ValueError(f"the request is not strict JSON ({type(exc).__name__})") from None
     send = transport or urllib_transport
     try:
-        status, data = send(os.environ.get(ENDPOINT_ENV) or ENDPOINT, body, headers, timeout)
+        status, data = send(endpoint, body, headers, timeout)
     except OSError as exc:
         raise JevUnavailable(f"cannot reach TypeSafe {via} ({type(exc).__name__})", outage=True) from None
     except (ValueError, http.client.HTTPException) as exc:

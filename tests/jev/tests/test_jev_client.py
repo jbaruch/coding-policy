@@ -216,6 +216,13 @@ class AuthTest(Base):
         jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
         self.assertEqual([r[0] for r in t.requests], ["http://jev.local:8080/v1/systemone", jev.ENDPOINT])
 
+    def test_key_goes_only_to_the_public_endpoint(self):
+        os.environ[jev.KEY_ENV] = "sk-SECRET-123"
+        os.environ[jev.ENDPOINT_ENV] = "http://jev.local:8080/v1/systemone"
+        t = Transport((200, reply({"a": {"type": "noul", "noul": 0.5}})))
+        jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+        self.assertNotIn("Authorization", t.requests[0][2])
+
     def test_key_mode_sends_bearer_and_never_logs_the_key(self):
         os.environ[jev.KEY_ENV] = "sk-SECRET-123"
         t = Transport((401, b""), OSError("down"))
