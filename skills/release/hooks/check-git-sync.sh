@@ -245,7 +245,7 @@ fast_forward() { # <default-branch>
   return 0
 }
 
-# Entry-point guard (rules/file-hygiene.md Standalone Scripts): run only when
+# Entry-point guard (rules/file-hygiene.md): run only when
 # executed, so the script can also be sourced to unit-test its functions.
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   main "$@"

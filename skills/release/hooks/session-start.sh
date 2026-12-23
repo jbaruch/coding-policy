@@ -11,8 +11,9 @@
 #
 # Contract:
 #   stdin : consensus SessionStart JSON — not read; each hook gets /dev/null.
-#   stdout: natively, {"hookSpecificOutput": {"hookEventName": "SessionStart",
-#           "additionalContext": "<statuses>"}}; under tessl (TESSL_AGENT set,
+#   stdout: natively, {"systemMessage": "<statuses>", "hookSpecificOutput":
+#           {"hookEventName": "SessionStart", "additionalContext": "<statuses>"}},
+#           so the user sees what the model is told; under tessl (TESSL_AGENT set,
 #           not a native agent), {"additionalContext": "<statuses>"}. Either
 #           joins every
 #           hook's additionalContext with a blank line, in HOOKS order. Nothing
@@ -92,14 +93,14 @@ encode() { # <text>
   if command -v python3 >/dev/null && out="$(python3 -c '
 import json, sys
 mode, text = sys.argv[1], sys.argv[2]
-doc = {"additionalContext": text} if mode == "portable" else {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
+doc = {"additionalContext": text} if mode == "portable" else {"systemMessage": text, "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text}}
 print(json.dumps(doc))
 ' "$MODE" "$1")"; then
     printf '%s\n' "$out"
     return 0
   fi
   if command -v jq >/dev/null && out="$(jq -n --arg m "$MODE" --arg c "$1" \
-      'if $m == "portable" then {additionalContext: $c} else {hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}} end')"; then
+      'if $m == "portable" then {additionalContext: $c} else {systemMessage: $c, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}} end')"; then
     printf '%s\n' "$out"
     return 0
   fi

@@ -98,6 +98,8 @@ gh() {
         checks)
           # gh pr checks <N> --repo <o/r> --json name,bucket
           echo "${MOCK_CHECKS_BODY:-[]}"
+          [[ -z "${MOCK_CHECKS_STDERR:-}" ]] || echo "$MOCK_CHECKS_STDERR" >&2
+          return "${MOCK_CHECKS_RC:-0}"
           ;;
         *) echo "mock gh pr: unsupported subcommand: $subcmd" >&2; return 2 ;;
       esac
@@ -613,6 +615,26 @@ t_ci_status_fail_with_cancel_is_failure() {
   assert_eq "a real fail still fails next to a cancel" "failure" "$ci"
 }
 
+# gh prints hints on stderr even when it succeeds (#986).
+t_ci_status_ignores_stderr_hint_on_success() {
+  local MOCK_MERGE_STATE=clean MOCK_CHECKS_BODY='[{"name":"CI","bucket":"pass"}]'
+  local MOCK_CHECKS_STDERR='hint: use gh event listen instead of polling'
+  local out ci
+  out=$(main "owner" "repo" "1") || { echo "    FAIL: main exited non-zero on a stderr hint" >&2; return 1; }
+  ci=$(echo "$out" | jq -r '.ci.status')
+  assert_eq "a stderr hint leaves the checks JSON intact" "success" "$ci"
+}
+
+# The no-checks message arrives on stderr with a non-zero exit.
+t_ci_status_no_checks_message_on_stderr_is_none() {
+  local MOCK_MERGE_STATE=clean MOCK_CHECKS_BODY=''
+  local MOCK_CHECKS_STDERR="no checks reported on the 'x' branch" MOCK_CHECKS_RC=1
+  local out ci
+  out=$(main "owner" "repo" "1") || { echo "    FAIL: main exited non-zero on no checks" >&2; return 1; }
+  ci=$(echo "$out" | jq -r '.ci.status')
+  assert_eq "no checks reads none" "none" "$ci"
+}
+
 # --- driver ---
 
 t_main_reads_inline_bodies_and_replies_from_every_page() {
@@ -877,6 +899,8 @@ run_suite() {
   run "ci.status: an unreplaced cancellation stays pending"            t_ci_status_unreplaced_cancel_with_other_passes_is_pending
   run "ci.status: one replacement cannot settle a different cancel"    t_ci_status_replacement_does_not_cover_another_cancelled_job
   run "ci.status: a real fail next to a cancel still fails (#182)"      t_ci_status_fail_with_cancel_is_failure
+  run "ci.status: a stderr hint on success is ignored (#986)"          t_ci_status_ignores_stderr_hint_on_success
+  run "ci.status: a no-checks message on stderr reads none"            t_ci_status_no_checks_message_on_stderr_is_none
   printf '{"suite":"test_poll_pr_reviews.sh","passed":%d,"failed":%d}\n' "$PASS_COUNT" "$FAIL_COUNT"
   [[ $FAIL_COUNT -eq 0 ]]
 }

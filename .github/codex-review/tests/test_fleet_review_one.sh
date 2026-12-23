@@ -227,7 +227,7 @@ EOF
   cp "$(dirname "$SCRIPT")/../reviewer_failure.py" "$central/.github/reviewer_failure.py"
   cp "$(dirname "$SCRIPT")/fleet-acr.py" "$(dirname "$SCRIPT")/fleet-manifests.py" "$(dirname "$SCRIPT")/post-review.sh" \
     "$(dirname "$SCRIPT")/assert-no-secret-leak.sh" "$central/.github/codex-review/"
-  printf '%s\n' 'schemaVersion: 1' 'name: jbaruch/coding-policy' 'version: 1.0.0' > "$central/agent-plugin.yaml"
+  printf '%s\n' 'schemaVersion: 3' 'name: jbaruch/coding-policy' 'version: 1.0.0' > "$central/agent-plugin.yaml"
   echo '{}'     > "$central/.github/codex-review/fleet-schema.json"
   echo 'prompt' > "$central/.github/codex-review/fleet-prompt.md"
   cat > "$central/.github/codex-review/prior-feedback.py" <<'PY'

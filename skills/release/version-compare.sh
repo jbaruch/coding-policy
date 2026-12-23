@@ -27,7 +27,7 @@ version_gt() {
   return 1
 }
 
-# Direct execution: a guarded CLI (rules/file-hygiene.md Standalone Scripts).
+# Direct execution: a guarded CLI (rules/file-hygiene.md).
 # `set -euo pipefail` is scoped HERE, not at the top level, so sourcing this
 # file never enables it in the caller's shell (rules/error-handling.md).
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
