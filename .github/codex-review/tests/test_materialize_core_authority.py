@@ -23,10 +23,10 @@ root=Path.cwd()
 project=json.loads((root/'tessl.json').read_text())
 with Path(os.environ['CORE_TEST_LOG']).open('a') as log:
  log.write(json.dumps({'args':sys.argv[1:],'cwd':str(root),'project':project})+'\n')
-plugin=sys.argv[2]
-assert '@' not in plugin,'Core install must resolve the registry latest'
-assert project=={'mode':'managed','dependencies':{}},'Warning flag escaped its isolated workspace'
-version=os.environ['CORE_TEST_LATEST']
+plugin,_,requested=sys.argv[2].partition('@')
+expected={plugin:{'version':requested}} if requested else {}
+assert project=={'mode':'managed','dependencies':expected},'Warning flag escaped its isolated workspace'
+version=requested or os.environ['CORE_TEST_LATEST']
 if os.environ.get('CORE_TEST_MODE')=='fail': raise SystemExit(1)
 project['dependencies']={plugin:{'version':version}}
 if os.environ.get('CORE_TEST_MODE')=='extra-dependency':
@@ -69,7 +69,7 @@ class MaterializationTests(unittest.TestCase):
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
-    def test_installs_only_latest_core_and_preserves_surrounding_dependencies(self):
+    def test_installs_only_fallback_core_and_preserves_surrounding_dependencies(self):
         project = self.policy / "tessl.json"
         project.write_text(json.dumps({"dependencies": {"another/retained": {"version": "latest"}}}))
         before = project.read_bytes()
@@ -79,13 +79,13 @@ class MaterializationTests(unittest.TestCase):
         proof = OWNER.materialize(self.policy)
         self.assertEqual(proof, {
             "schema_version": 2, "status": "materialized", "plugin": "jbaruch/nanoclaw-core",
-            "version": "0.1.196",
+            "version": "0.1.195",
         })
         self.assertEqual(project.read_bytes(), before)
         self.assertEqual(sibling.read_text(), "Retained authority")
         call, = self.calls()
         self.assertEqual(call["args"], [
-            "install", "jbaruch/nanoclaw-core", "--yes", "--accept-warnings",
+            "install", "jbaruch/nanoclaw-core@0.1.195", "--yes", "--accept-warnings",
             "--strict", "--agent", "codex",
         ])
         self.assertNotEqual(Path(call["cwd"]), self.policy)
@@ -94,14 +94,26 @@ class MaterializationTests(unittest.TestCase):
         self.assertEqual(authority.read_text(), "Current provider authority\n")
         self.assertEqual(list(self.policy.glob("core-authority-*")), [])
 
-    def test_next_review_context_resolves_a_new_registry_release(self):
-        first = OWNER.materialize(self.policy)
+    def test_consumer_latest_resolves_each_new_registry_release(self):
+        first = OWNER.materialize(self.policy, "latest")
         next_context = self.root / "next context"
         next_context.mkdir(mode=0o700)
         os.environ["CORE_TEST_LATEST"] = "0.1.197"
-        second = OWNER.materialize(next_context)
+        second = OWNER.materialize(next_context, "latest")
         self.assertEqual((first["version"], second["version"]), ("0.1.196", "0.1.197"))
-        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual([call["args"][1] for call in self.calls()], ["jbaruch/nanoclaw-core"] * 2)
+
+    def test_consumer_exact_version_installs_that_version(self):
+        self.assertEqual(OWNER.materialize(self.policy, "0.1.190")["version"], "0.1.190")
+        self.assertEqual(self.calls()[0]["args"][1], "jbaruch/nanoclaw-core@0.1.190")
+
+    def test_cli_passes_the_consumer_request(self):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "materialize-core-authority.py"), str(self.policy), "latest"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["version"], "0.1.196")
 
     def test_repeated_call_reuses_this_review_context_without_another_install(self):
         first = OWNER.materialize(self.policy)

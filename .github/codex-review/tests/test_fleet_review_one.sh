@@ -246,10 +246,13 @@ import os
 from pathlib import Path
 import sys
 if os.environ.get("CORE_CONTEXT_LOG"):
-    Path(os.environ["CORE_CONTEXT_LOG"]).write_text(str(Path.cwd()) + "\n" + str(Path(sys.argv[1]).resolve()))
+    Path(os.environ["CORE_CONTEXT_LOG"]).write_text(
+        str(Path.cwd()) + "\n" + str(Path(sys.argv[1]).resolve()) + "\n" + " ".join(sys.argv[2:]))
 if os.environ.get("CORE_CONTEXT_RC", "0") != "0":
     raise SystemExit(int(os.environ["CORE_CONTEXT_RC"]))
-print('{"schema_version":2,"status":"materialized","plugin":"jbaruch/nanoclaw-core","version":"0.1.196"}')
+request = sys.argv[2] if len(sys.argv) > 2 else "0.1.195"
+version = "0.1.196" if request == "latest" else request
+print('{"schema_version":2,"status":"materialized","plugin":"jbaruch/nanoclaw-core","version":"%s"}' % version)
 PYTEST
 
   echo '{}' > "$codexh/auth.json"
@@ -438,9 +441,10 @@ t_core_context_from_trusted_base() {
     context_arg=$(sed -n '2p' "$CODEXH/core.log")
     if [[ "$context_cwd" == "$context_arg" ]]; then ok "trusted-base Core uses the isolated materializer before review";
     else bad "Core materializer used a different workspace"; fi
-    if grep -q 'jbaruch/nanoclaw-core 0.1.196, the registry latest resolved for this review' "$CODEXH/prompt.txt"; then
-      ok "review prompt names the resolved Core version"
-    else bad "review prompt omits the resolved Core version"; fi
+    if [[ $(sed -n '3p' "$CODEXH/core.log") == latest ]] &&
+        grep -qF "jbaruch/nanoclaw-core 0.1.196, the registry latest the consumer's manifest requests" "$CODEXH/prompt.txt"; then
+      ok "consumer latest selects Core and the prompt names the resolved version"
+    else bad "consumer latest did not select Core or the prompt omits its version"; fi
   else bad "trusted Core missing or review failed (rc=$rc)"; fi
   rmwarn "$BIN" "$CENTRAL" "$CODEXH"
 }
@@ -455,11 +459,34 @@ t_core_context_refusal_stops_review() {
     CORE_CONTEXT_RC=2 CORE_CONTEXT_LOG="$CODEXH/core.log" CODEX_ARGV_LOG="$CODEXH/codex.log" \
     bash "$SCRIPT" jbaruch repo-a 7 main >/dev/null 2>&1 || rc=$?
   if [[ $rc -ne 0 && -s "$CODEXH/core.log" && ! -e "$CODEXH/codex.log" && ! -e "$CODEXH/posted.jsonl" ]]; then
-    ok "Core materializer refusal stops review and posting for a committed range"
+    ok "Core materializer refusal stops review and posting for a range using the fallback pin"
   else
-    bad "expected Core materializer refusal to stop review and posting for a committed range (rc=$rc)"
+    bad "expected Core materializer refusal to stop review and posting for a range using the fallback pin (rc=$rc)"
   fi
   rmwarn "$BIN" "$CENTRAL" "$CODEXH"
+}
+
+# Core's request comes from the consumer's declaration; an unusable one uses the fallback pin.
+t_core_request_from_declaration() {
+  local declared expected_arg expected_prompt
+  while IFS='|' read -r declared expected_arg expected_prompt; do
+    local env_line; env_line=$(make_env) || exit 2
+    read -r BIN CENTRAL CODEXH <<< "$env_line"
+    printf '{"dependencies":{"jbaruch/nanoclaw-core":{"version":"%s"}}}' "$declared" > "$CODEXH/remote/tessl.json" &&
+      commit_fixture "$CODEXH/remote" || exit 2
+    local rc=0
+    PATH="$BIN:$PATH" GH_TOKEN=tok CENTRAL_DIR="$CENTRAL" CODEX_HOME="$CODEXH" \
+      CORE_CONTEXT_LOG="$CODEXH/core.log" CODEX_PROMPT_LOG="$CODEXH/prompt.txt" \
+      bash "$SCRIPT" jbaruch repo-a 7 main >/dev/null 2>&1 || rc=$?
+    if [[ $rc -eq 0 && $(sed -n '3p' "$CODEXH/core.log") == "$expected_arg" ]] &&
+        grep -qF "$expected_prompt" "$CODEXH/prompt.txt"; then
+      ok "Core declared as $declared installs ${expected_arg:-the fallback pin}"
+    else bad "Core declared as $declared did not install ${expected_arg:-the fallback pin} (rc=$rc)"; fi
+    rmwarn "$BIN" "$CENTRAL" "$CODEXH"
+  done <<'CASES'
+0.1.190|0.1.190|jbaruch/nanoclaw-core 0.1.190, the exact version the consumer's manifest declares
+^0.1.160||jbaruch/nanoclaw-core 0.1.195, the reviewer's fallback pin; the consumer declares no usable Core version
+CASES
 }
 
 t_no_core_without_base_enrollment() {
@@ -851,6 +878,7 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   t_missing_token
   t_core_context_from_trusted_base
   t_core_context_refusal_stops_review
+  t_core_request_from_declaration
   t_no_core_without_base_enrollment
   t_acr_review
   t_root_only

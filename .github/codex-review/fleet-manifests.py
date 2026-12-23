@@ -138,9 +138,9 @@ def selection(base: str, head: str) -> dict:
                 limitations.append(f"{location}, {name}: declare a registry version in place of source.")
                 continue
             version = record["version"]
-            if name == "jbaruch/nanoclaw-core":
-                # The declaration enrolls Core. The materializer installs the registry latest.
-                spec = name
+            if name == "jbaruch/nanoclaw-core" and not (version == "latest" or SEMVER.fullmatch(version)):
+                # Any declared version enrolls Core; an empty spec selects the materializer's fallback pin.
+                spec = ""
             elif version == "latest" and name.startswith("jbaruch/"):
                 spec = name
             elif SEMVER.fullmatch(version):
