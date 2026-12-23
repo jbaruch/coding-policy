@@ -93,10 +93,13 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
 ## Model Upgrades
 
 - Questions name the Jev gateway's alias, such as `jev`. The gateway owns the model version behind it.
-- Once a week the gateway checks for a new version and runs a no-worse check on the 50 most recent logged requests: it asks the current and the new version each request.
+- Every week the gateway runs a no-worse check of the newest available version against the version it serves, on the 50 most recent logged requests: it asks both versions each request.
+- A failed check holds only until the next weekly check. The gateway keeps no list of rejected versions, so the same version is checked again the next week on fresh requests.
+- When TypeSafe drops the served version from `/v1/models`, the gateway moves to the newest version without a check.
 - Where the two answers agree, there is nothing to judge. A choice agrees when it picks the same option, and a noul agrees when P(yes) falls on the same side of 0.5.
 - The gateway hands each disagreement to a stronger judge model through OneCLI, which says which answer is right for that request.
 - It moves the alias to the new version for every client when the new version wins at least as many disagreements as it loses. Otherwise it stays on the current version and reports the disagreements to the operator.
+- The gateway's tests cover a version that fails one week and passes the next, and the move when the served version is dropped.
 - The check uses no hand labels or agreement threshold. An upgrade needs no per-question replay or pin and leaves standing approvals in force.
 
 ## Audit
