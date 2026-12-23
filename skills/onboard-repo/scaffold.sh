@@ -30,7 +30,9 @@
 
 set -euo pipefail
 
-TEMPLATE_DIR=".tessl/plugins/jbaruch/coding-policy/skills/onboard-repo/templates"
+# Templates ship beside this script in every install (Tessl mount, ACR skill
+# directory or a clone).
+TEMPLATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/templates"
 # "<source relative to TEMPLATE_DIR>:<target in the consumer repo>"
 # The marker and the trigger source carry a `.md` shim extension because tessl
 # packaging ships only .md/.sh/.json/.py — a `.yml` or extensionless template is
@@ -103,7 +105,7 @@ main() {
   local pair src tgt
   for pair in "${MANIFEST[@]}"; do
     src="${TEMPLATE_DIR}/${pair%%:*}"
-    [[ -f "$src" ]] || { echo "error: template not found: $src — run 'tessl install jbaruch/coding-policy' first" >&2; exit 1; }
+    [[ -f "$src" ]] || { echo "error: template not found: $src — reinstall jbaruch/coding-policy so the onboard-repo skill ships its templates" >&2; exit 1; }
   done
 
   # Refuse symlink targets; in install mode refuse pre-existing template targets.
