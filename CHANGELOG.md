@@ -1,3 +1,7 @@
+## 0.10.131 — 2026-12-23
+
+- feat(jev): JEV_ENDPOINT and gateway-owned model upgrades (#997)
+
 ## 0.10.130 — 2026-12-23
 
 - fix(fleet-review): install the Core version the consumer declares (#995)
