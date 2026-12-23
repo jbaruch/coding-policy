@@ -223,6 +223,13 @@ class AuthTest(Base):
         jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
         self.assertNotIn("Authorization", t.requests[0][2])
 
+    def test_gateway_refusal_points_at_the_gateway(self):
+        os.environ[jev.ENDPOINT_ENV] = "http://jev.local:8080/v1/systemone"
+        with self.assertRaises(jev.JevUnavailable) as caught:
+            jev.nouls({}, {"a": "A?"}, model=MODEL, transport=Transport((401, b"")))
+        self.assertIn("the gateway at JEV_ENDPOINT refused it", str(caught.exception))
+        self.assertNotIn(jev.KEY_ENV, str(caught.exception))
+
     def test_key_mode_sends_bearer_and_never_logs_the_key(self):
         os.environ[jev.KEY_ENV] = "sk-SECRET-123"
         t = Transport((401, b""), OSError("down"))

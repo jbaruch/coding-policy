@@ -96,7 +96,7 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
 - The operator's ruling recorded in jbaruch/coding-policy#997 sets the check:
   - The gateway keeps the served version and the last tested version.
   - Once a week it reads `/v1/models`. When the newest version is not newer than the last tested one, it does nothing.
-  - Otherwise it asks the served and the newest version the most recent logged requests. Agreeing answers need no judging; a judge decides each disagreement.
+  - Otherwise it asks the served and the newest version the 50 most recent logged requests, at most, so one check costs at most 100 Jev calls plus one judge call per disagreement. Agreeing answers need no judging; a judge decides each disagreement.
   - It records the newest version as last tested whatever the result. It switches every client only when the newest wins at least as many disagreements as it loses, and otherwise reports them.
   - When TypeSafe drops the served version, it moves to the newest without a check.
 - The gateway's repository documents the check, the judge and the state. It is the source of record for them:
