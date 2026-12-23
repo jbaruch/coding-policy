@@ -158,13 +158,14 @@ main() {
     limitations+="${limitations:+$'\n'}${acr_gaps}"
   fi
 
-  local name spec warning need_core=false
+  local name spec warning need_core=false core_spec=""
   local legacy_roots=""
   local -a args
   while IFS=$'\t' read -r name spec; do
     [[ -n "$name" ]] || continue
     if [[ "$name" == jbaruch/nanoclaw-core ]]; then
       need_core=true
+      core_spec="$spec"
       continue
     fi
     args=(install --strict --yes)
@@ -184,11 +185,20 @@ main() {
 
   if [[ "$need_core" == true ]]; then
     # Install Core in isolation, last so Tessl reconciliation cannot remove it.
-    if ! ( cd "$legacy" && python3 -I "$core_materializer" "$legacy" >/dev/null ); then
+    # The consumer's `latest` or exact version selects Core; otherwise use the reviewer's fallback pin.
+    local core_version core_source
+    local -a core_request=()
+    case "$core_spec" in
+      "") core_source="the reviewer's fallback pin; the consumer declares no single exact or latest Core version" ;;
+      jbaruch/nanoclaw-core) core_request=(latest); core_source="the registry latest the consumer's manifest requests" ;;
+      *) core_request=("${core_spec#*@}"); core_source="the exact version the consumer's manifest declares" ;;
+    esac
+    if ! core_version=$(cd "$legacy" && python3 -I "$core_materializer" "$legacy" ${core_request[@]+"${core_request[@]}"} | jq -er '.version | strings'); then
       echo "error: Core authority unavailable for ${full}#${pr} — restore its isolated installation before reviewing" >&2
       exit 1
     fi
-    legacy_roots+="$legacy/.tessl/plugins/jbaruch/nanoclaw-core"$'\n'
+    echo "Core authority: jbaruch/nanoclaw-core ${core_version} (${core_source})" >&2
+    legacy_roots+="$legacy/.tessl/plugins/jbaruch/nanoclaw-core (jbaruch/nanoclaw-core ${core_version}, ${core_source}; cite this version for Core)"$'\n'
   fi
   if [[ -n "$legacy_roots" ]]; then
     ln -s "$legacy/.tessl" "$work/.tessl"

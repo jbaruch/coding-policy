@@ -138,9 +138,9 @@ def selection(base: str, head: str) -> dict:
                 limitations.append(f"{location}, {name}: declare a registry version in place of source.")
                 continue
             version = record["version"]
-            if name == "jbaruch/nanoclaw-core":
-                # The declaration enrolls Core. The materializer owns its pin.
-                spec = name
+            if name == "jbaruch/nanoclaw-core" and not (version == "latest" or SEMVER.fullmatch(version)):
+                # Any declared version enrolls Core; an empty spec selects the materializer's fallback pin.
+                spec = ""
             elif version == "latest" and name.startswith("jbaruch/"):
                 spec = name
             elif SEMVER.fullmatch(version):
@@ -150,6 +150,13 @@ def selection(base: str, head: str) -> dict:
                 continue
             # The reviewer installs coding-policy separately.
             if name.lower() == "jbaruch/coding-policy":
+                continue
+            if name == "jbaruch/nanoclaw-core" and installs.setdefault(name, spec) != spec:
+                # Disagreeing manifests keep Core enrolled under the fallback pin.
+                if name not in conflicts:
+                    conflicts.add(name)
+                    limitations.append(f"{location}, {name}: conflicting versions; reviewing with the fallback Core pin.")
+                installs[name] = ""
                 continue
             if installs.setdefault(name, spec) != spec and name not in conflicts:
                 conflicts.add(name)
@@ -193,7 +200,8 @@ def selection(base: str, head: str) -> dict:
             acr[name] = None
     return {
         "acr": [[name, request] for name, request in acr.items() if request],
-        "installs": [[name, spec] for name, spec in installs.items() if name not in conflicts],
+        "installs": [[name, spec] for name, spec in installs.items()
+                     if name not in conflicts or name == "jbaruch/nanoclaw-core"],
         "limitations": limitations,
     }
 

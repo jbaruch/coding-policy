@@ -120,7 +120,7 @@ The fleet policy reviewer loads the latest published ACR release of Coding Polic
 
 For legacy Tessl dependencies, fleet consumers can commit `.github/fleet-review-manifests` with one repository-relative manifest path per line, such as `tessl-workspace/tessl.json`. Blank lines and comments beginning with `#` are allowed. The policy reviewer reads the list and manifests from the captured PR target commit. An absent or blank/comment-only list uses only the root `tessl.json` for Tessl. First-party (`jbaruch/`) plugins may use `latest` in extra manifests; third-party plugins declare exact registry versions. Missing or invalid optional manifests and unavailable optional installs appear in the review summary while review continues with the available rules.
 
-A structurally valid `jbaruch/nanoclaw-core` declaration with a `version` and no `source` in a trusted Tessl manifest enrolls Core. The reviewer installs its own fixed Core version regardless of the declared version. If the reviewer cannot materialize enrolled Core, it stops before review.
+A structurally valid `jbaruch/nanoclaw-core` declaration with a `version` and no `source` in a trusted Tessl manifest enrolls Core. The reviewer installs the declared version: `latest` resolves to the registry's current release at review time, and an exact version installs that release. Any other declared version falls back to the reviewer's pinned Core. The review prompt and run log name the installed version and where it came from. If the reviewer cannot materialize enrolled Core, it stops before review.
 
 ### Historical central fleet publication
 
