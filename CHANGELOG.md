@@ -1,3 +1,7 @@
+## 0.10.128 — 2026-12-23
+
+- fix(fleet-review): classify Codex failures from its final error (#994)
+
 ## 0.10.127 — 2026-12-23
 
 - Update actions/create-github-app-token digest to acaece7 (#981)
