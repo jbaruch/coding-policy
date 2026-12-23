@@ -76,7 +76,7 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
 
 ## Standing Approval
 
-- Standing operator approval names the question and model versions, score field, thresholds and answer-to-action mapping
+- Standing operator approval names the question version, the model or gateway alias, score field, thresholds and answer-to-action mapping
 - For new approvals, cite the approving issue and question version beside the question constant
 - Existing operator rulings in linked PRs or issues remain valid when they cover the same bounds
 - Within that approval, route directly: skip reasoning, mark handled or message the operator's own chat without per-item model review
@@ -90,10 +90,23 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
 - Fix option descriptions and inputs before moving a cutoff, and never tune a cutoff to manufacture picks
 - Document each cutoff's rationale beside its constant
 
-## Replay and Audit
+## Model Upgrades
 
-- Before a changed question goes live, replay the old and new versions on recorded real cases and review every flipped answer
-- Replay recorded unsure-band cases when adding or changing a Staged Evidence re-ask. When introducing staging, compare core evidence with core plus supporting evidence. When changing a re-ask, compare the previous and proposed deciding inputs
+- Questions name the Jev gateway's alias, such as `jev`, under `skills/coding-contracts/references/dependency-management.md` Gateway-Managed Model Carve-Out. The gateway owns the model version behind it and its upgrade check.
+- The operator's ruling recorded in jbaruch/coding-policy#997 sets the check:
+  - The gateway keeps the served version and the last tested version.
+  - Once a week it reads `/v1/models`. When the newest version is not newer than the last tested one, it does nothing.
+  - Otherwise it asks the served and the newest version the 50 most recent logged requests, at most, so one check costs at most 100 Jev calls plus one judge call per disagreement. Agreeing answers need no judging; a judge decides each disagreement.
+  - It records the newest version as last tested whatever the result. It switches every client only when the newest wins at least as many disagreements as it loses, and otherwise reports them.
+  - When TypeSafe drops the served version, it moves to the newest without a check.
+- The gateway's repository documents the check, the judge and the state. It is the source of record for them:
+  - The judge is an approved bounded question under this reference, called through `jev-client.py`, with an unsure answer that counts as neither a win nor a loss. A judge outage leaves the check incomplete and changes no version.
+  - The served version, the last tested version and the request log follow `rules/stateful-artifacts.md`.
+  - Its tests cover a version that fails, a following week with nothing newer, and the next newer version being checked against the still-served one, plus the move when the served version is dropped.
+- An upgrade needs no per-question replay or pin and leaves standing approvals in force.
+
+## Audit
+
 - Existing integrations are audited against these checks, not only new ones
 - Classify each finding under `rules/review-severity.md`; fixing one outside the current task follows `rules/boy-scout.md` and the owning repository's authorization
 - Example failure: inputs of only prompt, schedule type and a script flag, with one-line option texts, made a model-tier picker choose only the cheapest model or "unsure" across 23 real scheduled tasks (jbaruch/nanoclaw#1940)

@@ -14,6 +14,11 @@ with the type asked, every probability and confidence lies in [0, 1], a
 choice picks one of the offered options, and its probabilities name every
 option and no other.
 
+Endpoint, picked from the environment on every request: `JEV_ENDPOINT` when
+set and non-empty, such as a host's local Jev gateway; otherwise the public
+TypeSafe endpoint, `ENDPOINT`. The host or launcher sets it, never task input.
+`TYPESAFE_API_KEY` is sent only to the public endpoint, never to an override.
+
 Auth, picked from the environment on every request:
   - `TYPESAFE_API_KEY` set and non-empty: sent as `Authorization: Bearer`.
   - otherwise: no Authorization header, for a gateway that injects the key on
@@ -65,6 +70,7 @@ import urllib.request
 from collections.abc import Callable
 
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
+ENDPOINT_ENV = "JEV_ENDPOINT"
 TIMEOUT_SECONDS = 20
 MAX_RESPONSE_BYTES = 65_536
 MAX_ERROR_BYTES = 4096
@@ -284,8 +290,10 @@ def ask(
             }
         request["assets"] = assets
         headers[IMAGES_HEADER] = "true"
-    key = os.environ.get(KEY_ENV, "")
-    via = "directly" if key else "through the key-injecting gateway"
+    endpoint = os.environ.get(ENDPOINT_ENV) or ENDPOINT
+    # A host gateway holds its own credential, so the key goes only to TypeSafe.
+    key = "" if endpoint != ENDPOINT else os.environ.get(KEY_ENV, "")
+    via = "directly" if key else "through the gateway"
     if key:
         headers["Authorization"] = "Bearer " + key
     try:
@@ -299,17 +307,18 @@ def ask(
         raise ValueError(f"the request is not strict JSON ({type(exc).__name__})") from None
     send = transport or urllib_transport
     try:
-        status, data = send(ENDPOINT, body, headers, timeout)
+        status, data = send(endpoint, body, headers, timeout)
     except OSError as exc:
         raise JevUnavailable(f"cannot reach TypeSafe {via} ({type(exc).__name__})", outage=True) from None
     except (ValueError, http.client.HTTPException) as exc:
         raise JevUnavailable(f"TypeSafe gave no usable reply {via} ({type(exc).__name__})") from None
     if status == 401:
-        hint = (
-            f"check that {KEY_ENV} holds a valid key"
-            if key
-            else f"no key was injected; set {KEY_ENV}, or check HTTPS_PROXY and the gateway's vault entry"
-        )
+        if endpoint != ENDPOINT:
+            hint = f"the gateway at {ENDPOINT_ENV} refused it; check that gateway's upstream credential"
+        elif key:
+            hint = f"check that {KEY_ENV} holds a valid key"
+        else:
+            hint = f"no key was injected; set {KEY_ENV}, or check HTTPS_PROXY and the gateway's vault entry"
         raise JevUnavailable(f"TypeSafe refused the request (HTTP 401); {hint}", http_status=status)
     if status != 200:
         reason = f"TypeSafe answered HTTP {status}"

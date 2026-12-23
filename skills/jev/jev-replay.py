@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Replay an old and a new Jev question over recorded real cases and list every flip.
 
-Run this before a changed question, option set, input shape or model goes
-live (skills/jev/references/question-quality.md, Replay and Audit). It makes
+Optional: use it to compare a changed question, option set or input shape
+before shipping (skills/jev/SKILL.md Step 4). It makes
 two live requests per case, one per version, through skills/jev/jev-client.py,
 so it costs TypeSafe calls; nothing is retried.
 
@@ -40,8 +40,8 @@ Stdout, one JSON object:
   not answer is listed, never dropped or counted as agreement.
 
 Exit 0 when every case was compared (flips are reported for a person to
-review); 1 when any case was unavailable, so the replay is incomplete and must
-be rerun before going live (the JSON report is still printed); 2 on a usage or
+review); 1 when any case was unavailable, so the report is incomplete and cannot be
+relied on (the JSON report is still printed); 2 on a usage or
 input error, with the cause on stderr.
 """
 
@@ -151,7 +151,7 @@ def main(argv: list[str]) -> int:
     sys.stdout.write("\n")
     if report["unavailable"]:
         sys.stderr.write(
-            f"jev-replay: {len(report['unavailable'])} answer(s) unavailable; the replay is incomplete, rerun it before going live\n"
+            f"jev-replay: {len(report['unavailable'])} answer(s) unavailable; the report is incomplete and cannot be relied on\n"
         )
         return 1
     return 0

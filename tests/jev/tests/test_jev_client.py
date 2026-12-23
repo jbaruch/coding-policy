@@ -39,7 +39,7 @@ PROXY_VARS = ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PRO
 
 def offline_env():
     """An environment whose every proxy variable points at a refusing local port, so a CLI test can never reach TypeSafe."""
-    env = {k: v for k, v in os.environ.items() if k not in PROXY_VARS and k != "TYPESAFE_API_KEY"}
+    env = {k: v for k, v in os.environ.items() if k not in PROXY_VARS and k not in ("TYPESAFE_API_KEY", "JEV_ENDPOINT")}
     for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
         env[name] = "http://127.0.0.1:9"
     return env
@@ -79,6 +79,7 @@ class Base(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         os.environ.pop(jev.KEY_ENV, None)
+        os.environ.pop(jev.ENDPOINT_ENV, None)
 
 
 class AnswersTest(Base):
@@ -206,6 +207,28 @@ class AuthTest(Base):
             jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
         self.assertNotIn("Authorization", t.requests[0][2])
         self.assertIn("no key was injected", str(caught.exception))
+
+    def test_endpoint_from_environment_else_public(self):
+        t = Transport((200, reply({"a": {"type": "noul", "noul": 0.5}})), (200, reply({"a": {"type": "noul", "noul": 0.5}})))
+        os.environ[jev.ENDPOINT_ENV] = "http://jev.local:8080/v1/systemone"
+        jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+        os.environ[jev.ENDPOINT_ENV] = ""
+        jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+        self.assertEqual([r[0] for r in t.requests], ["http://jev.local:8080/v1/systemone", jev.ENDPOINT])
+
+    def test_key_goes_only_to_the_public_endpoint(self):
+        os.environ[jev.KEY_ENV] = "sk-SECRET-123"
+        os.environ[jev.ENDPOINT_ENV] = "http://jev.local:8080/v1/systemone"
+        t = Transport((200, reply({"a": {"type": "noul", "noul": 0.5}})))
+        jev.nouls({}, {"a": "A?"}, model=MODEL, transport=t)
+        self.assertNotIn("Authorization", t.requests[0][2])
+
+    def test_gateway_refusal_points_at_the_gateway(self):
+        os.environ[jev.ENDPOINT_ENV] = "http://jev.local:8080/v1/systemone"
+        with self.assertRaises(jev.JevUnavailable) as caught:
+            jev.nouls({}, {"a": "A?"}, model=MODEL, transport=Transport((401, b"")))
+        self.assertIn("the gateway at JEV_ENDPOINT refused it", str(caught.exception))
+        self.assertNotIn(jev.KEY_ENV, str(caught.exception))
 
     def test_key_mode_sends_bearer_and_never_logs_the_key(self):
         os.environ[jev.KEY_ENV] = "sk-SECRET-123"

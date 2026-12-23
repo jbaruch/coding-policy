@@ -1,6 +1,6 @@
 ---
 name: jev
-description: Write, call and change a bounded classification on TypeSafe System One (Jev). Use when adding a Jev/TypeSafe question to a script, changing an existing question's inputs, options, model or cutoffs, auditing existing Jev integrations, or replacing a hand-rolled TypeSafe client with the standard one.
+description: Write, call and change a bounded classification on TypeSafe System One (Jev). Use when adding a Jev/TypeSafe question to a script, changing an existing question's inputs, options or cutoffs, auditing existing Jev integrations, or replacing a hand-rolled TypeSafe client with the standard one.
 ---
 
 # Jev Skill
@@ -9,13 +9,13 @@ Process steps in order. Do not skip ahead.
 
 ## Step 1 — Read the Question Quality Checks
 
-Read `skills/jev/references/question-quality.md` in full. Every step below must meet it: inputs, option descriptions, option set, unsure and unavailable routes, outage fallbacks, standing approval, cutoffs, replay and audit. Proceed immediately to Step 2.
+Read `skills/jev/references/question-quality.md` in full. Every step below must meet it: inputs, option descriptions, option set, unsure and unavailable routes, outage fallbacks, standing approval, cutoffs, model upgrades and audit. Proceed immediately to Step 2.
 
 ## Step 2 — Write the Question
 
 Write one question over the real decision space. If it is a choice, include an explicit unsure option and name its route. Write each option description as a real criterion, and build the input state from the evidence a person would decide from.
 
-Keep the question as one versioned constant in the calling script, in the version format `jev-client.py` `check_version` documents. It holds the model, the question, the cutoffs, the answer-to-action mapping, the `unsure` option, the `reasoning` route, any approved `outage_fallback`, the cutoffs' `rationale` and the `approval` citation for its bounds (`skills/jev/references/question-quality.md` Standing Approval). Proceed immediately to Step 3.
+Keep the question as one versioned constant in the calling script, in the version format `jev-client.py` `check_version` documents. It holds the model, the question, the cutoffs, the answer-to-action mapping, the `unsure` option, the `reasoning` route, any approved `outage_fallback`, the cutoffs' `rationale` and the `approval` citation for its bounds (`skills/jev/references/question-quality.md` Standing Approval). Behind a Jev gateway, the model is the gateway's alias, such as `jev`; the gateway owns the model version. Proceed immediately to Step 3.
 
 ## Step 3 — Call the Standard Client
 
@@ -37,23 +37,10 @@ result = jev.route(VERSION, state, incomplete=inputs_truncated)
 
 Proceed immediately to Step 4.
 
-## Step 4 — Replay Before Going Live
+## Step 4 — Model Upgrades
 
-When this changes an existing question, its options, inputs, model or cutoff, replay both versions over recorded real cases:
+The Jev gateway owns model upgrades behind its alias and runs the upgrade check in `skills/jev/references/question-quality.md` Model Upgrades. Under `skills/coding-contracts/references/dependency-management.md` Gateway-Managed Model Carve-Out, callers keep no per-question pins and run no replay.
 
-```bash
-python3 <jev-skill-dir>/jev-replay.py --old old.json --new new.json --cases cases.jsonl
-```
-
-- Input: two version files and a JSON Lines cases file. `<jev-skill-dir>` is the skill directory resolved in Step 3, or `skills/jev` in a clone of coding-policy.
-  - Each version file is the caller's version constant from Step 2, so replay routes with the same function `route` uses.
-  - Replay defaults to the standard window. Set `"long_context": "auto"` to match the client default. See `skills/jev/references/client-contract.md` for all modes.
-  - Each case is `{"id", "state"}`, or `{"id", "old_state", "new_state"}` when the input shape changes.
-  - For a Staged Evidence re-ask, use the same question in both files and replay recorded unsure-band cases. Set `old_state` to core evidence when introducing staging or to the previous deciding inputs when changing a re-ask. Set `new_state` to the proposed deciding inputs.
-- Output: JSON with every `flips` entry and every `unavailable` case. For mixed noul and choice versions, a flip means the routed actions differ. When both versions ask choice questions, a raw choice change also counts.
-- Exit codes: 0 when every case was compared, 1 when any answer was unavailable, 2 on an input error.
-- On exit 1, stop: the replay is incomplete, so rerun it later before going live.
-- On exit 0, review every flip and record the review in the PR.
-- A new question carries no replay; finish here.
+To compare an old and a new question on recorded cases before shipping a change, `jev-replay.py` lists the flips; see `skills/jev/references/client-contract.md`. It is optional.
 
 Finish here.
