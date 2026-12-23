@@ -110,8 +110,9 @@ main() {
       echo "error: cannot resolve origin's default branch — set it with 'git remote set-head origin --auto', or check out main/master before re-running" >&2
       exit 1
     fi
-    git checkout "$default_branch" >&2
-    git checkout -b "$BRANCH" >&2
+    # Branch straight from origin's ref: checking out the local default
+    # fails in a linked worktree while another checkout holds it.
+    git checkout --no-track -b "$BRANCH" "origin/${default_branch}" >&2
     emit "created"
     return 0
   fi
@@ -156,8 +157,9 @@ main() {
       echo "error: cannot resolve origin's default branch — set it with 'git remote set-head origin --auto', or check out main/master before re-running" >&2
       exit 1
     fi
-    git checkout "$default_branch" >&2
-    git checkout -b "$BRANCH" >&2
+    # Branch straight from origin's ref: checking out the local default
+    # fails in a linked worktree while another checkout holds it.
+    git checkout --no-track -b "$BRANCH" "origin/${default_branch}" >&2
     emit "created"
   fi
 }

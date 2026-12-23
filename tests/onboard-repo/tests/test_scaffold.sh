@@ -2,8 +2,9 @@
 # Outcome-based tests for scaffold.sh — copies the fleet-reviewer opt-in files
 # (the .github/fleet-review-enabled marker + review-trigger.yml + Copilot lane)
 # into a consumer repo and documents FLEET_DISPATCH_TOKEN in .env.example. Each
-# test runs in a throwaway git repo with the packaged templates copied to the
-# plugin-mount path and a fake origin remote (no network, no shared state per
+# test runs in a throwaway git repo with a fake origin remote, using a copy of
+# the skill outside the repo, as an ACR install has, with its templates beside
+# scaffold.sh (no network, no shared state per
 # rules/testing-standards.md).
 #
 # Run: bash skills/onboard-repo/tests/test_scaffold.sh
@@ -12,10 +13,8 @@
 set -uo pipefail
 
 SKILL_DIR="$(cd "$(dirname "$0")/../../../skills/onboard-repo" && pwd)"
-SCRIPT="${SKILL_DIR}/scaffold.sh"
-[[ -f "$SCRIPT" && -r "$SCRIPT" ]] || { echo "fatal: scaffold.sh not readable at $SCRIPT" >&2; exit 2; }
+[[ -f "${SKILL_DIR}/scaffold.sh" && -r "${SKILL_DIR}/scaffold.sh" ]] || { echo "fatal: scaffold.sh not readable in $SKILL_DIR" >&2; exit 2; }
 
-TEMPLATE_MOUNT=".tessl/plugins/jbaruch/coding-policy/skills/onboard-repo/templates"
 TARGETS=(.github/fleet-review-enabled .github/workflows/review-trigger.yml)
 ENV_FILE=".env.example"
 
@@ -27,18 +26,20 @@ run() { local n="$1"; shift; if "$@"; then ok "$n"; else bad "$n"; fi; }
 with_repo() {
   local fn="$1"
   local sandbox; sandbox=$(mktemp -d "/tmp/test_scaffold.${fn}.XXXXXX") || return 1
+  local skill="${sandbox}/installed-skill"
   (
     set -e
-    cd "$sandbox"
+    mkdir -p "$skill/templates" "$sandbox/repo"
+    cp "${SKILL_DIR}/scaffold.sh" "$skill/"
+    cp "${SKILL_DIR}/templates/fleet-review-enabled.md" "$skill/templates/"
+    cp "${SKILL_DIR}/templates/review-trigger.yml.md"    "$skill/templates/"
+    cd "$sandbox/repo"
     git -c init.defaultBranch=main init -q
     # Fixed fake origin so derive_settings_url resolves a deterministic URL.
     git remote add origin https://github.com/testowner/testrepo.git
     git -c user.email=t@t -c user.name=t commit --allow-empty -q -m init
-    mkdir -p "$TEMPLATE_MOUNT"
-    cp "${SKILL_DIR}/templates/fleet-review-enabled.md" "$TEMPLATE_MOUNT/"
-    cp "${SKILL_DIR}/templates/review-trigger.yml.md"    "$TEMPLATE_MOUNT/"
   ) || { local s=$?; rm -rf "$sandbox"; return $s; }
-  ( cd "$sandbox" && "$fn" )
+  ( cd "$sandbox/repo" && SCRIPT="$skill/scaffold.sh" "$fn" )
   local rc=$?
   rm -rf "$sandbox"
   return $rc
@@ -153,7 +154,7 @@ t_nonregular_target_refused() {
 }
 
 t_missing_template_fails() {
-  rm -f "$TEMPLATE_MOUNT/fleet-review-enabled.md"
+  rm -f "$(dirname "$SCRIPT")/templates/fleet-review-enabled.md"
   local rc=0; bash "$SCRIPT" >/dev/null 2>&1 || rc=$?
   [[ $rc -ne 0 ]] || { echo "    FAIL: missing template did not fail" >&2; return 1; }
 }

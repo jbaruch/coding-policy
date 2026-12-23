@@ -213,11 +213,48 @@ t_uncommitted_edits_flagged() {
   echo "${failures[0]}" | grep "fleet-review-enabled (uncommitted edits)" >/dev/null || { echo "    FAIL: expected fleet-review-enabled (uncommitted edits); got: ${failures[0]}" >&2; return 1; }
 }
 
+# An ACR or other non-Tessl install ships the templates beside the scripts,
+# with no .tessl mount in the consumer repo.
+install_skill_copy() {
+  local dest="$1" with_templates="$2"
+  mkdir -p "$dest"
+  cp "$SCRIPT" "$dest/"
+  if [[ "$with_templates" == yes ]]; then
+    cp -R "$(dirname "$SCRIPT")/templates" "$dest/"
+  fi
+}
+
+templates_failure_count() {
+  local out rc=0
+  out=$(bash "$1" 2>/dev/null) || rc=$?
+  case "$rc" in
+    0|1) ;;
+    *) echo "    FAIL: preflight exited $rc, outside its documented 0/1" >&2; return 1 ;;
+  esac
+  jq '[.failures[] | select(.check == "templates-present")] | length' <<<"$out"
+}
+
+t_templates_found_beside_script() {
+  local skill=".claude/skills/acr__jbaruch__coding-policy__onboard-repo"
+  install_skill_copy "$skill" yes
+  local n; n=$(templates_failure_count "$skill/preflight.sh") || return 1
+  [[ "$n" == "0" ]] || { echo "    FAIL: templates beside the script not found ($n templates-present failures)" >&2; return 1; }
+}
+
+t_missing_templates_beside_script_flagged() {
+  local skill=".claude/skills/acr__jbaruch__coding-policy__onboard-repo"
+  install_skill_copy "$skill" no
+  local n; n=$(templates_failure_count "$skill/preflight.sh") || return 1
+  [[ "$n" == "1" ]] || { echo "    FAIL: expected 1 templates-present failure, got $n" >&2; return 1; }
+}
+
 # --- driver ---
 
 echo "== preflight.sh tests =="
 run "missing jq emits structured failure (install mode)"   with_repo missing_jq_install   t_missing_jq_emits_structured_failure_install_mode
 run "missing jq emits structured failure (override mode)"  with_repo missing_jq_override  t_missing_jq_emits_structured_failure_override_mode
+run "templates found beside the script without a Tessl mount" with_repo tmpl_beside t_templates_found_beside_script
+run "missing templates beside the script are flagged"         with_repo tmpl_missing t_missing_templates_beside_script_flagged
 run "tracked deletion via rm flagged (issue #79)"          with_sourced_sandbox t_tracked_deletion_via_rm_flagged
 run "tracked deletion via git rm flagged (issue #79)"      with_sourced_sandbox t_tracked_deletion_via_git_rm_flagged
 run "multiple tracked deletions all flagged"               with_sourced_sandbox t_multiple_tracked_deletions_all_flagged

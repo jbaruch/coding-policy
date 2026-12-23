@@ -55,8 +55,12 @@ EOF
   exit 1
 fi
 
-# If we're inside a git worktree, run from its root so the TEMPLATE path
-# below resolves the same way regardless of the caller's cwd. If we're
+# Templates ship beside this script in every install (Tessl mount, ACR skill
+# directory or a clone), so resolve them from here, before any cd.
+TEMPLATE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/templates"
+
+# If we're inside a git worktree, run from its root so the target paths
+# below resolve the same way regardless of the caller's cwd. If we're
 # NOT in a worktree, the check_in_git_worktree step below will fail
 # cleanly; don't exit here — we want to surface all preflight failures
 # as structured JSON, not die early.
@@ -123,7 +127,6 @@ if (( OVERRIDE_MODE == 1 )); then
 else
   BRANCH="feat/add-coding-policy-review"
 fi
-TEMPLATE_DIR=".tessl/plugins/jbaruch/coding-policy/skills/onboard-repo/templates"
 # `.md` shim on the marker and trigger source: tessl packaging ships only
 # .md/.sh/.json/.py, so a `.yml` or extensionless template never reaches the
 # installed plugin. scaffold.sh strips the shim when it writes the targets.
@@ -177,7 +180,7 @@ check_templates_present() {
     [[ -f "$t" ]] || missing+=("$t")
   done
   if [[ ${#missing[@]} -gt 0 ]]; then
-    push_failure "templates-present" "Template(s) not found: ${missing[*]} — run 'tessl install jbaruch/coding-policy' first"
+    push_failure "templates-present" "Template(s) not found: ${missing[*]} — reinstall the plugin so its templates ship beside this script: run 'tessl install jbaruch/coding-policy' (Tessl) or 'acr install github:jbaruch/coding-policy@latest && acr realize' (ACR)"
   fi
 }
 
