@@ -64,7 +64,9 @@ class ReviewerFailureTest(unittest.TestCase):
     def test_codex_rejects_a_malformed_event_stream(self):
         from io import StringIO
         usage = '{"type":"error","message":"You\'ve hit your usage limit"}'
-        for stdout in [usage + "\nprivate-source secret-token\n", usage + "\n[1]\n",
+        for stdout in [usage + "\nprivate-source secret-token\n", usage + "\n[1]\n", usage + "\n{}\n",
+                       usage + '\n{"type":null}\n',
+                       usage + '\n{"type":"unknown.event"}\n', usage + '\n{"type":[]}\n',
                        usage + '\n{"type":"turn.failed","error":"secret-token"}\n']:
             result = subprocess.CompletedProcess(["codex"], 1, stdout, "")
             with self.subTest(stdout=stdout), patch.object(failure.subprocess, "run", return_value=result), \

@@ -52,19 +52,25 @@ def reviewer_failure_hint(stdout: str, stderr: str) -> str:
             f"fixed diagnostic markers: {markers}")
 
 
+# Codex `exec --json` ThreadEvent types; recheck when the Codex CLI pin bumps.
+CODEX_EVENT_TYPES = frozenset({"thread.started", "turn.started", "turn.completed", "turn.failed",
+                               "item.started", "item.updated", "item.completed", "error"})
+
+
 def codex_final_error(stdout: str, stderr: str) -> str:
     """Return Codex's own last error; item events carry the PR-controlled transcript.
 
-    Raises ValueError when stdout is not JSONL objects or an error event lacks its message.
+    Raises ValueError when stdout holds a non-event line or an error event lacks its message.
     """
     final = None
     for line in stdout.splitlines():
         event = json.loads(line)
-        if not isinstance(event, dict):
-            raise ValueError("Codex event is not a JSON object")
-        if event.get("type") == "error":
+        kind = event.get("type") if isinstance(event, dict) else None
+        if not isinstance(kind, str) or kind not in CODEX_EVENT_TYPES:
+            raise ValueError("Codex event is not a known JSON event")
+        if kind == "error":
             message = event.get("message")
-        elif event.get("type") == "turn.failed":
+        elif kind == "turn.failed":
             error = event.get("error")
             message = error.get("message") if isinstance(error, dict) else None
         else:
