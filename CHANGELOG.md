@@ -1,3 +1,7 @@
+## 0.10.130 — 2026-12-23
+
+- fix(fleet-review): install the Core version the consumer declares (#995)
+
 ## 0.10.129 — 2026-12-23
 
 - fix(onboard-repo): support ACR installs and linked worktrees (#996)
