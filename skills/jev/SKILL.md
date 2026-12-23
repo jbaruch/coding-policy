@@ -39,7 +39,7 @@ Proceed immediately to Step 4.
 
 ## Step 4 — Model Upgrades
 
-The Jev gateway owns model upgrades behind its alias and runs the upgrade check in `skills/jev/references/question-quality.md` Model Upgrades. Callers keep no per-question pins and run no replay.
+The Jev gateway owns model upgrades behind its alias and runs the upgrade check in `skills/jev/references/question-quality.md` Model Upgrades. Under `skills/coding-contracts/references/dependency-management.md` Gateway-Managed Model Carve-Out, callers keep no per-question pins and run no replay.
 
 To compare an old and a new question on recorded cases before shipping a change, `jev-replay.py` lists the flips; see `skills/jev/references/client-contract.md`. It is optional.
 

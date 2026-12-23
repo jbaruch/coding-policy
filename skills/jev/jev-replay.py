@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Replay an old and a new Jev question over recorded real cases and list every flip.
 
-Run this before a changed question, option set, input shape or model goes
-live (skills/jev/references/question-quality.md, Replay and Audit). It makes
+Optional: use it to compare a changed question, option set or input shape
+before shipping (skills/jev/SKILL.md Step 4). It makes
 two live requests per case, one per version, through skills/jev/jev-client.py,
 so it costs TypeSafe calls; nothing is retried.
 

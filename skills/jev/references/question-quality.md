@@ -92,13 +92,17 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
 
 ## Model Upgrades
 
-- Questions name the Jev gateway's alias, such as `jev`. The gateway owns the model version behind it.
+- Questions name the Jev gateway's alias, such as `jev`, under `skills/coding-contracts/references/dependency-management.md` Gateway-Managed Model Carve-Out. The gateway owns the model version behind it.
+- The gateway owns its cross-run state: the served version, the last tested version and its request log. It documents their versioned format in its own repository under `rules/stateful-artifacts.md`.
 - The gateway keeps two versions: the served one and the last tested one.
 - Once a week it reads `/v1/models`. When the newest version is not newer than the last tested one, it does nothing and never retests a version.
 - When the newest version is newer, it runs a no-worse check of the served version against it on the 50 most recent logged requests, asking both versions each request. It records the newest version as last tested whatever the result, and switches only when the check passes.
 - When TypeSafe drops the served version from `/v1/models`, the gateway moves to the newest version without a check.
 - Where the two answers agree, there is nothing to judge. A choice agrees when it picks the same option, and a noul agrees when P(yes) falls on the same side of 0.5.
 - The gateway hands each disagreement to a stronger judge model through OneCLI, which says which answer is right for that request.
+- The judge is a bounded classification under this reference: a choice of `current`, `new` or `unsure` over the request and its two answers. `unsure` counts as neither a win nor a loss. A TypeSafe judge goes through `jev-client.py`.
+- When the judge is unavailable for any disagreement, the check is incomplete. The gateway keeps the served version, leaves the last tested version unchanged and reports the outage, so the next week checks the same newest version.
+- Standing approval for the check, the judge and the switch rule: the operator's ruling recorded in jbaruch/coding-policy#997.
 - It moves the alias to the new version for every client when the new version wins at least as many disagreements as it loses. Otherwise it stays on the current version and reports the disagreements to the operator.
 - The gateway's tests cover this sequence. Serving 1.4, 1.5 appears; 1.4 against 1.5 fails, so 1.4 stays served and 1.5 is last tested. The next week nothing is newer and nothing runs. The week after, 1.6 appears, newer than 1.5, and 1.4 is checked against 1.6. They also cover the move when the served version is dropped.
 - The check uses no hand labels or agreement threshold. An upgrade needs no per-question replay or pin and leaves standing approvals in force.

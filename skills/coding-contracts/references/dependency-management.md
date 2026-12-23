@@ -65,6 +65,13 @@
 - Preconditions are binding: read `skills/onboard-repo/references/dependency-carve-outs.md` Same-Repo Reusable-Workflow Action Carve-Out before relying on it
 - Every external action reference still pins with a scanner-tracked renewal per Freshness
 
+## Gateway-Managed Model Carve-Out
+
+- Narrow exception for the model a bounded classification names
+- Applies when the model is a Jev gateway alias, such as `jev`, whose gateway owns the version behind it
+- Preconditions are binding: read `skills/onboard-repo/references/dependency-carve-outs.md` Gateway-Managed Model Carve-Out before relying on it
+- Every other model name still pins with a stated renewal cadence per Freshness
+
 ## No Vendoring
 
 - Don't copy library source code into the repo
