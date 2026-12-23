@@ -1,3 +1,7 @@
+## 0.10.123 — 2026-12-23
+
+- feat(hooks): restrict the ACR merge guard to shell calls (#992)
+
 ## 0.10.122 — 2026-12-23
 
 - chore(ci): pin acr to v0.22.0 (#993)
