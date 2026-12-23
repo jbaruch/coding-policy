@@ -1,3 +1,7 @@
+## 0.10.122 — 2026-12-23
+
+- chore(ci): pin acr to v0.22.0 (#993)
+
 ## 0.10.121 — 2026-12-22
 
 - fix(hooks): run merge-guard directly in the Tessl manifest (#991)
