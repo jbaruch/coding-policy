@@ -46,6 +46,11 @@ func dependencies(input io.Reader) (any, error) {
 	return project.Dependencies, nil
 }
 
+// Package versions 2 and 3 add only fields this decoder does not read.
+func packageSchema(version int) bool {
+	return version >= 1 && version <= 3
+}
+
 func centralStamp(input io.Reader) (any, error) {
 	var stamp struct {
 		SchemaVersion int    `yaml:"schemaVersion" json:"-"`
@@ -55,8 +60,8 @@ func centralStamp(input io.Reader) (any, error) {
 	if err := decode(input, &stamp); err != nil {
 		return nil, err
 	}
-	if stamp.SchemaVersion != 1 {
-		return nil, errors.New("declare schemaVersion: 1")
+	if !packageSchema(stamp.SchemaVersion) {
+		return nil, errors.New("declare schemaVersion: 1, 2 or 3")
 	}
 	return stamp, nil
 }
@@ -74,8 +79,8 @@ func project(input io.Reader) (metadata, error) {
 	if err := decode(input, &manifest); err != nil {
 		return metadata{}, err
 	}
-	if manifest.SchemaVersion != 1 {
-		return metadata{}, errors.New("declare schemaVersion: 1")
+	if !packageSchema(manifest.SchemaVersion) {
+		return metadata{}, errors.New("declare schemaVersion: 1, 2 or 3")
 	}
 
 	result := metadata{Name: manifest.Name, Repository: manifest.Source.Repository, Rules: []string{}}
