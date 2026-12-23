@@ -1,3 +1,7 @@
+## 0.10.127 — 2026-12-23
+
+- Update actions/create-github-app-token digest to acaece7 (#981)
+
 ## 0.10.126 — 2026-12-23
 
 - Update dependency node to v26.15.1 (#980)
