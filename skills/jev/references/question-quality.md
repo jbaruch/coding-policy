@@ -76,7 +76,7 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
 
 ## Standing Approval
 
-- Standing operator approval names the question and model versions, score field, thresholds and answer-to-action mapping
+- Standing operator approval names the question version, the model or gateway alias, score field, thresholds and answer-to-action mapping
 - For new approvals, cite the approving issue and question version beside the question constant
 - Existing operator rulings in linked PRs or issues remain valid when they cover the same bounds
 - Within that approval, route directly: skip reasoning, mark handled or message the operator's own chat without per-item model review
@@ -90,10 +90,17 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
 - Fix option descriptions and inputs before moving a cutoff, and never tune a cutoff to manufacture picks
 - Document each cutoff's rationale beside its constant
 
-## Replay and Audit
+## Model Upgrades
 
-- Before a changed question goes live, replay the old and new versions on recorded real cases and review every flipped answer
-- Replay recorded unsure-band cases when adding or changing a Staged Evidence re-ask. When introducing staging, compare core evidence with core plus supporting evidence. When changing a re-ask, compare the previous and proposed deciding inputs
+- Questions name the Jev gateway's alias, such as `jev`. The gateway owns the model version behind it.
+- Once a week the gateway checks for a new version and runs a no-worse check on the 50 most recent logged requests: it asks the current and the new version each request.
+- Where the two answers agree, there is nothing to judge. A choice agrees when it picks the same option, and a noul agrees when P(yes) falls on the same side of 0.5.
+- The gateway hands each disagreement to a stronger judge model through OneCLI, which says which answer is right for that request.
+- It moves the alias to the new version for every client when the new version wins at least as many disagreements as it loses. Otherwise it stays on the current version and reports the disagreements to the operator.
+- The check uses no hand labels or agreement threshold. An upgrade needs no per-question replay or pin and leaves standing approvals in force.
+
+## Audit
+
 - Existing integrations are audited against these checks, not only new ones
 - Classify each finding under `rules/review-severity.md`; fixing one outside the current task follows `rules/boy-scout.md` and the owning repository's authorization
 - Example failure: inputs of only prompt, schedule type and a script flag, with one-line option texts, made a model-tier picker choose only the cheapest model or "unsure" across 23 real scheduled tasks (jbaruch/nanoclaw#1940)
