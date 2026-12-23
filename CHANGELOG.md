@@ -1,3 +1,7 @@
+## 0.10.124 — 2026-12-23
+
+- Update dependency @anthropic-ai/claude-code to v2.1.357 (#966)
+
 ## 0.10.123 — 2026-12-23
 
 - feat(hooks): restrict the ACR merge guard to shell calls (#992)
