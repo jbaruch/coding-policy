@@ -11,6 +11,7 @@
 
 Each script's docstring is canonical for its arguments, auth, outputs and exit codes.
 
+- `jev-client.py` sends to `JEV_ENDPOINT` when the host sets it, such as a local Jev gateway, and otherwise to the public TypeSafe endpoint. The host or launcher sets it before any task input exists, like a launcher-pinned path below. A gateway answers with the model name the request used.
 - For text calls to `jev.ask`, omit `long_context` or pass `None` to select by request size. Pass `True` to force long context or `False` for the standard window. See `skills/jev/jev-client.py` for `STANDARD_REQUEST_BYTES`, `STANDARD_QUESTION_BYTES`, `MIN_BYTES_PER_TOKEN` and `_needs_long_context`.
 - In replay version files, omitted `long_context` and `false` preserve the standard window. Use `true` to force long context or `"auto"` for automatic selection.
 - Window selection alone is a transport decision. The approved question and its gates stay unchanged (`skills/jev/references/question-quality.md`, Context Window).

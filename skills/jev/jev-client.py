@@ -14,6 +14,10 @@ with the type asked, every probability and confidence lies in [0, 1], a
 choice picks one of the offered options, and its probabilities name every
 option and no other.
 
+Endpoint, picked from the environment on every request: `JEV_ENDPOINT` when
+set and non-empty, such as a host's local Jev gateway; otherwise the public
+TypeSafe endpoint, `ENDPOINT`. The host or launcher sets it, never task input.
+
 Auth, picked from the environment on every request:
   - `TYPESAFE_API_KEY` set and non-empty: sent as `Authorization: Bearer`.
   - otherwise: no Authorization header, for a gateway that injects the key on
@@ -65,6 +69,7 @@ import urllib.request
 from collections.abc import Callable
 
 ENDPOINT = "https://api.typesafe.ai/v1/systemone"
+ENDPOINT_ENV = "JEV_ENDPOINT"
 TIMEOUT_SECONDS = 20
 MAX_RESPONSE_BYTES = 65_536
 MAX_ERROR_BYTES = 4096
@@ -299,7 +304,7 @@ def ask(
         raise ValueError(f"the request is not strict JSON ({type(exc).__name__})") from None
     send = transport or urllib_transport
     try:
-        status, data = send(ENDPOINT, body, headers, timeout)
+        status, data = send(os.environ.get(ENDPOINT_ENV) or ENDPOINT, body, headers, timeout)
     except OSError as exc:
         raise JevUnavailable(f"cannot reach TypeSafe {via} ({type(exc).__name__})", outage=True) from None
     except (ValueError, http.client.HTTPException) as exc:
