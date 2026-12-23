@@ -40,8 +40,8 @@ Stdout, one JSON object:
   not answer is listed, never dropped or counted as agreement.
 
 Exit 0 when every case was compared (flips are reported for a person to
-review); 1 when any case was unavailable, so the replay is incomplete and must
-be rerun before going live (the JSON report is still printed); 2 on a usage or
+review); 1 when any case was unavailable, so the report is incomplete and cannot be
+relied on (the JSON report is still printed); 2 on a usage or
 input error, with the cause on stderr.
 """
 
@@ -151,7 +151,7 @@ def main(argv: list[str]) -> int:
     sys.stdout.write("\n")
     if report["unavailable"]:
         sys.stderr.write(
-            f"jev-replay: {len(report['unavailable'])} answer(s) unavailable; the replay is incomplete, rerun it before going live\n"
+            f"jev-replay: {len(report['unavailable'])} answer(s) unavailable; the report is incomplete and cannot be relied on\n"
         )
         return 1
     return 0

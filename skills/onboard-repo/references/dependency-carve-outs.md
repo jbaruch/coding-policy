@@ -83,7 +83,8 @@ The full preconditions and authority-of-record detail of each `rules/dependency-
 
 - A bounded classification MAY name a Jev gateway alias in place of a pinned model version
 - Preconditions (all required):
-  1. The gateway changes the version behind the alias only through `skills/jev/references/question-quality.md` Model Upgrades, which is the alias's renewal mechanism
-  2. The gateway records the version it serves at each point, so an answer can be traced to its model version
-  3. The caller reaches the gateway through `JEV_ENDPOINT` set by its host or launcher (`skills/jev/references/client-contract.md`)
+  1. The gateway changes the version behind the alias only through the upgrade check its repository documents under `skills/jev/references/question-quality.md` Model Upgrades; that check is the alias's renewal mechanism
+  2. That documentation exists before any caller relies on the alias, including the judge's approved question and the state's schema of record
+  3. The gateway records the version it serves at each point, so an answer can be traced to its model version
+  4. The caller reaches the gateway through `JEV_ENDPOINT` set by its host or launcher (`skills/jev/references/client-contract.md`)
 - A caller that sends to the public TypeSafe endpoint does NOT qualify; it pins a model version
