@@ -23,7 +23,7 @@ import sys
 import tempfile
 
 PLUGIN = "jbaruch/nanoclaw-core"
-# Used only when the consumer declares no usable Core version. Review this pin
+# Used only when the consumer declares no single usable Core version. Review this pin
 # monthly and when Core authority rules change; renewal changes this version alone.
 FALLBACK = "0.1.195"
 
