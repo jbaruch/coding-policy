@@ -1,3 +1,7 @@
+## 0.10.126 — 2026-12-23
+
+- Update dependency node to v26.15.1 (#980)
+
 ## 0.10.125 — 2026-12-23
 
 - Update dependency @openai/codex to v0.180.0 (#969)
