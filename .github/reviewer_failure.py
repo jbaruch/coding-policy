@@ -51,16 +51,17 @@ def reviewer_failure_hint(stdout: str, stderr: str) -> str:
     return ("unclassified CLI failure; check CI authentication, permissions and CLI availability; "
             f"fixed diagnostic markers: {markers}")
 
+
 def codex_final_error(stdout: str, stderr: str) -> str:
-    """Return Codex's own last error; item events carry the PR-controlled transcript."""
+    """Return Codex's own last error; item events carry the PR-controlled transcript.
+
+    Raises ValueError when stdout is not JSONL objects or an error event lacks its message.
+    """
     final = None
     for line in stdout.splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
+        event = json.loads(line)
         if not isinstance(event, dict):
-            continue
+            raise ValueError("Codex event is not a JSON object")
         if event.get("type") == "error":
             message = event.get("message")
         elif event.get("type") == "turn.failed":
@@ -68,8 +69,9 @@ def codex_final_error(stdout: str, stderr: str) -> str:
             message = error.get("message") if isinstance(error, dict) else None
         else:
             continue
-        if isinstance(message, str):
-            final = message
+        if not isinstance(message, str):
+            raise ValueError("Codex error event has no message")
+        final = message
     return stderr if final is None else final
 
 
@@ -84,7 +86,10 @@ def main(argv: list[str] | None = None) -> int:
         print("error: Codex CLI could not start; restore the declared CLI and runner permissions", file=sys.stderr)
         return 127
     if result.returncode:
-        hint = reviewer_failure_hint(codex_final_error(result.stdout, result.stderr), "")
+        try:
+            hint = reviewer_failure_hint(codex_final_error(result.stdout, result.stderr), "")
+        except ValueError:
+            hint = "Codex --json output is not its documented event stream; check the pinned CLI's output format"
         print(f"error: codex failed (exit {result.returncode}); {hint}", file=sys.stderr)
         return result.returncode if result.returncode > 0 else 1
     print(json.dumps({"reviewer": "codex", "cli_completed": True}))

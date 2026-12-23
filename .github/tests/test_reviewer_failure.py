@@ -48,7 +48,7 @@ class ReviewerFailureTest(unittest.TestCase):
             ('{"type":"error","message":"unexpected status 401 Unauthorized secret-token"}', "authentication rejected"),
             ("", "unclassified CLI failure"),
         ]:
-            result = subprocess.CompletedProcess(["codex"], 1, transcript + "\n" + final + "\n", "")
+            result = subprocess.CompletedProcess(["codex"], 1, "".join(line + "\n" for line in (transcript, final) if line), "")
             with self.subTest(final=final), patch.object(failure.subprocess, "run", return_value=result), \
                     patch("sys.stderr", new_callable=StringIO) as stderr:
                 failure.main(["run", "codex", "--", "codex", "exec", "--json"])
@@ -60,6 +60,19 @@ class ReviewerFailureTest(unittest.TestCase):
         stderr = "Error: Not logged in. Run `codex login` or set CODEX_API_KEY."
         self.assertEqual(failure.codex_final_error(stdout, stderr), stderr)
         self.assertIn("authentication rejected", failure.reviewer_failure_hint(failure.codex_final_error(stdout, stderr), ""))
+
+    def test_codex_rejects_a_malformed_event_stream(self):
+        from io import StringIO
+        usage = '{"type":"error","message":"You\'ve hit your usage limit"}'
+        for stdout in [usage + "\nprivate-source secret-token\n", usage + "\n[1]\n",
+                       usage + '\n{"type":"turn.failed","error":"secret-token"}\n']:
+            result = subprocess.CompletedProcess(["codex"], 1, stdout, "")
+            with self.subTest(stdout=stdout), patch.object(failure.subprocess, "run", return_value=result), \
+                    patch("sys.stderr", new_callable=StringIO) as stderr:
+                self.assertEqual(failure.main(["run", "codex", "--", "codex", "exec", "--json"]), 1)
+                self.assertIn("not its documented event stream", stderr.getvalue())
+                self.assertNotIn("usage limit", stderr.getvalue())
+                self.assertNotIn("secret-token", stderr.getvalue())
 
     def test_success_passes_arguments_and_prompt_stream_without_replaying_output(self):
         from io import StringIO
