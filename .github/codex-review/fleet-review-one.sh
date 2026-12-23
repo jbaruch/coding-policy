@@ -189,7 +189,7 @@ main() {
     local core_version core_source
     local -a core_request=()
     case "$core_spec" in
-      "") core_source="the reviewer's fallback pin; the consumer declares no usable Core version" ;;
+      "") core_source="the reviewer's fallback pin; the consumer declares no single exact or latest Core version" ;;
       jbaruch/nanoclaw-core) core_request=(latest); core_source="the registry latest the consumer's manifest requests" ;;
       *) core_request=("${core_spec#*@}"); core_source="the exact version the consumer's manifest declares" ;;
     esac

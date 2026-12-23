@@ -485,8 +485,31 @@ t_core_request_from_declaration() {
     rmwarn "$BIN" "$CENTRAL" "$CODEXH"
   done <<'CASES'
 0.1.190|0.1.190|jbaruch/nanoclaw-core 0.1.190, the exact version the consumer's manifest declares
-^0.1.160||jbaruch/nanoclaw-core 0.1.195, the reviewer's fallback pin; the consumer declares no usable Core version
+^0.1.160||jbaruch/nanoclaw-core 0.1.195, the reviewer's fallback pin; the consumer declares no single exact or latest Core version
 CASES
+}
+
+# Manifests that disagree on Core keep it enrolled under the fallback pin.
+t_core_conflict_uses_fallback() {
+  local env_line remote
+  env_line=$(make_env) || exit 2
+  read -r BIN CENTRAL CODEXH <<< "$env_line"
+  remote="$CODEXH/remote"
+  mkdir -p "$remote/.github" "$remote/ws" || exit 2
+  printf '{"dependencies":{"jbaruch/nanoclaw-core":{"version":"latest"}}}' > "$remote/tessl.json" &&
+    printf 'ws/tessl.json\n' > "$remote/.github/fleet-review-manifests" &&
+    printf '{"dependencies":{"jbaruch/nanoclaw-core":{"version":"0.1.190"}}}' > "$remote/ws/tessl.json" &&
+    commit_fixture "$remote" || exit 2
+  review_fixture main CORE_CONTEXT_LOG="$CODEXH/core.log"
+  if [[ "$RC" -eq 0 && -s "$CODEXH/core.log" && -z $(sed -n '3p' "$CODEXH/core.log") ]] &&
+      grep -qF "jbaruch/nanoclaw-core 0.1.195, the reviewer's fallback pin" "$CODEXH/prompt" &&
+      jq -e '.body | contains("jbaruch/nanoclaw-core: conflicting versions; reviewing with the fallback Core pin.")' \
+        "$CODEXH/posted.jsonl" >/dev/null; then
+    ok 'conflicting Core declarations keep Core under the fallback pin with a limitation'
+  else
+    bad "conflicting Core declarations must keep Core under the fallback pin (rc=$RC)"
+  fi
+  rmwarn "$BIN" "$CENTRAL" "$CODEXH"
 }
 
 t_no_core_without_base_enrollment() {
@@ -879,6 +902,7 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   t_core_context_from_trusted_base
   t_core_context_refusal_stops_review
   t_core_request_from_declaration
+  t_core_conflict_uses_fallback
   t_no_core_without_base_enrollment
   t_acr_review
   t_root_only
