@@ -1,3 +1,7 @@
+## 0.10.129 — 2026-12-23
+
+- fix(onboard-repo): support ACR installs and linked worktrees (#996)
+
 ## 0.10.128 — 2026-12-23
 
 - fix(fleet-review): classify Codex failures from its final error (#994)
