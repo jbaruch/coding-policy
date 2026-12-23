@@ -3,6 +3,7 @@
 
 Usage: reviewer_failure.py run codex -- codex exec ...
 Stdin is inherited for the review prompt; stdout/stderr are captured privately.
+A failure is classified from Codex's last JSONL error event, or stderr without one.
 Exit 0 means the child succeeded. Failures preserve its positive exit status;
 launch failure is 127, invalid invocation is 2. No review verdict is posted here.
 """
@@ -51,6 +52,34 @@ def reviewer_failure_hint(stdout: str, stderr: str) -> str:
             f"fixed diagnostic markers: {markers}")
 
 
+# Codex `exec --json` ThreadEvent types; recheck when the Codex CLI pin bumps.
+CODEX_EVENT_TYPES = frozenset({"thread.started", "turn.started", "turn.completed", "turn.failed",
+                               "item.started", "item.updated", "item.completed", "error"})
+
+
+def codex_final_error(stdout: str, stderr: str) -> str:
+    """Return Codex's own last error; item events carry the PR-controlled transcript.
+
+    Raises ValueError when stdout holds a non-event line or an error event lacks its message.
+    """
+    final = None
+    for line in stdout.splitlines():
+        event = json.loads(line)
+        kind = event.get("type") if isinstance(event, dict) else None
+        if not isinstance(kind, str) or kind not in CODEX_EVENT_TYPES:
+            raise ValueError("Codex event is not a known JSON event")
+        if kind == "error":
+            message = event.get("message")
+        elif kind == "turn.failed":
+            error = event.get("error")
+            message = error.get("message") if isinstance(error, dict) else None
+        else:
+            continue
+        if not isinstance(message, str):
+            raise ValueError("Codex error event has no message")
+        final = message
+    return stderr if final is None else final
+
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
@@ -63,7 +92,10 @@ def main(argv: list[str] | None = None) -> int:
         print("error: Codex CLI could not start; restore the declared CLI and runner permissions", file=sys.stderr)
         return 127
     if result.returncode:
-        hint = reviewer_failure_hint(result.stdout, result.stderr)
+        try:
+            hint = reviewer_failure_hint(codex_final_error(result.stdout, result.stderr), "")
+        except ValueError:
+            hint = "Codex --json output is not its documented event stream; check the pinned CLI's output format"
         print(f"error: codex failed (exit {result.returncode}); {hint}", file=sys.stderr)
         return result.returncode if result.returncode > 0 else 1
     print(json.dumps({"reviewer": "codex", "cli_completed": True}))
