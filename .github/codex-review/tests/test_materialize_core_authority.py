@@ -23,10 +23,11 @@ root=Path.cwd()
 project=json.loads((root/'tessl.json').read_text())
 with Path(os.environ['CORE_TEST_LOG']).open('a') as log:
  log.write(json.dumps({'args':sys.argv[1:],'cwd':str(root),'project':project})+'\n')
-plugin,version=sys.argv[2].rsplit('@',1)
-assert project=={'mode':'managed','dependencies':{plugin:{'version':version}}},'Warning flag escaped its isolated workspace'
+plugin=sys.argv[2]
+assert '@' not in plugin,'Core install must resolve the registry latest'
+assert project=={'mode':'managed','dependencies':{}},'Warning flag escaped its isolated workspace'
+version=os.environ['CORE_TEST_LATEST']
 if os.environ.get('CORE_TEST_MODE')=='fail': raise SystemExit(1)
-if os.environ.get('CORE_TEST_MODE')=='wrong-version': version='0.0.1'
 project['dependencies']={plugin:{'version':version}}
 if os.environ.get('CORE_TEST_MODE')=='extra-dependency':
  project['dependencies']['another/provider']={'version':'1.0.0'}
@@ -34,6 +35,7 @@ if os.environ.get('CORE_TEST_MODE')=='extra-dependency':
 provider=root/'.tessl/plugins/jbaruch/nanoclaw-core'
 (provider/'.tessl-plugin').mkdir(parents=True)
 name='another/provider' if os.environ.get('CORE_TEST_MODE')=='wrong-provider' else plugin
+if os.environ.get('CORE_TEST_MODE')=='wrong-version': version='0.0.1'
 (provider/'.tessl-plugin/plugin.json').write_text(json.dumps({'name':name,'version':version}))
 (provider/'rules').mkdir()
 (provider/'rules/core-behavior.md').write_text('Current provider authority\n')
@@ -58,6 +60,7 @@ class MaterializationTests(unittest.TestCase):
         self.environment = patch.dict(os.environ, {
             "PATH": str(binaries) + os.pathsep + os.environ["PATH"],
             "CORE_TEST_LOG": str(self.log),
+            "CORE_TEST_LATEST": "0.1.196",
             "CORE_TEST_MODE": "ok",
         })
         self.environment.start()
@@ -66,7 +69,7 @@ class MaterializationTests(unittest.TestCase):
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
 
-    def test_installs_only_reviewed_core_and_preserves_surrounding_dependencies(self):
+    def test_installs_only_latest_core_and_preserves_surrounding_dependencies(self):
         project = self.policy / "tessl.json"
         project.write_text(json.dumps({"dependencies": {"another/retained": {"version": "latest"}}}))
         before = project.read_bytes()
@@ -76,13 +79,13 @@ class MaterializationTests(unittest.TestCase):
         proof = OWNER.materialize(self.policy)
         self.assertEqual(proof, {
             "schema_version": 2, "status": "materialized", "plugin": "jbaruch/nanoclaw-core",
-            "version": "0.1.195",
+            "version": "0.1.196",
         })
         self.assertEqual(project.read_bytes(), before)
         self.assertEqual(sibling.read_text(), "Retained authority")
         call, = self.calls()
         self.assertEqual(call["args"], [
-            "install", "jbaruch/nanoclaw-core@0.1.195", "--yes", "--accept-warnings",
+            "install", "jbaruch/nanoclaw-core", "--yes", "--accept-warnings",
             "--strict", "--agent", "codex",
         ])
         self.assertNotEqual(Path(call["cwd"]), self.policy)
@@ -91,13 +94,13 @@ class MaterializationTests(unittest.TestCase):
         self.assertEqual(authority.read_text(), "Current provider authority\n")
         self.assertEqual(list(self.policy.glob("core-authority-*")), [])
 
-    def test_pin_renewal_needs_no_copied_metadata_or_security_report(self):
+    def test_next_review_context_resolves_a_new_registry_release(self):
         first = OWNER.materialize(self.policy)
         next_context = self.root / "next context"
         next_context.mkdir(mode=0o700)
-        with patch.object(OWNER, "VERSION", "0.1.196"):
-            second = OWNER.materialize(next_context)
-        self.assertEqual((first["version"], second["version"]), ("0.1.195", "0.1.196"))
+        os.environ["CORE_TEST_LATEST"] = "0.1.197"
+        second = OWNER.materialize(next_context)
+        self.assertEqual((first["version"], second["version"]), ("0.1.196", "0.1.197"))
         self.assertEqual(len(self.calls()), 2)
 
     def test_repeated_call_reuses_this_review_context_without_another_install(self):

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Install the reviewed Core authority alone in a private review context.
+"""Install the registry's latest Core authority alone in a private review context.
 
 Usage: materialize-core-authority.py DIRECTORY. The central driver owns this
 private directory and calls before starting the reviewer. Core's installation
 warnings are accepted for this read-only authority context only;
 the helper executes no plugin workflow. Other dependencies never share the
 warning-accepting installer workspace. Repeated calls reuse its genuine tree.
+Each review context resolves `latest` afresh, so a new Core release applies to
+the next review without a pin renewal.
 
 Stdout: schema-2 {status: materialized, plugin, version}. Refusal exits 2 with
-a fixed reason. The native installed manifest supplies the actual version;
-ordinary package releases require no copied fingerprints or security reports.
+a fixed reason. The native installed manifest supplies the resolved version.
 """
 
 import argparse
@@ -22,9 +23,6 @@ import sys
 import tempfile
 
 PLUGIN = "jbaruch/nanoclaw-core"
-# Review this pin monthly and when Core authority rules change. New package
-# releases do not invalidate it; renewal changes this version alone.
-VERSION = "0.1.195"
 
 
 class MaterializationError(RuntimeError):
@@ -50,7 +48,8 @@ def provider_version(provider):
     if not (
         isinstance(manifest, dict)
         and manifest.get("name") == PLUGIN
-        and manifest.get("version") == VERSION
+        and isinstance(manifest.get("version"), str)
+        and manifest["version"]
     ):
         raise MaterializationError("core_provider_identity_unavailable")
     return manifest["version"]
@@ -63,11 +62,11 @@ def materialize(directory):
         with tempfile.TemporaryDirectory(prefix="core-authority-", dir=directory) as temporary:
             install = Path(temporary)
             (install / "tessl.json").write_text(
-                json.dumps({"mode": "managed", "dependencies": {PLUGIN: {"version": VERSION}}})
+                json.dumps({"mode": "managed", "dependencies": {}})
             )
             result = subprocess.run(
                 [
-                    "tessl", "install", f"{PLUGIN}@{VERSION}", "--yes", "--accept-warnings",
+                    "tessl", "install", PLUGIN, "--yes", "--accept-warnings",
                     "--strict", "--agent", "codex",
                 ],
                 cwd=install,

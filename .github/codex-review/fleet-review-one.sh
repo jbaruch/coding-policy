@@ -184,11 +184,13 @@ main() {
 
   if [[ "$need_core" == true ]]; then
     # Install Core in isolation, last so Tessl reconciliation cannot remove it.
-    if ! ( cd "$legacy" && python3 -I "$core_materializer" "$legacy" >/dev/null ); then
+    local core_version
+    if ! core_version=$(cd "$legacy" && python3 -I "$core_materializer" "$legacy" | jq -er '.version | strings'); then
       echo "error: Core authority unavailable for ${full}#${pr} — restore its isolated installation before reviewing" >&2
       exit 1
     fi
-    legacy_roots+="$legacy/.tessl/plugins/jbaruch/nanoclaw-core"$'\n'
+    echo "Core authority: jbaruch/nanoclaw-core ${core_version} (registry latest at review time)" >&2
+    legacy_roots+="$legacy/.tessl/plugins/jbaruch/nanoclaw-core (jbaruch/nanoclaw-core ${core_version}, the registry latest resolved for this review; cite this version for Core)"$'\n'
   fi
   if [[ -n "$legacy_roots" ]]; then
     ln -s "$legacy/.tessl" "$work/.tessl"

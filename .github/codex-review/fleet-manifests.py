@@ -139,7 +139,7 @@ def selection(base: str, head: str) -> dict:
                 continue
             version = record["version"]
             if name == "jbaruch/nanoclaw-core":
-                # The declaration enrolls Core. The materializer owns its pin.
+                # The declaration enrolls Core. The materializer installs the registry latest.
                 spec = name
             elif version == "latest" and name.startswith("jbaruch/"):
                 spec = name

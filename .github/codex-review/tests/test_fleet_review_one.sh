@@ -247,7 +247,9 @@ from pathlib import Path
 import sys
 if os.environ.get("CORE_CONTEXT_LOG"):
     Path(os.environ["CORE_CONTEXT_LOG"]).write_text(str(Path.cwd()) + "\n" + str(Path(sys.argv[1]).resolve()))
-raise SystemExit(int(os.environ.get("CORE_CONTEXT_RC", "0")))
+if os.environ.get("CORE_CONTEXT_RC", "0") != "0":
+    raise SystemExit(int(os.environ["CORE_CONTEXT_RC"]))
+print('{"schema_version":2,"status":"materialized","plugin":"jbaruch/nanoclaw-core","version":"0.1.196"}')
 PYTEST
 
   echo '{}' > "$codexh/auth.json"
@@ -428,7 +430,7 @@ t_core_context_from_trusted_base() {
     commit_fixture "$CODEXH/remote" || exit 2
   local rc=0
   PATH="$BIN:$PATH" GH_TOKEN=tok CENTRAL_DIR="$CENTRAL" CODEX_HOME="$CODEXH" \
-    CORE_CONTEXT_LOG="$CODEXH/core.log" \
+    CORE_CONTEXT_LOG="$CODEXH/core.log" CODEX_PROMPT_LOG="$CODEXH/prompt.txt" \
     CODEX_ARGV_LOG="$CODEXH/codex.log" bash "$SCRIPT" jbaruch repo-a 7 main >/dev/null 2>&1 || rc=$?
   if [[ $rc -eq 0 && -s "$CODEXH/core.log" && -s "$CODEXH/codex.log" ]]; then
     local context_cwd context_arg
@@ -436,6 +438,9 @@ t_core_context_from_trusted_base() {
     context_arg=$(sed -n '2p' "$CODEXH/core.log")
     if [[ "$context_cwd" == "$context_arg" ]]; then ok "trusted-base Core uses the isolated materializer before review";
     else bad "Core materializer used a different workspace"; fi
+    if grep -q 'jbaruch/nanoclaw-core 0.1.196, the registry latest resolved for this review' "$CODEXH/prompt.txt"; then
+      ok "review prompt names the resolved Core version"
+    else bad "review prompt omits the resolved Core version"; fi
   else bad "trusted Core missing or review failed (rc=$rc)"; fi
   rmwarn "$BIN" "$CENTRAL" "$CODEXH"
 }
