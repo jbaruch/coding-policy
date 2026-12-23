@@ -1,3 +1,39 @@
+## 0.10.123 — 2026-12-23
+
+- feat(hooks): restrict the ACR merge guard to shell calls (#992)
+
+## 0.10.122 — 2026-12-23
+
+- chore(ci): pin acr to v0.22.0 (#993)
+
+## 0.10.121 — 2026-12-22
+
+- fix(hooks): run merge-guard directly in the Tessl manifest (#991)
+
+## 0.10.120 — 2026-12-22
+
+- feat(hooks): show session-start statuses to the user (#990)
+
+## 0.10.119 — 2026-12-22
+
+- fix(rules): define ship authorization and report skipped startup checks (#989)
+
+## 0.10.118 — 2026-12-21
+
+- feat(release): single merge path with merge-pr.sh and a merge guard (#988)
+
+## 0.10.117 — 2026-12-21
+
+- fix(release): keep gh stderr out of the poller's checks JSON (#987)
+
+## 0.10.116 — 2026-12-20
+
+- Refresh NanoClaw Core authority to 0.1.195 (#983)
+
+## 0.10.115 — 2026-12-20
+
+- fix(stateful-artifacts): let migrations version runtime-owned table rows (#982)
+
 ## 0.10.114 — 2026-12-17
 
 - docs(rules): turn writing bans into guidelines, add docs rule (#978)

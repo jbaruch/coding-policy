@@ -106,7 +106,7 @@ jobs:
 
       # Register each token with ::add-mask:: BEFORE any PR-controlled agent
       # code runs, so a prompt-injected attempt to print the credential is
-      # redacted as *** in the (public) CI logs (rules/no-secrets.md Logging).
+      # redacted as *** in the (public) CI logs (rules/no-secrets.md).
       - name: Redact the credential from CI logs
         run: bash .github/codex-review/mask-secrets.sh "$HOME/.codex/auth.json"
 

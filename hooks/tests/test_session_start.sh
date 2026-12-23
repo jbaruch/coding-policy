@@ -55,7 +55,7 @@ only_tools() { # <dir> <tool...>
   done
 }
 
-context() { python3 -c 'import json,sys; d=json.loads(sys.stdin.read())["hookSpecificOutput"]; assert d["hookEventName"] == "SessionStart"; print(d["additionalContext"])' <<<"$OUT"; }
+context() { python3 -c 'import json,sys; o=json.loads(sys.stdin.read()); d=o["hookSpecificOutput"]; assert d["hookEventName"] == "SessionStart"; assert o["systemMessage"] == d["additionalContext"]; print(d["additionalContext"])' <<<"$OUT"; }
 
 main() {
   local here

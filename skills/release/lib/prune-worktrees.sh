@@ -1835,7 +1835,7 @@ main() {
 
   # Take both inventories up front: a failure inside a process substitution
   # would not reach the loop, and an empty inventory would read as "nothing
-  # to prune" with exit 0 (rules/file-hygiene.md I/O Conventions). Nothing has
+  # to prune" with exit 0 (rules/file-hygiene.md). Nothing has
   # been decided yet, so an unreadable inventory is a precondition failure.
   local inventory branches
   inventory="${WORKDIR}/inventory"; branches="${WORKDIR}/branches"
@@ -2123,7 +2123,7 @@ PY
   return "$rc"
 }
 
-# Entry-point guard (rules/file-hygiene.md Standalone Scripts).
+# Entry-point guard (rules/file-hygiene.md).
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   main "$@"
 fi
