@@ -14,7 +14,7 @@ See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## How to use
 
-Install with ACR.
+Install with ACR 0.21.0 or later. ACR supports this package for Claude Code, Codex and Cursor. Antigravity, Grok and Copilot's own hook file refuse it, because they cannot limit the merge guard to shell calls.
 
 ```sh
 acr install github:jbaruch/coding-policy@latest
