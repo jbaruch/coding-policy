@@ -105,7 +105,7 @@ main() {
   local pair src tgt
   for pair in "${MANIFEST[@]}"; do
     src="${TEMPLATE_DIR}/${pair%%:*}"
-    [[ -f "$src" ]] || { echo "error: template not found: $src — reinstall jbaruch/coding-policy so the onboard-repo skill ships its templates" >&2; exit 1; }
+    [[ -f "$src" ]] || { echo "error: template not found: $src — reinstall the plugin: run 'tessl install jbaruch/coding-policy' (Tessl) or 'acr install' (ACR)" >&2; exit 1; }
   done
 
   # Refuse symlink targets; in install mode refuse pre-existing template targets.

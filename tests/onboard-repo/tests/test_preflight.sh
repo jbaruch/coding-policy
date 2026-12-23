@@ -225,8 +225,12 @@ install_skill_copy() {
 }
 
 templates_failure_count() {
-  local out
-  out=$(bash "$1" 2>/dev/null) || true
+  local out rc=0
+  out=$(bash "$1" 2>/dev/null) || rc=$?
+  case "$rc" in
+    0|1) ;;
+    *) echo "    FAIL: preflight exited $rc, outside its documented 0/1" >&2; return 1 ;;
+  esac
   jq '[.failures[] | select(.check == "templates-present")] | length' <<<"$out"
 }
 

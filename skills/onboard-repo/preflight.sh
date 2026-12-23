@@ -180,7 +180,7 @@ check_templates_present() {
     [[ -f "$t" ]] || missing+=("$t")
   done
   if [[ ${#missing[@]} -gt 0 ]]; then
-    push_failure "templates-present" "Template(s) not found: ${missing[*]} — reinstall jbaruch/coding-policy so the onboard-repo skill ships its templates"
+    push_failure "templates-present" "Template(s) not found: ${missing[*]} — reinstall the plugin so its templates ship beside this script: run 'tessl install jbaruch/coding-policy' (Tessl) or 'acr install' (ACR)"
   fi
 }
 
