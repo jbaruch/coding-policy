@@ -194,10 +194,24 @@ t_resolve_default_branch_falls_back_to_master() {
   assert_eq "state" "created" "$(jq -r .state <<<"$out")"
 }
 
+# A linked worktree cannot check out the default branch while the main
+# checkout holds it, so the branch must come straight from origin's ref.
+t_install_from_linked_worktree_while_main_held() {
+  local wt; wt="$(pwd)/../linked"
+  git worktree add -q --detach "$wt" || return 1
+  local out
+  out=$(cd "$wt" && "$SCRIPT" 2>/dev/null) || { echo "    FAIL: branch.sh failed in a linked worktree" >&2; return 1; }
+  assert_eq "state" "created" "$(jq -r .state <<<"$out")" || return 1
+  assert_eq "worktree branch" "$INSTALL_BRANCH" "$(git -C "$wt" rev-parse --abbrev-ref HEAD)" || return 1
+  assert_eq "base" "$(git rev-parse origin/main)" "$(git -C "$wt" rev-parse HEAD)" || return 1
+  assert_eq "main checkout" "main" "$(git rev-parse --abbrev-ref HEAD)"
+}
+
 # --- driver ---
 
 echo "== branch.sh tests =="
 run "install: fresh repo creates the install branch from default"  with_repo install_fresh                 t_install_fresh_creates_branch
+run "install: works from a linked worktree while main is held"     with_repo install_linked                t_install_from_linked_worktree_while_main_held
 run "install: re-run is idempotent when already on the branch"     with_repo install_idem                  t_install_idempotent_when_already_on_branch
 run "install: refuses when local branch already exists"            with_repo install_refuse                t_install_refuses_when_local_branch_already_exists
 run "upgrade: fresh repo creates the upgrade branch from default"  with_repo upgrade_fresh                 t_upgrade_fresh_creates_from_default
