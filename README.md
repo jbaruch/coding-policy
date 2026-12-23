@@ -14,7 +14,7 @@ See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## How to use
 
-Install with ACR.
+Install with ACR 0.22.0 or later.
 
 ```sh
 acr install github:jbaruch/coding-policy@latest

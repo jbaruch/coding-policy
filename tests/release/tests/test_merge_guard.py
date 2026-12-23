@@ -64,7 +64,7 @@ class MergeGuardTest(unittest.TestCase):
             self.assertEqual(entry["matcher"], "Bash")
             self.assertIn("skills/release/hooks/merge-guard.py", entry["hooks"][0]["command"])
         manifest = (ROOT / "agent-plugin.yaml").read_text()
-        self.assertIn("event: pre-tool-use\n      path: skills/release/hooks/merge-guard.py", manifest)
+        self.assertIn("event: pre-tool-use\n      tool: shell\n      path: skills/release/hooks/merge-guard.py", manifest)
 
 
 if __name__ == "__main__":
