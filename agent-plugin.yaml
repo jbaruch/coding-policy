@@ -1,6 +1,6 @@
 schemaVersion: 3
 name: jbaruch/coding-policy
-version: 0.10.124
+version: 0.10.125
 description: General-purpose coding policy for AI agents
 source:
   repository: https://github.com/jbaruch/coding-policy

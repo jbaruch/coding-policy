@@ -1,3 +1,7 @@
+## 0.10.125 — 2026-12-23
+
+- Update dependency @openai/codex to v0.180.0 (#969)
+
 ## 0.10.124 — 2026-12-23
 
 - Update dependency @anthropic-ai/claude-code to v2.1.357 (#966)
