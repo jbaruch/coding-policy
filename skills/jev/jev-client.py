@@ -313,11 +313,12 @@ def ask(
     except (ValueError, http.client.HTTPException) as exc:
         raise JevUnavailable(f"TypeSafe gave no usable reply {via} ({type(exc).__name__})") from None
     if status == 401:
-        hint = (
-            f"check that {KEY_ENV} holds a valid key"
-            if key
-            else f"no key was injected; set {KEY_ENV}, or check HTTPS_PROXY and the gateway's vault entry"
-        )
+        if endpoint != ENDPOINT:
+            hint = f"the gateway at {ENDPOINT_ENV} refused it; check that gateway's upstream credential"
+        elif key:
+            hint = f"check that {KEY_ENV} holds a valid key"
+        else:
+            hint = f"no key was injected; set {KEY_ENV}, or check HTTPS_PROXY and the gateway's vault entry"
         raise JevUnavailable(f"TypeSafe refused the request (HTTP 401); {hint}", http_status=status)
     if status != 200:
         reason = f"TypeSafe answered HTTP {status}"
