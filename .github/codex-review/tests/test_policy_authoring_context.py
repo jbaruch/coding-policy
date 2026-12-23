@@ -348,12 +348,12 @@ source: {repository: https://github.com/jbaruch/example}
                 invalid = self.save()
                 self.assertFalse(MODULE.context("jbaruch/example", invalid, base)["eligible"])
                 self.assert_authority_refused(base, invalid, diagnostic)
-        for version in ("2", "null"):
+        for version in ("4", "null"):
             with self.subTest(version=version):
                 self.write("agent-plugin.yaml", manifest.replace("schemaVersion: 1", f"schemaVersion: {version}"))
                 invalid = self.save()
                 self.assertFalse(MODULE.context("jbaruch/example", invalid, base)["eligible"])
-                self.assert_authority_refused(base, invalid, "declare schemaVersion: 1")
+                self.assert_authority_refused(base, invalid, "declare schemaVersion: 1, 2 or 3")
 
     def test_acr_decoder_failures_do_not_select_authority(self):
         base = self.provider()
@@ -386,6 +386,12 @@ artifacts:
         result = MODULE.context("jbaruch/example", base, base)
         self.assertTrue(result["eligible"])
         self.assertEqual(result["rules"], ["rules/acr.md", "rules/common.md", "rules/tessl.md"])
+        manifest = (self.root / "agent-plugin.yaml").read_text()
+        for version in ("2", "3"):
+            with self.subTest(version=version):
+                self.write("agent-plugin.yaml", manifest.replace("schemaVersion: 1", f"schemaVersion: {version}"))
+                current = self.save()
+                self.assertEqual(MODULE.context("jbaruch/example", current, current)["rules"], result["rules"])
 
     def test_conflicting_identities_fail_on_either_ref(self):
         base = self.provider()
@@ -399,9 +405,9 @@ artifacts:
         decoder = os.environ.get("ACR_METADATA_DECODER", "")
 
         # Case 1 (unrelated-providers): base ACR with invalid schemaVersion → not-eligible, warns stderr.
-        self.write("agent-plugin.yaml", "schemaVersion: 2\nname: jbaruch/example\n")
+        self.write("agent-plugin.yaml", "schemaVersion: 4\nname: jbaruch/example\n")
         unrelated = self.save()
-        self.assert_base_disabled(unrelated, "declare schemaVersion: 1", ACR_METADATA_DECODER=decoder)
+        self.assert_base_disabled(unrelated, "declare schemaVersion: 1, 2 or 3", ACR_METADATA_DECODER=decoder)
 
         # Case 2 (no-legacy-name): base plugin.json without a plugin name → not-eligible, warns stderr.
         self.write(".tessl-plugin/plugin.json", '{"rules": []}')

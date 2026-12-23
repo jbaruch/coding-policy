@@ -131,7 +131,7 @@ jobs:
         with:
           repository: jbaruch/agentic-context-registry
           # Review monthly and after ACR release-contract changes; re-pin in a dedicated dependency PR.
-          ref: 0934b5fdea6492d0a30d459f61ab7ee4a15cce5d
+          ref: af24b8f911362621aa00851937dfc63ae9bfe370
           path: .test-dependencies/acr
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0; Renovate

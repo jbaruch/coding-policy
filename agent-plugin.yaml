@@ -1,6 +1,6 @@
-schemaVersion: 1
+schemaVersion: 3
 name: jbaruch/coding-policy
-version: 0.10.121
+version: 0.10.123
 description: General-purpose coding policy for AI agents
 source:
   repository: https://github.com/jbaruch/coding-policy
@@ -167,4 +167,5 @@ artifacts:
       args: [session-end]
     - id: coding-merge-guard
       event: pre-tool-use
+      tool: shell
       path: skills/release/hooks/merge-guard.py
