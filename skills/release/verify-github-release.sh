@@ -187,7 +187,7 @@ main() {
   # that has not finished. Treating that as "not success" would report a
   # failed publish against a run still in flight.
   if [[ -z "$conclusion" || "$conclusion" == "null" ]]; then
-    echo "error: run ${run_id} in ${owner}/${repo} has not reached a terminal state — run 'gh run watch ${run_id}' first, then re-run this check" >&2
+    echo "error: run ${run_id} in ${owner}/${repo} has not reached a terminal state — run 'gh run watch ${run_id} --interval 30' first, then re-run this check" >&2
     exit 2
   fi
   if [[ "$conclusion" != "success" ]]; then

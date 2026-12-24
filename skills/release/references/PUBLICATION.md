@@ -60,7 +60,7 @@ bash "$KS/resolve-publish-run.sh" <owner> <repo> <merge-sha> "<tessl-publish-wor
 Record the emitted `database_id` as `<tessl-run-id>` and watch it:
 
 ```bash
-gh run watch <tessl-run-id>
+gh run watch <tessl-run-id> --interval 30
 ```
 
 **Tag-triggered GitHub tag/asset** — its run carries the pushed tag as `headBranch`. Read the commit the tag points at and record it as `<tag-sha>`:
@@ -79,7 +79,7 @@ bash "$KS/resolve-publish-run.sh" <owner> <repo> <tag-sha> "<tag-publish-workflo
 Record the emitted `database_id` as `<tag-run-id>` and watch it:
 
 ```bash
-gh run watch <tag-run-id>
+gh run watch <tag-run-id> --interval 30
 ```
 
 **Merge-triggered dual publisher** — resolve the workflow with the reviewed merge SHA, `push` event and default-branch ref, using the same command as the Tessl merge-triggered case. It creates `v<version>` itself: the explicit manifest version for an `as-is` publisher, or the published version on the bump commit for an auto-bump publisher. Record that id for both channels, watch it once, and independently verify the Tessl registry/moderation and the exact GitHub tag/assets. The ACR owner receives the triggering source SHA and refuses source outside the fetched default history. A Tessl-only run never substitutes for an ACR publisher run.
@@ -150,7 +150,7 @@ For the first release, if the installed resolver lacks the event argument, run `
 On exit 0, record `database_id` as `<dispatch-run-id>` and watch it. A non-zero exit stops confirmation.
 
 ```bash
-gh run watch --repo <owner>/<repo> --exit-status <dispatch-run-id>
+gh run watch <dispatch-run-id> --repo <owner>/<repo> --exit-status --interval 30
 ```
 
 A successful watch proceeds to the dual-release confirmations with the selected run ID and captured `<source-sha>`. A non-zero watch leaves delivery unconfirmed. Follow partial publication recovery if the publisher fails or observation is interrupted.
@@ -170,7 +170,7 @@ For the first delivery, if an older installed skill shadows the reviewed helper,
 
 Exit 0 returns JSON with `outcome` and `source_commit`. Record `source_commit` as `<release-sha>` for the ACR tag check. `pushed` identifies the verified bookkeeping commit. `noop` identifies the release commit when the publisher explicitly recorded no version bump: the original source, or in the fleet layout a verified CHANGELOG-only stamp on it. A non-zero exit stops confirmation, including when the selected job archive is unavailable. The header of `skills/release/resolve-bookkeeping-stamp.sh` owns the supported publisher layouts and the evidence and exit contract.
 
-coding-policy only: for `pushed`, pass `<owner> <repo> <release-sha> tests.yml main` to `resolve-publish-run.sh` as above. Watch the emitted `database_id` with `gh run watch <id> --repo <owner>/<repo> --exit-status`.
+coding-policy only: for `pushed`, pass `<owner> <repo> <release-sha> tests.yml main` to `resolve-publish-run.sh` as above. Watch the emitted `database_id` with `gh run watch <id> --repo <owner>/<repo> --exit-status --interval 30`.
 
 For `noop`, report that no version bump was pushed and proceed to the channel checks.
 

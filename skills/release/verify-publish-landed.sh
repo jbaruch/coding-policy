@@ -164,7 +164,7 @@ main() {
   # yet, and exits 0. Treat both empty AND "null" as "still in flight"
   # so the conjunction's "conclusion != success" branch can't mis-fire
   # on a pre-terminal run and report "publish failed" against a run
-  # that hasn't actually finished. Callers should `gh run watch <id>`
+  # that hasn't actually finished. Callers should `gh run watch <id> --interval 30`
   # before invoking this script; this guard catches the case where
   # they skipped that step.
   #
@@ -184,7 +184,7 @@ main() {
   conclusion=$(gh run view "$run_id" --json conclusion --jq '.conclusion' 2>"$err_file") \
     || { local err; err=$(cat "$err_file"); echo "error: 'gh run view ${run_id}' failed: ${err} — verify (1) the run ID is correct (cross-check 'gh run list --workflow <publish-workflow-name> --branch main --limit 10'), (2) 'gh auth status' shows you're authenticated against the right host, then re-run; if the run failed at the GitHub side, inspect with 'gh run view ${run_id} --log-failed'" >&2; exit 2; }
   if [[ -z "$conclusion" || "$conclusion" == "null" ]]; then
-    echo "error: 'gh run view ${run_id}' reports no terminal conclusion (got: '${conclusion}') — run is still in flight; run 'gh run watch ${run_id}' first, then re-run this script" >&2
+    echo "error: 'gh run view ${run_id}' reports no terminal conclusion (got: '${conclusion}') — run is still in flight; run 'gh run watch ${run_id} --interval 30' first, then re-run this script" >&2
     exit 2
   fi
 

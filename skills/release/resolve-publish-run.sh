@@ -5,7 +5,7 @@
 # After `gh pr merge` (or a `git push` of a release tag), the publish
 # workflow may take several seconds to be enqueued and visible to
 # `gh run list`. A single immediate lookup can return empty, which would
-# then error `gh run watch <id>` downstream. This script polls the
+# then error `gh run watch <id> --interval 30` downstream. This script polls the
 # listing on a 2s interval up to a 30s budget and emits the matching
 # run's database ID once it appears.
 #
