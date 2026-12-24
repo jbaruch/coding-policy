@@ -69,9 +69,9 @@ Narrow exception for one named resource whose spend the owner explicitly accepte
 ## Review
 
 - Judge each such change against this contract under `rules/review-severity.md`.
-- A reachable path that spends without bound, far beyond the stated load, or past the remaining budget is `[defect]`.
+- A reachable path that spends without bound, far beyond the stated load, or past the remaining budget is `[defect]`, unless Owner-Accepted Uncapped Spend covers that resource and all its conditions hold.
 - Name its trigger, cost driver and volume.
 - Material new recurring cost with no stated estimate, budget comparison or justification is `[policy mismatch]`.
 - A metered provider of unattended software with no runtime signal is `[policy mismatch]`.
-- Recommend the smallest bounded remedy.
+- Recommend the smallest remedy: a bound, or the missing condition for an owner-accepted resource.
 - Unproven savings are `[optional hardening]`.
