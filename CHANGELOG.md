@@ -1,3 +1,7 @@
+## 0.10.134 — 2026-12-24
+
+- feat(jev): allow an owner-ruled gateway upgrade test (#1004)
+
 ## 0.10.133 — 2026-12-24
 
 - feat(operating-cost): allow owner-accepted uncapped spend with a daily signal (#1001)
