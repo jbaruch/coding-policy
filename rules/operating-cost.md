@@ -6,7 +6,7 @@ alwaysApply: true
 
 ## Required Read
 
-- Before designing, documenting or reviewing paid-resource use, or relying on its exception, read `skills/coding-contracts/references/operating-cost.md` in full.
+- Before designing, estimating, documenting or reviewing paid-resource use, or relying on its exception, read `skills/coding-contracts/references/operating-cost.md` in full.
 
 ## Boundary
 

@@ -57,7 +57,7 @@
 Narrow exception for one named resource whose spend the owner explicitly accepted uncapped.
 
 1. The owner's decision is recorded, names the resource, quotes the owner's words accepting no cap, and links to the source.
-2. The resource has a daily spend signal: spend so far, a projection to the end of the budget period, and the top consumers.
+2. The resource has a daily spend signal: spend so far, a projection to the end of the budget period, the date the budget would run out at the current pace, and the top consumers.
 3. The owner configured a monthly budget, and the owner is alerted whenever the projection exceeds it, repeating daily while it does.
 4. Abuse bounds against untrusted callers (rate limits, input size, fan-out of unauthenticated or third-party triggers) still apply.
 
