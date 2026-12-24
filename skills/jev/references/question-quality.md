@@ -105,6 +105,19 @@ An outage is the standard client's `JevUnavailable` with `outage` true: a networ
   - Its tests cover a version that fails, a following week with nothing newer, and the next newer version being checked against the still-served one, plus the move when the served version is dropped.
 - An upgrade needs no per-question replay or pin and leaves standing approvals in force.
 
+### Owner-ruled gateway upgrade test
+
+Narrow exception for a Jev gateway whose repository records the owner's weekly upgrade ruling (jbaruch/coding-policy#1003). It may use recorded answers and a subscription judge under these conditions:
+
+1. Use the serving version's recorded answers to at most 50 recent requests from trusted callers. Keep the sample private and set an expiry. Replay each request to the newest version with only the model changed.
+2. Count each malformed candidate answer as a loss. Judge each disagreement between valid answers once. Compare choice labels or, for `noul`, the sign of `P(yes) - 0.5`.
+3. Use Claude Sonnet via OneCLI on the Claude subscription. Document the fixed, versioned judge prompt as the owner-approved question. The ruling replaces the Jev client, option and standing approval requirements for this judge alone.
+4. Present the original state and question with both answers in random A/B order. Score A or B for the selected version. Ignore a vote of “neither” (both wrong or unsure).
+5. An invalid verdict, provider or judge outage, oversized payload or exhausted budget leaves the run incomplete. Keep both `serving` and `last_tested` unchanged. On completion, mark the candidate tested and switch only if its wins equal or exceed its losses, including zero disagreements.
+6. Bound replay and judging per run. Record both in the gateway's usage journal. Charge judging to subscription quota and exclude upgrade work from the owner-traffic abuse limit.
+
+All other Model Upgrades requirements apply. Every other gateway follows the default check above.
+
 ## Audit
 
 - Existing integrations are audited against these checks, not only new ones
