@@ -41,7 +41,7 @@
 ## Always Watch CI
 
 - After every push, watch the CI run to completion — never assume it will pass
-- Use `gh run watch` or equivalent to monitor the run in real time
+- Use `gh run watch <id> --interval 30` (its 3-second default exhausts the GitHub API quota) or equivalent to monitor the run in real time
 - If CI fails, inspect the logs immediately, fix the issue, and push again
 - A task is not done until CI is green
 - Watch the event, not a stopwatch: bind the watch to the terminal signal it awaits — a run's `conclusion`, a review verdict posted, a moderation `pass` — never to an agent-chosen elapsed time

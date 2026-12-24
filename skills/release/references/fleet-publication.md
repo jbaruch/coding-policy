@@ -189,7 +189,7 @@ snapshot; see the helper docstrings for inputs, outputs and refusal contracts.
 Watch the selected run in its real repository:
 
 ```bash
-gh run watch <central-run-id> --repo jbaruch/coding-policy
+gh run watch <central-run-id> --repo jbaruch/coding-policy --interval 30
 ```
 
 Confirm using the captured baseline and same consumer/source/run identity:

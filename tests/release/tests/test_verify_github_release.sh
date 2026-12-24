@@ -222,7 +222,7 @@ JSON
   stderr=$(cat "$TMPDIR_TEST/err")
   assert_eq "exit code" "2" "$rc" || return 1
   assert_eq "stdout must stay empty" "" "$out" || return 1
-  [[ "$stderr" == *"gh run watch"* ]] || { echo "    FAIL: stderr should point at the watch, got: ${stderr}" >&2; return 1; }
+  [[ "$stderr" == *"gh run watch "*" --interval 30"* ]] || { echo "    FAIL: stderr should point at the watch, got: ${stderr}" >&2; return 1; }
 }
 run "a run still in flight is indeterminate, not a failed publish" test_run_in_flight
 
