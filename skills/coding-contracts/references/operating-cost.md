@@ -52,12 +52,26 @@
 - Never go dark for days, and never treat a hard stop or a higher cap as the fix by itself.
 - A cap or quota error stops the current pass and is reported the same day.
 
+## Owner-Accepted Uncapped Spend
+
+Narrow exception for one named resource whose spend the owner explicitly accepted uncapped.
+
+1. The owner's decision is recorded, names the resource, quotes the owner's words accepting no cap, and links to the source.
+2. The resource has a daily spend signal: spend so far, a projection to the end of the budget period, the date the budget would run out at the current pace, and the top consumers.
+3. The owner configured a monthly budget, and the owner is alerted whenever the projection exceeds it, repeating daily while it does.
+4. Abuse bounds against untrusted callers (rate limits, input size, fan-out of unauthenticated or third-party triggers) still apply.
+
+- Then the cost-growth bound in Design and the pacing in Overrun Response are not required for that resource. Runtime Signal is met by conditions 2 and 3.
+- Know the Cost and Budget and Load still apply.
+- A missing or unquoted decision, a second resource, or a missing signal or alert leaves the rule in force.
+- The decision covers only the named resource, and the owner can revoke it.
+
 ## Review
 
 - Judge each such change against this contract under `rules/review-severity.md`.
-- A reachable path that spends without bound, far beyond the stated load, or past the remaining budget is `[defect]`.
+- A reachable path that spends without bound, far beyond the stated load, or past the remaining budget is `[defect]`, unless Owner-Accepted Uncapped Spend covers that resource and all its conditions hold.
 - Name its trigger, cost driver and volume.
 - Material new recurring cost with no stated estimate, budget comparison or justification is `[policy mismatch]`.
 - A metered provider of unattended software with no runtime signal is `[policy mismatch]`.
-- Recommend the smallest bounded remedy.
+- Recommend the smallest remedy: a bound, or the missing condition for an owner-accepted resource.
 - Unproven savings are `[optional hardening]`.
