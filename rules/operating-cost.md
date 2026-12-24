@@ -16,3 +16,10 @@ alwaysApply: true
 - Choose the cheapest design that meets the requirement.
 - Bound spend that grows with use.
 - In unattended software, warn before a metered budget runs out, and answer a projected overrun by pacing low-value work, never only by stopping or paying more.
+
+## Owner-Accepted Uncapped Spend
+
+- Narrow exception for a resource whose owner explicitly accepted uncapped spend.
+- Applies to the pacing and bounding of that resource's own spend.
+- Preconditions are binding: read `skills/coding-contracts/references/operating-cost.md` Owner-Accepted Uncapped Spend before relying on it.
+- Every other resource and requirement follows the rule.
