@@ -1,3 +1,7 @@
+## 0.10.132 — 2026-12-24
+
+- fix(policy): Make simplicity review question the rule behind machinery (#1000)
+
 ## 0.10.131 — 2026-12-23
 
 - feat(jev): JEV_ENDPOINT and gateway-owned model upgrades (#997)
