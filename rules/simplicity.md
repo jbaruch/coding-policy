@@ -25,7 +25,9 @@ alwaysApply: true
 - Use `rules/review-severity.md` to judge the simplest design that meets the goal.
 - Mark unjustified machinery `[policy mismatch]` with the smallest remedy.
 - Consider deletion or authorized narrowing before safeguards.
-- Keep policy binding until amended.
+- When machinery exists only because a rule, contract or earlier design requires it, name that requirement. Ask whether it is still needed and whether a later owner decision contradicts it.
+- Unless it is clearly still needed, end the finding with an owner question: "Is <requirement> still needed? Here it costs <machinery>."
+- Keep policy binding until amended. A doubted requirement becomes an owner question, never a waiver.
 
 ## Calibration
 
