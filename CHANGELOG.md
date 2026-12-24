@@ -1,3 +1,7 @@
+## 0.10.133 — 2026-12-24
+
+- feat(operating-cost): allow owner-accepted uncapped spend with a daily signal (#1001)
+
 ## 0.10.132 — 2026-12-24
 
 - fix(policy): Make simplicity review question the rule behind machinery (#1000)
