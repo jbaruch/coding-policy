@@ -43,17 +43,36 @@ def output(command, cwd, env, stdin=subprocess.DEVNULL):
     return proc.returncode, body
 
 
+def native_error(body, token):
+    """Return acr's own bounded, credential-free error text, or an empty string."""
+    error = body.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(message, str):
+        return ""
+    if token:
+        message = message.replace(token, "[redacted]")
+    message = re.sub(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+", "[redacted]", message)
+    message = " ".join(re.sub(r"[^\x20-\x7e]", " ", message).split())
+    return message[:300]
+
+
 def materialize(root, env, name, requested):
     project = root / "providers" / name
     project.mkdir(parents=True)
     source = "github:" + name
+    # Anonymous release resolution is limited to 60 requests an hour per shared
+    # runner IP. Give only the install the job's token, which acr reads from GH_TOKEN.
+    token = os.environ.get("GH_TOKEN", "")
     rc, body = output(["acr", "install", f"{source}@{requested}", "--agent", "codex", "--freshness", "none",
-                       "--non-interactive", "--project", str(project), "--json"], project, env)
+                       "--non-interactive", "--project", str(project), "--json"], project,
+                      {**env, "GH_TOKEN": token} if token else env)
     match rc, body:
         case 0, {"ok": True, "result": {"dependencies": [dict() as lock]}}:
             version, commit = lock.get("packageVersion"), lock.get("commit")
         case _:
-            raise Unavailable("check the base request and public package availability")
+            detail = native_error(body, token)
+            raise Unavailable("check the base request and public package availability"
+                              + (f" (acr: {detail})" if detail else ""))
     if (lock.get("source") != source or lock.get("requested") != requested
             or not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit)
             or not isinstance(version, str) or not re.fullmatch(r"[0-9A-Za-z.+-]{1,128}", version)):

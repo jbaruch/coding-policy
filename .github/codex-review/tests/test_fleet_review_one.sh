@@ -115,8 +115,10 @@ import subprocess
 import sys
 
 bin_dir = Path(__file__).parent
-assert not {"GH_TOKEN", "GITHUB_TOKEN", "TESSL_TOKEN", "CODEX_HOME", "CODEX_AUTH_JSON"} & os.environ.keys()
+assert not {"GITHUB_TOKEN", "TESSL_TOKEN", "CODEX_HOME", "CODEX_AUTH_JSON"} & os.environ.keys()
 cmd, *args = sys.argv[1:]
+# Only release resolution gets the job token.
+assert (os.environ.get("GH_TOKEN") == "tok") == (cmd == "install")
 project = Path(args[args.index("--project") + 1])
 assert project.is_absolute() and not (project / ".git").exists()
 assert Path(os.environ["HOME"]).is_relative_to(Path(os.environ["TMPDIR"]))
@@ -128,6 +130,10 @@ if cmd == "install":
         print(spec, file=log)
     refused = bin_dir / "refusal"
     if refused.exists() and source.endswith("coding-policy"):
+        if refused.read_text().startswith("json"):
+            message = "API rate limit exceeded for 1.2.3.4 bearer tok ghs_abc123\n"
+            print(json.dumps({"ok": False, "command": cmd, "error": {"code": "dependency_operation_failed", "message": message}}), file=sys.stderr)
+            sys.exit(1)
         print("installer-output-sentinel", file=sys.stderr)
         sys.exit(int(refused.read_text()))
     if source.endswith("/failed"):
@@ -865,6 +871,13 @@ t_install_refusal_and_posting() {
       bad "mandatory policy refusal with ACR exit $mode must stop (rc=$RC)"
     fi
   done
+  echo json > "$BIN/refusal" || exit 2
+  review_fixture main
+  if [[ "$RC" -ne 0 && ! -e "$CODEXH/prompt" ]] &&
+      grep -qF 'acr: API rate limit exceeded for 1.2.3.4 bearer [redacted] [redacted]' "$CODEXH/stderr" &&
+      ! grep -qE 'tok( |$)|ghs_abc123' "$CODEXH/stderr"; then
+    ok "mandatory policy refusal reports acr's redacted error"
+  else bad "acr's structured error must reach the failure message, redacted (rc=$RC)"; fi
   rm "$BIN/refusal" && touch "$BIN/missing-rules" || exit 2
   review_fixture main
   if [[ "$RC" -ne 0 && ! -e "$CODEXH/prompt" && ! -e "$CODEXH/posted.jsonl" ]] &&
