@@ -13,10 +13,12 @@ Once these conditions hold, merge under `rules/ship-on-green.md`. Do not ask for
 
 ```bash
 KS=.tessl/plugins/jbaruch/coding-policy/skills/release/; [ -d "$KS" ] || KS="$HOME/$KS"; [ -d "$KS" ] || case "$(git config --get remote.origin.url)" in git@github.com:jbaruch/coding-policy|git@github.com:jbaruch/coding-policy.git|https://github.com/jbaruch/coding-policy|https://github.com/jbaruch/coding-policy.git|ssh://git@github.com/jbaruch/coding-policy|ssh://git@github.com/jbaruch/coding-policy.git) KS=skills/release/ ;; *) echo "coding-policy skill not found: run tessl install jbaruch/coding-policy" >&2; exit 1 ;; esac
-bash "$KS/merge-pr.sh" <owner> <repo> <pr-number> <step-5-snapshot-file> [--delete-branch]
+bash "$KS/merge-pr.sh" <owner> <repo> <pr-number> <step-5-snapshot-file> [--delete-branch] [--owner-override]
 ```
 
-The script re-runs the issue-declaration check and the Step 5 watch. It refuses when the fresh snapshot's head, review bodies or inline comments differ from the file's, then merges with `--match-head-commit` on the file's head. It prints one JSON object: `{"merged": true, ...}`, or `{"merged": false, "gate", "result"}` with exit 1 when a gate refuses, naming the gate (`closing_issues`, `reviews`, `head` or `feedback`). A refusal returns you to the release step the gate names. Exit 2 is a usage, setup or tool failure; fix the reported cause and re-run. See the script header for its contract.
+The script re-runs the issue-declaration check and the Step 5 watch. It refuses when the fresh snapshot's head, review bodies or inline comments differ from the file's, then merges with `--match-head-commit` on the file's head. It prints one JSON object: `{"merged": true, ...}`, or `{"merged": false, "gate", "result"}` with exit 1 when a gate refuses, naming the gate (`closing_issues`, `reviews`, `override`, `head` or `feedback`). A refusal returns you to the release step the gate names. Exit 2 is a usage, setup or tool failure; fix the reported cause and re-run. See the script header for its contract.
+
+**Owner Override.** When Step 5 returned `changes_requested` and the owner decided to merge over the policy review's finding, read `skills/release/references/ci-safety-carve-outs.md` Owner Override Carve-Out first. Post its record comment on the PR, ending with `<!-- owner-override <head-sha> -->` for the snapshot's head, then add `--owner-override` to the merge command. The script refuses with gate `override` unless only the policy review blocks, CI passes, the quality review approves or comments, and the record is on that head. Name the override in the delivery summary.
 
 **Settle legacy review gates when present.** Ordinary policy App approvals supersede that App's earlier requests natively. Run the compatibility helper only for a legacy gate:
 
