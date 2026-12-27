@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Discover and run every module's unit-test suite, in one pass.
+# Discover and run every module's unit-test suite, in parallel across the granted CPUs.
 #
 # rules/testing-standards.md mandates that every module ship tests, but
 # nothing executed them: the publish pipeline ran lint + skill-review +
@@ -10,7 +10,7 @@
 #
 # Discovers <base>/**/tests/test_*.sh and <base>/**/tests/test_*.py, and
 # runs each in its own process (`bash file` / `python3 file`) so one suite's
-# `set`/`cd`/traps/interpreter state can't leak into the next. Discovery
+# `set`/`cd`/traps/interpreter state can't leak into another. Discovery
 # covers BOTH languages deliberately: a `.sh`-only
 # glob silently orphaned every Python suite in the repo — they looked
 # covered while never executing in CI, including one wired into the publish
@@ -67,6 +67,20 @@ json_str() {
 }
 
 XDG_RUN_HOME=""
+
+# CPUs this runner grants: the cgroup v2 CPU quota when one is set (a
+# CPU-capped container still reports the host's cores to nproc), else the
+# online CPU count.
+granted_cpus() {
+  local quota period cpus
+  cpus="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)"
+  if read -r quota period 2>/dev/null </sys/fs/cgroup/cpu.max && [[ "$quota" =~ ^[0-9]+$ && "$period" =~ ^[0-9]+$ ]] && (( period > 0 )); then
+    local q=$(( (quota + period - 1) / period ))
+    (( q < cpus )) && cpus=$q
+  fi
+  (( cpus >= 1 )) || cpus=1
+  echo "$cpus"
+}
 
 remove_xdg_run_home() {
   if [[ -n "$XDG_RUN_HOME" ]] && ! rm -rf "$XDG_RUN_HOME"; then
@@ -144,20 +158,10 @@ main() {
   fi
   trap remove_xdg_run_home EXIT
 
-  echo "Running ${#suites[@]} test suite(s):" >&2
-  echo "" >&2
-
-  local failed=() interp n=0
+  # Resolve every interpreter before launching anything, so a setup error
+  # never leaves suites running in the background.
+  local interps=() interp
   for s in "${suites[@]}"; do
-    echo "▶ $s" >&2
-    n=$((n + 1))
-    if ! mkdir -p "$XDG_RUN_HOME/$n/state" "$XDG_RUN_HOME/$n/config"; then
-      echo "run-tests: could not create the XDG home for ${s} under ${XDG_RUN_HOME}/${n}; check TMPDIR" >&2
-      printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "mkdir of a per-suite XDG home failed")"
-      return 2
-    fi
-    export XDG_STATE_HOME="$XDG_RUN_HOME/$n/state" XDG_CONFIG_HOME="$XDG_RUN_HOME/$n/config"
-
     # Discovery yields only .sh and .py suites.
     if [[ "$s" == *.sh ]]; then
       interp="$SH_BIN"
@@ -172,8 +176,46 @@ main() {
         "$(json_str "cannot run ${s}: interpreter missing or unknown suite type")"
       return 2
     fi
+    interps+=("$interp")
+  done
 
-    if "$interp" "$s" >&2; then
+  local jobs
+  jobs="$(granted_cpus)"
+  echo "Running ${#suites[@]} test suite(s), ${jobs} at a time:" >&2
+  echo "" >&2
+
+  # Suites run in parallel, each in its own process and XDG home, with its
+  # output buffered to a log and replayed in discovery order below.
+  local n running=0 dir
+  for n in "${!suites[@]}"; do
+    dir="$XDG_RUN_HOME/$n"
+    if ! mkdir -p "$dir/state" "$dir/config"; then
+      echo "run-tests: could not create the XDG home for ${suites[$n]} under ${dir}; check TMPDIR" >&2
+      wait
+      printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "mkdir of a per-suite XDG home failed")"
+      return 2
+    fi
+    if (( running >= jobs )); then
+      wait -n || true
+      running=$((running - 1))
+    fi
+    (
+      export XDG_STATE_HOME="$dir/state" XDG_CONFIG_HOME="$dir/config"
+      rc=0
+      "${interps[$n]}" "${suites[$n]}" >"$dir/log" 2>&1 || rc=$?
+      echo "$rc" >"$dir/rc"
+    ) &
+    running=$((running + 1))
+  done
+  wait
+
+  local failed=()
+  for n in "${!suites[@]}"; do
+    s="${suites[$n]}"
+    dir="$XDG_RUN_HOME/$n"
+    echo "▶ $s" >&2
+    cat "$dir/log" >&2 2>/dev/null || true
+    if [[ "$(cat "$dir/rc" 2>/dev/null)" == 0 ]]; then
       echo "  ✓ $s" >&2
     else
       echo "  ✗ $s" >&2
