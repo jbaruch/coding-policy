@@ -19,6 +19,13 @@
 - Preconditions are binding: read `skills/release/references/ci-safety-carve-outs.md` Superseded-Bot-Review Dismissal Carve-Out before relying on it
 - Every other dismissal still gates
 
+## Owner Override Carve-Out
+
+- Narrow exception for merging over the policy review's `CHANGES_REQUESTED` when the repository owner explicitly decides to
+- Applies only to the policy review's blockers on an owner-owned repository, with CI passing and the quality review approving or commenting
+- Preconditions are binding: read `skills/release/references/ci-safety-carve-outs.md` Owner Override Carve-Out before relying on it
+- Every other blocker still gates
+
 ## Publish-Pipeline Loop-Prevention Carve-Out
 
 - Narrow exception for the publish workflow's own bookkeeping commit to the protected branch
