@@ -11,7 +11,8 @@
 # Existing gh authentication needs Actions: read for private-repository coverage.
 # Association refusal: an empty native PR-association array on a same-head run
 # stops the snapshot, including fork runs. Repository/branch names never replace
-# that binding. Use the authorized adopt-fork-pr workflow when appropriate, then
+# that binding; they only drop same-commit runs of another head ref (a folded
+# stack's base branches), which never cover this PR. Use the authorized adopt-fork-pr workflow when appropriate, then
 # recheck actual native association; adoption alone supplies no coverage proof.
 
 set -euo pipefail
@@ -143,19 +144,23 @@ toplevel_comments_by() {
 # mergeable}.
 fetch_merge_state() {
   local owner="$1" repo="$2" pr="$3"
-  gh pr view "$pr" --repo "${owner}/${repo}" --json mergeStateStatus,mergeable,headRefOid \
-    | jq -c '{status: .mergeStateStatus, mergeable: .mergeable, head_sha: .headRefOid}'
+  gh pr view "$pr" --repo "${owner}/${repo}" --json mergeStateStatus,mergeable,headRefOid,headRefName,headRepository,headRepositoryOwner \
+    | jq -c '{status: .mergeStateStatus, mergeable: .mergeable, head_sha: .headRefOid,
+        head_ref: (if (.headRefName | type) == "string" and (.headRepositoryOwner.login | type) == "string"
+            and (.headRepository.name | type) == "string"
+          then {branch: .headRefName, repository: (.headRepositoryOwner.login + "/" + .headRepository.name)}
+          else null end)}'
 }
 
 # Actions listing reports each run's current attempt even while its checks are
 # temporarily absent from the PR rollup. This is a veto, not discovery of every
 # workflow that ought to exist. Private repositories require Actions read access.
 fetch_actions_ci() {
-  local owner="$1" repo="$2" pr="$3" head="$4" pages
+  local owner="$1" repo="$2" pr="$3" head="$4" head_ref="${5:-null}" pages
   pages=$(gh api --paginate "repos/${owner}/${repo}/actions/runs?event=pull_request&head_sha=${head}&per_page=100") \
     || { echo "error: cannot read associated Actions runs — authenticate gh with existing Actions: read access to ${owner}/${repo}, then retry; unavailable coverage is not no CI" >&2; return 1; }
   printf '%s' "$pages" | jq -se \
-    --arg repository "${owner}/${repo}" --argjson pr "$pr" --arg head "$head" '
+    --arg repository "${owner}/${repo}" --argjson pr "$pr" --arg head "$head" --argjson head_ref "$head_ref" '
     def integer: type == "number" and . >= 0 and . == floor;
     def positive: integer and . > 0;
     def require($condition; $message):
@@ -173,8 +178,16 @@ fetch_actions_ci() {
         and (.repository.full_name | type == "string")
         and (.pull_requests | type == "array")); "invalid Actions association metadata")
     | require(($all | map(.id) | unique | length) == ($all | length); "duplicate Actions run")
-    | [$all[] | select(.event == "pull_request" and .head_sha == $head
-        and (.repository.full_name | ascii_downcase) == ($repository | ascii_downcase))] as $same_head
+    # A run that names another head branch or repository is a different ref
+    # sharing this commit. Runs that name neither stay, so unknown refs gate.
+    | def other_ref: $head_ref != null
+        and (.head_branch | type) == "string"
+        and (.head_repository.full_name | type) == "string"
+        and (.head_branch != $head_ref.branch
+          or (.head_repository.full_name | ascii_downcase) != ($head_ref.repository | ascii_downcase));
+      [$all[] | select(.event == "pull_request" and .head_sha == $head
+        and (.repository.full_name | ascii_downcase) == ($repository | ascii_downcase)
+        and (other_ref | not))] as $same_head
     | require(all($same_head[]; (.pull_requests | length) > 0);
         "unresolved native PR association, including fork runs: use authorized adopt-fork-pr when appropriate, then verify native association; adoption alone is not proof")
     | require(all($same_head[].pull_requests[] | select(.number == $pr);
@@ -262,7 +275,7 @@ main() {
 
   local merge_state
   merge_state=$(fetch_merge_state "$owner" "$repo" "$pr_number") \
-    || { echo "error: failed to fetch merge state for ${owner}/${repo}#${pr_number} — run 'gh auth status' to verify auth, then retry 'gh pr view ${pr_number} --repo ${owner}/${repo} --json mergeStateStatus,mergeable,headRefOid' to inspect the failing call directly" >&2; exit 1; }
+    || { echo "error: failed to fetch merge state for ${owner}/${repo}#${pr_number} — run 'gh auth status' to verify auth, then retry 'gh pr view ${pr_number} --repo ${owner}/${repo} --json mergeStateStatus,mergeable,headRefOid,headRefName,headRepository,headRepositoryOwner' to inspect the failing call directly" >&2; exit 1; }
 
   # Head SHA binds every review verdict to the commit it reviewed. Refuse to
   # proceed without it: an empty head would mark every real review stale and
@@ -275,7 +288,8 @@ main() {
   fi
 
   local actions_ci
-  actions_ci=$(fetch_actions_ci "$owner" "$repo" "$pr_number" "$head_sha") || exit 1
+  actions_ci=$(fetch_actions_ci "$owner" "$repo" "$pr_number" "$head_sha" \
+    "$(printf '%s' "$merge_state" | jq -c '.head_ref')") || exit 1
   case "$(printf '%s' "$actions_ci" | jq -r '.status')" in
     failure) ci_status=failure ;;
     pending) [[ "$ci_status" == failure ]] || ci_status=pending ;;
