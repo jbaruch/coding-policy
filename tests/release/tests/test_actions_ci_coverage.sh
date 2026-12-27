@@ -160,7 +160,7 @@ complete_pages_preserve_later_pending_workflow() {
   expect_watch pending_at_budget 1
 }
 fork_association_is_an_intentional_actionable_refusal() {
-  local RUNS repository out rc
+  local RUNS repository out rc PR_HEAD_REPO=demo/repo
   # GitHub can omit native PR association for fork runs. Even successful CI,
   # a matching branch or a later same-repo adoption cannot replace that proof.
   for repository in example/fork demo/repo; do
