@@ -179,14 +179,22 @@ main() {
     interps+=("$interp")
   done
 
-  local jobs
-  jobs="$(granted_cpus)"
+  # RUN_TESTS_JOBS overrides the slot count so the runner's own test can
+  # force concurrency on a one-CPU host.
+  local jobs="${RUN_TESTS_JOBS:-}"
+  if [[ -z "$jobs" ]]; then
+    jobs="$(granted_cpus)"
+  elif [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
+    echo "run-tests: RUN_TESTS_JOBS must be a positive integer, got '${jobs}'" >&2
+    printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "RUN_TESTS_JOBS is not a positive integer")"
+    return 2
+  fi
   echo "Running ${#suites[@]} test suite(s), ${jobs} at a time:" >&2
   echo "" >&2
 
   # Suites run in parallel, each in its own process and XDG home, with its
   # output buffered to a log and replayed in discovery order below.
-  local n running=0 dir
+  local n dir pids=()
   for n in "${!suites[@]}"; do
     dir="$XDG_RUN_HOME/$n"
     if ! mkdir -p "$dir/state" "$dir/config"; then
@@ -195,13 +203,12 @@ main() {
       printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "mkdir of a per-suite XDG home failed")"
       return 2
     fi
-    if (( running >= jobs )); then
-      # A suite's own failure is recorded in its rc file; a nonzero status
-      # here means the runner could not record it, which the replay reports.
-      if ! wait -n; then
-        echo "run-tests: a suite's runner could not record its result; see the setup error below" >&2
-      fi
-      running=$((running - 1))
+    # Free a slot by waiting for the oldest running suite (`wait -n` needs
+    # Bash 4.3; stock macOS ships 3.2). A suite's own failure is recorded in
+    # its rc file; a nonzero status here means the runner could not record
+    # it, which the replay reports.
+    if (( n >= jobs )) && ! wait "${pids[n - jobs]}"; then
+      echo "run-tests: a suite's runner could not record its result; see the setup error below" >&2
     fi
     (
       export XDG_STATE_HOME="$dir/state" XDG_CONFIG_HOME="$dir/config"
@@ -209,7 +216,7 @@ main() {
       "${interps[$n]}" "${suites[$n]}" >"$dir/log" 2>&1 || rc=$?
       echo "$rc" >"$dir/rc"
     ) &
-    running=$((running + 1))
+    pids+=("$!")
   done
   wait
 
