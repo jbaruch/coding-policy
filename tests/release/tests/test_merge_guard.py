@@ -61,6 +61,7 @@ class MergeGuardTest(unittest.TestCase):
                         'echo "a\n$(gh pr merge 5)"',
                         "cat <<EOF\nx\n$(gh pr merge 5)\nEOF",
                         "cat <<EOF\n`gh pr merge 5`\nEOF",
+                        "cat <<EOF\n$(printf ')' >/dev/null; gh pr merge 5)\nEOF",
                         "echo it\\'s done; gh pr merge 5",
                         "# don't wait\ngh pr merge 5"):
             with self.subTest(command=command):
