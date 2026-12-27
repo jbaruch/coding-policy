@@ -1,3 +1,7 @@
+## 0.10.138 — 2026-12-27
+
+- feat(testing-standards): require parallel suites sized to the runner (#1012)
+
 ## 0.10.137 — 2026-12-27
 
 - feat(tests): run suites in parallel at the granted CPU count (#1013)
