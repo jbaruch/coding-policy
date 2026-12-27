@@ -1,3 +1,7 @@
+## 0.10.137 — 2026-12-27
+
+- feat(tests): run suites in parallel at the granted CPU count (#1013)
+
 ## 0.10.136 — 2026-12-27
 
 - feat(release): Let an owner decision merge over a policy-only block (#1010)

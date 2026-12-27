@@ -75,6 +75,41 @@ else
 fi
 rm -rf "$base"
 
+# --- parallel: the first suite cannot finish until the second has run, so
+# the second always completes first; output is still replayed in discovery
+# order and the first suite's failure is still reported. A FIFO forces that
+# order with no timer: opening it blocks until both suites meet. A serial
+# runner deadlocks here, which the CI job timeout surfaces. ---
+make_base
+mkdir -p "$base/skills/afirst/tests" "$base/skills/bsecond/tests" || die "cannot create suite dirs"
+mkfifo "$base/handshake" || die "mkfifo failed"
+printf '#!/usr/bin/env bash\nset -euo pipefail\nread -r _ <"%s"\necho first-output\nexit 1\n' "$base/handshake" > "$base/skills/afirst/tests/test_afirst.sh" || die "cannot write first suite"
+printf '#!/usr/bin/env bash\nset -euo pipefail\necho second-output\necho go >"%s"\n' "$base/handshake" > "$base/skills/bsecond/tests/test_bsecond.sh" || die "cannot write second suite"
+errf="$(scratch_file)"
+OUT="$(RUN_TESTS_JOBS=2 "$RUNNER" "$base" 2>"$errf")"; CODE=$?
+ERR="$(cat "$errf")"; rm -f "$errf"
+order="$(grep -oE 'first-output|second-output' <<<"$ERR" | tr '\n' ' ')"
+if [[ "$CODE" == 1 ]] && [[ "$order" == "first-output second-output " ]] \
+  && [[ "$(jq -r '.failures[0]' <<<"$OUT")" == */test_afirst.sh ]] \
+  && [[ "$(jq -r .passed <<<"$OUT")" == 1 ]]; then
+  pass "parallel run -> output in discovery order, first suite's failure reported"
+else
+  fail "parallel order: code=$CODE order=$order out=$OUT"
+fi
+rm -rf "$base"
+
+# --- RUN_TESTS_JOBS not a positive integer -> exit 2, JSON error ---
+make_base; add_suite "$base" alpha 0
+errf="$(scratch_file)"
+OUT="$(RUN_TESTS_JOBS=0 "$RUNNER" "$base" 2>"$errf")"; CODE=$?
+rm -f "$errf"
+if [[ "$CODE" == 2 ]] && [[ "$(jq -r .error <<<"$OUT")" == *RUN_TESTS_JOBS* ]]; then
+  pass "RUN_TESTS_JOBS=0 -> exit 2, JSON error"
+else
+  fail "bad RUN_TESTS_JOBS: code=$CODE out=$OUT"
+fi
+rm -rf "$base"
+
 # --- one suite fails -> exit 1, JSON names it in failures ---
 make_base; add_suite "$base" alpha 0; add_suite "$base" doomed 1
 invoke "$base"
