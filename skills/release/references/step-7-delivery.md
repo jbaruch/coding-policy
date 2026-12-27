@@ -1,8 +1,8 @@
 ## Step 7 — Merge + Cleanup
 
 Merge only when:
-- Step 5 returned `.watch.result` as `ready`; use that step's script-contract reference for its meaning, AND
-- Every `review_bodies[].body` in the returned snapshot has been read in full, from every author, page and review state, and any blocking finding has been addressed per Step 6, AND
+- Step 5 returned `.watch.result` as `ready`; use that step's script-contract reference for its meaning. Under the Owner Override below, `changes_requested` with every carve-out precondition met counts instead, AND
+- Every `review_bodies[].body` in the returned snapshot has been read in full, from every author, page and review state, and any blocking finding has been addressed per Step 6, where an Owner Override addresses the findings it names, AND
 - Every `inline_comment_bodies[].body` in Step 5's snapshot has been read in full and any blocking finding has been addressed per Step 6. Ordinary advisory acknowledgments and thread resolution are outside the merge predicate.
 
 A `COMMENTED` review never gates the merge on its state alone — but its body must be read before merge, zero inline comments included. Every inline comment must also be read. Advisory findings (either reviewer's `## Advisory findings` section) do not block the merge or require thread closure. Only a blocking finding gates.
