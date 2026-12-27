@@ -8,7 +8,7 @@
 # Approach: source the script (its main() guard prevents auto-run when
 # sourced) and override `gh` with a shell function that returns
 # fixture JSON for the two surfaces poll-pr-reviews.sh calls —
-# `gh pr checks` and `gh pr view --json mergeStateStatus,mergeable` —
+# `gh pr checks` and `gh pr view --json` (merge state, head SHA and head ref) —
 # plus the two `gh api` surfaces for reviews/comments. jq runs locally
 # so the script's filter logic is exercised, not duplicated in the test.
 #
@@ -71,7 +71,7 @@ gh() {
       shift 2
       case "$subcmd" in
         view)
-          # Contract: `gh pr view <N> --repo <o/r> --json mergeStateStatus,mergeable`.
+          # Contract: `gh pr view <N> --repo <o/r> --json mergeStateStatus,mergeable,headRefOid,headRefName,headRepository,headRepositoryOwner`.
           # Validate the --json args explicitly so a regression that drops --json
           # or asks for the wrong fields surfaces as a loud mock failure rather
           # than passing silently against a permissive stub.
