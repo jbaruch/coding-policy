@@ -1,3 +1,7 @@
+## 0.10.139 — 2026-12-27
+
+- fix(release): ignore same-commit runs of other head refs in the poller (#1014)
+
 ## 0.10.138 — 2026-12-27
 
 - feat(testing-standards): require parallel suites sized to the runner (#1012)
