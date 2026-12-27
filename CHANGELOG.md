@@ -1,3 +1,7 @@
+## 0.10.136 — 2026-12-27
+
+- feat(release): Let an owner decision merge over a policy-only block (#1010)
+
 ## 0.10.135 — 2026-12-27
 
 - fix(release): watch runs with gh run watch --interval 30 (#1006)
