@@ -77,14 +77,14 @@ rm -rf "$base"
 
 # --- parallel: the first suite cannot finish until the second has run, so
 # the second always completes first; output is still replayed in discovery
-# order and the first suite's failure is still reported. The order comes
-# from a handshake file the second suite creates, not from timing; a serial
-# runner gives up after the bounded wait instead of hanging. ---
+# order and the first suite's failure is still reported. A FIFO forces that
+# order with no timer: opening it blocks until both suites meet. A serial
+# runner deadlocks here, which the CI job timeout surfaces. ---
 make_base
 mkdir -p "$base/skills/afirst/tests" "$base/skills/bsecond/tests" || die "cannot create suite dirs"
-# shellcheck disable=SC2016 # $(seq ...) is code for the generated suite, not for here
-printf '#!/usr/bin/env bash\nfor _ in $(seq 600); do [[ -e "%s" ]] && break; sleep 0.05; done\n[[ -e "%s" ]] || exit 3\necho first-output\nexit 1\n' "$base/handshake" "$base/handshake" > "$base/skills/afirst/tests/test_afirst.sh" || die "cannot write first suite"
-printf '#!/usr/bin/env bash\necho second-output\n: >"%s"\n' "$base/handshake" > "$base/skills/bsecond/tests/test_bsecond.sh" || die "cannot write second suite"
+mkfifo "$base/handshake" || die "mkfifo failed"
+printf '#!/usr/bin/env bash\nread -r _ <"%s"\necho first-output\nexit 1\n' "$base/handshake" > "$base/skills/afirst/tests/test_afirst.sh" || die "cannot write first suite"
+printf '#!/usr/bin/env bash\necho second-output\necho go >"%s"\n' "$base/handshake" > "$base/skills/bsecond/tests/test_bsecond.sh" || die "cannot write second suite"
 errf="$(scratch_file)"
 OUT="$(RUN_TESTS_JOBS=2 "$RUNNER" "$base" 2>"$errf")"; CODE=$?
 ERR="$(cat "$errf")"; rm -f "$errf"
