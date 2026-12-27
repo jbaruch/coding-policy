@@ -83,8 +83,8 @@ rm -rf "$base"
 make_base
 mkdir -p "$base/skills/afirst/tests" "$base/skills/bsecond/tests" || die "cannot create suite dirs"
 mkfifo "$base/handshake" || die "mkfifo failed"
-printf '#!/usr/bin/env bash\nread -r _ <"%s"\necho first-output\nexit 1\n' "$base/handshake" > "$base/skills/afirst/tests/test_afirst.sh" || die "cannot write first suite"
-printf '#!/usr/bin/env bash\necho second-output\necho go >"%s"\n' "$base/handshake" > "$base/skills/bsecond/tests/test_bsecond.sh" || die "cannot write second suite"
+printf '#!/usr/bin/env bash\nset -euo pipefail\nread -r _ <"%s"\necho first-output\nexit 1\n' "$base/handshake" > "$base/skills/afirst/tests/test_afirst.sh" || die "cannot write first suite"
+printf '#!/usr/bin/env bash\nset -euo pipefail\necho second-output\necho go >"%s"\n' "$base/handshake" > "$base/skills/bsecond/tests/test_bsecond.sh" || die "cannot write second suite"
 errf="$(scratch_file)"
 OUT="$(RUN_TESTS_JOBS=2 "$RUNNER" "$base" 2>"$errf")"; CODE=$?
 ERR="$(cat "$errf")"; rm -f "$errf"
