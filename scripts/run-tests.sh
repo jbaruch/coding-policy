@@ -196,7 +196,11 @@ main() {
       return 2
     fi
     if (( running >= jobs )); then
-      wait -n || true
+      # A suite's own failure is recorded in its rc file; a nonzero status
+      # here means the runner could not record it, which the replay reports.
+      if ! wait -n; then
+        echo "run-tests: a suite's runner could not record its result; see the setup error below" >&2
+      fi
       running=$((running - 1))
     fi
     (
@@ -209,13 +213,18 @@ main() {
   done
   wait
 
-  local failed=()
+  local failed=() rc
   for n in "${!suites[@]}"; do
     s="${suites[$n]}"
     dir="$XDG_RUN_HOME/$n"
     echo "▶ $s" >&2
-    cat "$dir/log" >&2 2>/dev/null || true
-    if [[ "$(cat "$dir/rc" 2>/dev/null)" == 0 ]]; then
+    rc=""
+    if ! cat "$dir/log" >&2 || ! rc="$(<"$dir/rc")" || [[ ! "$rc" =~ ^[0-9]+$ ]]; then
+      echo "run-tests: no readable log or result for ${s} under ${dir}; check TMPDIR space and permissions" >&2
+      printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "could not read the log or result of ${s}")"
+      return 2
+    fi
+    if [[ "$rc" == 0 ]]; then
       echo "  ✓ $s" >&2
     else
       echo "  ✗ $s" >&2

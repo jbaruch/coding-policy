@@ -75,6 +75,23 @@ else
 fi
 rm -rf "$base"
 
+# --- parallel: a slow failing suite and a fast passing one -> replayed in
+# discovery order, the failure still reported ---
+make_base
+mkdir -p "$base/skills/aslow/tests" "$base/skills/bfast/tests" || die "cannot create suite dirs"
+printf '#!/usr/bin/env bash\nsleep 1\necho slow-output\nexit 1\n' > "$base/skills/aslow/tests/test_aslow.sh" || die "cannot write slow suite"
+printf '#!/usr/bin/env bash\necho fast-output\nexit 0\n' > "$base/skills/bfast/tests/test_bfast.sh" || die "cannot write fast suite"
+invoke "$base"
+order="$(grep -oE 'slow-output|fast-output' <<<"$ERR" | tr '\n' ' ')"
+if [[ "$CODE" == 1 ]] && [[ "$order" == "slow-output fast-output " ]] \
+  && [[ "$(jq -r '.failures[0]' <<<"$OUT")" == */test_aslow.sh ]] \
+  && [[ "$(jq -r .passed <<<"$OUT")" == 1 ]]; then
+  pass "parallel run -> output in discovery order, slow failure reported"
+else
+  fail "parallel order: code=$CODE order=$order out=$OUT"
+fi
+rm -rf "$base"
+
 # --- one suite fails -> exit 1, JSON names it in failures ---
 make_base; add_suite "$base" alpha 0; add_suite "$base" doomed 1
 invoke "$base"
