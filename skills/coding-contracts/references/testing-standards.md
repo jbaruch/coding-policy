@@ -125,4 +125,12 @@
 
 - Each test must run independently — no shared mutable state between tests
 - Test order must not matter
+- Tests must be parallel-safe: no fixed ports, shared temp paths, shared databases or process-global state; take a free port (bind port 0), a per-test temp directory and per-test resources
 - Clean up after yourself: temporary files, database state, mock patches
+
+## Parallelism
+
+- Run the suite in parallel across the CPUs its CI runner grants, for example `pytest -n <cpus>` with pytest-xdist, `node --test --test-concurrency=<cpus>` or `go test -p <cpus>`
+- Take the worker count from the runner's CPU quota (its cgroup limit or declared runner size), never the host's core count; inside a CPU-capped container auto-detection such as `pytest -n auto` reads the host's cores
+- Declare the parallel runner plugin as a dev dependency under `rules/dependency-management.md`
+- A suite or test kept serial states its reason next to the setting, such as an external resource that cannot be isolated per worker
