@@ -179,16 +179,8 @@ main() {
     interps+=("$interp")
   done
 
-  # RUN_TESTS_JOBS overrides the slot count so the runner's own test can
-  # force concurrency on a one-CPU host.
-  local jobs="${RUN_TESTS_JOBS:-}"
-  if [[ -z "$jobs" ]]; then
-    jobs="$(granted_cpus)"
-  elif [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
-    echo "run-tests: RUN_TESTS_JOBS must be a positive integer, got '${jobs}'" >&2
-    printf '{"suites":0,"passed":0,"failed":0,"failures":[],"error":%s}\n' "$(json_str "RUN_TESTS_JOBS is not a positive integer")"
-    return 2
-  fi
+  local jobs
+  jobs="$(granted_cpus)"
   echo "Running ${#suites[@]} test suite(s), ${jobs} at a time:" >&2
   echo "" >&2
 
@@ -262,4 +254,6 @@ main() {
   [[ ${#failed[@]} -eq 0 ]]
 }
 
-[[ "${BASH_SOURCE[0]}" == "${0}" ]] && main "$@"
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  main "$@"
+fi

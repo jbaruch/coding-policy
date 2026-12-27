@@ -86,7 +86,8 @@ mkfifo "$base/handshake" || die "mkfifo failed"
 printf '#!/usr/bin/env bash\nset -euo pipefail\nread -r _ <"%s"\necho first-output\nexit 1\n' "$base/handshake" > "$base/skills/afirst/tests/test_afirst.sh" || die "cannot write first suite"
 printf '#!/usr/bin/env bash\nset -euo pipefail\necho second-output\necho go >"%s"\n' "$base/handshake" > "$base/skills/bsecond/tests/test_bsecond.sh" || die "cannot write second suite"
 errf="$(scratch_file)"
-OUT="$(RUN_TESTS_JOBS=2 "$RUNNER" "$base" 2>"$errf")"; CODE=$?
+# The runner sourced with a two-CPU grant, so the case holds on a one-CPU host.
+OUT="$(bash -c 'source "$1"; granted_cpus() { echo 2; }; main "$2"' _ "$RUNNER" "$base" 2>"$errf")"; CODE=$?
 ERR="$(cat "$errf")"; rm -f "$errf"
 order="$(grep -oE 'first-output|second-output' <<<"$ERR" | tr '\n' ' ')"
 if [[ "$CODE" == 1 ]] && [[ "$order" == "first-output second-output " ]] \
@@ -95,18 +96,6 @@ if [[ "$CODE" == 1 ]] && [[ "$order" == "first-output second-output " ]] \
   pass "parallel run -> output in discovery order, first suite's failure reported"
 else
   fail "parallel order: code=$CODE order=$order out=$OUT"
-fi
-rm -rf "$base"
-
-# --- RUN_TESTS_JOBS not a positive integer -> exit 2, JSON error ---
-make_base; add_suite "$base" alpha 0
-errf="$(scratch_file)"
-OUT="$(RUN_TESTS_JOBS=0 "$RUNNER" "$base" 2>"$errf")"; CODE=$?
-rm -f "$errf"
-if [[ "$CODE" == 2 ]] && [[ "$(jq -r .error <<<"$OUT")" == *RUN_TESTS_JOBS* ]]; then
-  pass "RUN_TESTS_JOBS=0 -> exit 2, JSON error"
-else
-  fail "bad RUN_TESTS_JOBS: code=$CODE out=$OUT"
 fi
 rm -rf "$base"
 
