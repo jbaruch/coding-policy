@@ -32,6 +32,8 @@ HEREDOC = re.compile(
     r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n.*?^\s*\2\s*$",
     re.MULTILINE | re.DOTALL,
 )
+# Command substitutions, which run even inside an unquoted here-document.
+SUBSTITUTION = re.compile(r"\$\([^)]*\)|`[^`]*`")
 # Tools whose `command` field carries a patch or file text, not a shell command.
 NON_SHELL_TOOLS = {"apply_patch"}
 
@@ -47,13 +49,23 @@ def commands(payload):
             if isinstance(v, str) and "command" in k.lower()]
 
 
+def _heredoc_code(match):
+    """A here-document's opening line, plus its body's command substitutions
+    when the delimiter is unquoted and the shell expands them."""
+    head, body = match.group(0).split("\n", 1)
+    if match.group(1):
+        return head
+    return "\n".join([head, *SUBSTITUTION.findall(body)])
+
+
 def code_only(text):
-    """`text` without data lines: here-document bodies and quoted text are blanked.
+    """`text` without data: here-document text, quoted text and comments are blanked.
 
     A multi-line argument such as an issue body otherwise puts its lines at a
-    line start. Double-quoted text keeps `$(`, which still runs a command.
+    line start. Command substitutions in double quotes and unquoted
+    here-documents still run, so they stay.
     """
-    text = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], text)
+    text = HEREDOC.sub(_heredoc_code, text)
     out, quote, i = [], "", 0
     while i < len(text):
         char = text[i]
@@ -71,6 +83,15 @@ def code_only(text):
                 if char == '"':
                     quote = ""
                 out.append(" " if char == "\n" else char)
+        elif char == "\\":
+            out.append("  ")
+            i += 1
+        elif char == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
+            end = text.find("\n", i)
+            end = len(text) if end < 0 else end
+            out.append(" " * (end - i))
+            i = end
+            continue
         else:
             if char in "'\"":
                 quote = char
