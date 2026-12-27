@@ -44,6 +44,29 @@ class MergeGuardTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(shell(command).returncode, 0)
 
+    def test_ignores_merge_text_in_multiline_arguments(self):
+        body = "Side note: it blocks\ngh pr merge 5\nin a body."
+        for command in (f"gh issue create --title t --body '{body}'",
+                        f'gh issue create --title t --body "{body}"',
+                        f"gh issue create --body-file - <<'EOF'\n{body}\nEOF\ngh pr view 5",
+                        f"cat > f <<EOF\ndon't\n{body}\nEOF",
+                        "cat <<'EOF'\n$(gh pr merge 5)\nEOF",
+                        "gh pr view 5 # then gh pr merge 5"):
+            with self.subTest(command=command):
+                self.assertEqual(shell(command).returncode, 0)
+
+    def test_denies_merge_after_multiline_argument(self):
+        for command in ("gh issue comment 5 --body 'a\nb' && gh pr merge 5",
+                        "cat <<EOF\nx\nEOF\ngh pr merge 5",
+                        'echo "a\n$(gh pr merge 5)"',
+                        "cat <<EOF\nx\n$(gh pr merge 5)\nEOF",
+                        "cat <<EOF\n`gh pr merge 5`\nEOF",
+                        "cat <<EOF\n$(printf ')' >/dev/null; gh pr merge 5)\nEOF",
+                        "echo it\\'s done; gh pr merge 5",
+                        "# don't wait\ngh pr merge 5"):
+            with self.subTest(command=command):
+                self.assertEqual(shell(command).returncode, 2)
+
     def test_ignores_patch_text(self):
         self.assertEqual(shell("+gh pr merge 5", tool="apply_patch").returncode, 0)
 
