@@ -1,3 +1,9 @@
+## 0.10.135 — 2026-12-27
+
+- fix(release): watch runs with gh run watch --interval 30 (#1006)
+- fix(release): Ignore merge text inside multi-line hook arguments (#1009)
+- fix(coding-contracts): Spell out the exception check step (#1011)
+
 ## 0.10.134 — 2026-12-24
 
 - feat(jev): allow an owner-ruled gateway upgrade test (#1004)
