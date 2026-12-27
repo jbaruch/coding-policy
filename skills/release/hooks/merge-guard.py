@@ -27,6 +27,11 @@ MERGE = re.compile(
     r"|api\b[^;&|\n]*?pulls/(?P<api_pr>\d+)/merge\b)",
     re.MULTILINE,
 )
+# A here-document body: from the line after `<<TAG` to the line holding TAG.
+HEREDOC = re.compile(
+    r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n.*?^\s*\2\s*$",
+    re.MULTILINE | re.DOTALL,
+)
 # Tools whose `command` field carries a patch or file text, not a shell command.
 NON_SHELL_TOOLS = {"apply_patch"}
 
@@ -42,9 +47,41 @@ def commands(payload):
             if isinstance(v, str) and "command" in k.lower()]
 
 
+def code_only(text):
+    """`text` without data lines: here-document bodies and quoted text are blanked.
+
+    A multi-line argument such as an issue body otherwise puts its lines at a
+    line start. Double-quoted text keeps `$(`, which still runs a command.
+    """
+    text = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], text)
+    out, quote, i = [], "", 0
+    while i < len(text):
+        char = text[i]
+        if quote == "'":
+            if char == "'":
+                quote = ""
+                out.append(char)
+            else:
+                out.append(" ")
+        elif quote == '"':
+            if char == "\\" and i + 1 < len(text):
+                out.append("  ")
+                i += 1
+            else:
+                if char == '"':
+                    quote = ""
+                out.append(" " if char == "\n" else char)
+        else:
+            if char in "'\"":
+                quote = char
+            out.append(char)
+        i += 1
+    return "".join(out)
+
+
 def merge_target(text):
     """The PR number or '' for a raw merge in `text`; None when there is none."""
-    match = MERGE.search(text)
+    match = MERGE.search(code_only(text))
     if not match:
         return None
     if match.group("api_pr"):
