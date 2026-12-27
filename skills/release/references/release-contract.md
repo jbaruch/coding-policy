@@ -10,6 +10,7 @@ Moved from `rules/ci-safety.md` (#642) to keep the always-loaded rules under the
 - Identity and provenance follow skills/release/references/REVIEW_DETAILS.md, “Claude — independent code-quality review”; legacy unmarked policy-bot reviews remain policy
 - A current-head posted verdict is required for each lane; a failed or missing quality review is never inferred clean from workflow success
 - Both reviewers classify findings as blocking or advisory; either CHANGES_REQUESTED gates, advisory findings do not
+- Only the ci-safety Owner Override Carve-Out merges over a policy-only CHANGES_REQUESTED, through Step 6 and Step 7
 - The gating reviewer's bot login varies by repository — resolved inside poll-pr-reviews.sh
 - A non-gating check that reds and surfaces as the watcher's `ci_failure` result is not a reason to hand-roll
 - On a `ci_failure` result, read the returned snapshot and act on the check that actually failed

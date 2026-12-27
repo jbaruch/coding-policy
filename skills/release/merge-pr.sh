@@ -13,6 +13,8 @@
 #                     under the ci-safety Owner Override Carve-Out. CI must pass,
 #                     the quality review must approve or comment, and a PR
 #                     comment must carry `<!-- owner-override HEAD_SHA -->`.
+#                     The comment is the agent's record of the owner's decision,
+#                     not an authorization; only that decision authorizes the flag.
 # stdout: {"merged": true, "pr": N, "head_sha": "..."} or
 #         {"merged": false, "pr": N, "gate": "closing_issues|reviews|override|head|feedback", "result": "..."}
 # Exit: 0 merged; 1 refused by a gate (stderr names it and the remedy);
@@ -59,7 +61,7 @@ check_override() {
       "An owner override covers only the policy review's blockers. Wait for CI and the quality review, fix anything else, then re-run."
   comments=$("$GH" api --paginate "repos/${owner}/${repo}/issues/${pr}/comments" --jq '.[].body') \
     || { echo "error: cannot read the comments on ${owner}/${repo}#${pr}; check gh auth and re-run" >&2; exit 2; }
-  grep -qF "<!-- owner-override ${sha} -->" <<<"$comments" \
+  [[ "$comments" == *"<!-- owner-override ${sha} -->"* ]] \
     || refuse "$pr" override "unrecorded on ${sha}" \
       "Post the override comment for this head (release Step 7, Owner Override) before merging."
 }

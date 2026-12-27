@@ -23,7 +23,7 @@ bash "$KS/watch-pr-reviews.sh" <owner> <repo> <pr-number> > <snapshot-file>
 Save its stdout to a file; Step 7 passes that file to `merge-pr.sh`. It returns the full `poll-pr-reviews.sh` snapshot plus a `watch` object — `{"result": ..., "attempts": N, "elapsed_seconds": N}`. The result meanings and readiness predicate belong to `skills/release/watch-pr-reviews.sh` — its top-of-file result matrix. The actions below consume those results without duplicating their conditions. Branch on `.watch.result`:
 
 - `ready` (exit 0) — the script reports merge readiness. Proceed to Step 6 to read every review body and inline comment before acting.
-- `changes_requested` (exit 0) — go to Step 6, address blocking findings from either reviewer, push and re-run the watcher.
+- `changes_requested` (exit 0) — go to Step 6, address blocking findings from either reviewer, push and re-run the watcher. Step 6 routes an owner override of a policy-only block to Step 7 instead.
 - `ci_failure` (exit 0) — fix the failed checks through Step 6, push and re-run the watcher.
 - `dirty` (exit 0) — rebase onto current `main`, resolve conflicts, force-push the owned feature branch and re-run the watcher.
 - `pending_at_budget` (exit 1) — inspect which field is still `none`/`pending` in the returned snapshot.
