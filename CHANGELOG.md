@@ -1,3 +1,7 @@
+## 0.10.140 — 2026-12-27
+
+- fix(release): let an owner override cover its finding across heads (#1015)
+
 ## 0.10.139 — 2026-12-27
 
 - fix(release): ignore same-commit runs of other head refs in the poller (#1014)
