@@ -82,8 +82,8 @@ gh() {
               *)      shift ;;
             esac
           done
-          [[ $saw_json -eq 1 ]] || { echo "mock gh pr view: missing --json flag (contract: --json mergeStateStatus,mergeable,headRefOid)" >&2; return 99; }
-          [[ "$json_args" == "mergeStateStatus,mergeable,headRefOid" ]] || { echo "mock gh pr view: wrong --json args: '${json_args}' (expected 'mergeStateStatus,mergeable,headRefOid')" >&2; return 99; }
+          [[ $saw_json -eq 1 ]] || { echo "mock gh pr view: missing --json flag (contract: --json mergeStateStatus,mergeable,headRefOid,headRefName,headRepository,headRepositoryOwner)" >&2; return 99; }
+          [[ "$json_args" == "mergeStateStatus,mergeable,headRefOid,headRefName,headRepository,headRepositoryOwner" ]] || { echo "mock gh pr view: wrong --json args: '${json_args}' (expected 'mergeStateStatus,mergeable,headRefOid,headRefName,headRepository,headRepositoryOwner')" >&2; return 99; }
           # headRefOid is the head SHA review verdicts are bound to. Tests that
           # exercise verdict resolution set review fixtures' commit_id to
           # HEAD_SHA (fresh) or something else (stale) — see HEAD_SHA below.
