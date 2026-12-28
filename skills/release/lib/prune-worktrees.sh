@@ -2057,15 +2057,20 @@ for filename in sys.argv[5:7]:
 
 
 def rescue_branch(path, head):
-    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", os.path.basename(path)).strip("-")[:200] or "worktree"
-    prefix = "rescue-" if "chore" in taken else "chore/rescue-"
-    base = prefix + slug
+    slug = re.sub(r"[^a-z0-9]+", "-", os.path.basename(path).lower())[:200].strip("-") or "worktree"
+    # A branch named chore blocks the entire chore/ namespace.
+    prefix = "chore"
+    number = 1
+    while prefix in taken:
+        number += 1
+        prefix = f"chore-{number}"
+    base = prefix + "/rescue-" + slug
     name = base
     attempt = 0
-    while name.casefold() in taken or any(ref.startswith(name.casefold() + "/") for ref in taken):
+    while name in taken or any(ref.startswith(name + "/") for ref in taken):
         attempt += 1
         name = base + "-" + head[:8] + (f"-{attempt}" if attempt > 1 else "")
-    taken.add(name.casefold())
+    taken.add(name)
     return name
 
 

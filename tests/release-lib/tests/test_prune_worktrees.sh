@@ -408,7 +408,7 @@ main() {
   add_wt "$SHARED" test/untracked "$ROOT/one-untracked"; printf 'z\n' > "$ROOT/one-untracked/scratch" || die "write failed"
   git -C "$SHARED" config status.showUntrackedFiles no || die "config failed"
   add_wt "$SHARED" test/modified "$ROOT/one-modified"; printf 'changed\n' > "$ROOT/one-modified/f" || die "write failed"
-  local detached="$ROOT/one ..detached.lock"
+  local detached="$ROOT/One ..DETACHED_lock"
   quiet "detached add failed" git -C "$SHARED" worktree add -q --detach "$detached" origin/main
   commit_in "$detached" d
   add_wt "$SHARED" test/locked "$ROOT/one-locked"; git -C "$SHARED" worktree lock "$ROOT/one-locked" || die "lock failed"
@@ -448,7 +448,13 @@ main() {
   tip="$(git -C "$detached" rev-parse HEAD)" || die "cannot read detached HEAD"
   command="$(kept_field "$detached" command)" || die "cannot read rescue command"
   if [[ "$command" == *"switch -c $rescue &&"* ]]; then pass; else fail "command=$command"; fi
-  echo "6c. the command pushes the detached commit under a fresh name on collision"
+  echo "6c. a branch named chore leaves the rescue command runnable in another namespace"
+  git -C "$SHARED" branch chore main || die "cannot reserve chore"
+  run "$SHARED" --only "$detached"
+  command="$(kept_field "$detached" command)" || die "cannot read rescue command"
+  rescue=chore-2/rescue-one-detached-lock
+  if (( RC == 0 )) && [[ "$command" == *"switch -c $rescue &&"* ]]; then pass; else fail "command=$command"; fi
+  echo "6d. the command pushes the detached commit under a fresh name on collision"
   git -C "$SHARED" branch "$rescue" main || die "cannot reserve rescue branch"
   run "$SHARED" --only "$detached"
   command="$(kept_field "$detached" command)" || die "cannot read rescue command"
