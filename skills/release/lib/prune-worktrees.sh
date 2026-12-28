@@ -1050,14 +1050,12 @@ ORIGIN_TIPS=""
 
 # Record origin's current branch tips in ORIGIN_TIPS. Returns 1 on failure.
 read_origin_tips() { # <shared>
-  local listing
+  local listing="$WORKDIR/origin-refs"
   if [[ -z "$ORIGIN_TIPS" ]] && ! ORIGIN_TIPS="$(mktemp "${TMPDIR:-/tmp}/prune-worktrees.XXXXXX" 2>"$ERRFILE")"; then ORIGIN_TIPS=""; return 1; fi
-  if ! listing="$(mktemp "${TMPDIR:-/tmp}/prune-worktrees.XXXXXX" 2>"$ERRFILE")"; then return 1; fi
   local rc=0
   git -C "$1" ls-remote origin 'refs/heads/*' 'refs/pull/*/head' >"$listing" 2>"$ERRFILE" || rc=$?
   if (( rc != 0 )); then
     network_failure "$rc" "$1" ls-remote origin "'refs/heads/*'" "'refs/pull/*/head'"
-    if ! rm -f "$listing"; then warn "could not remove temp file ${listing} — remove it by hand"; fi
     return 1
   fi
   local ok=0
@@ -1079,7 +1077,6 @@ with open(out, "w", encoding="utf-8") as handle:
     handle.write("".join(sha + "\n" for sha in present))
 PY
   then ok=1; fi
-  if ! rm -f "$listing"; then warn "could not remove temp file ${listing} — remove it by hand"; fi
   (( ok ))
 }
 
@@ -2041,17 +2038,37 @@ main() {
     if (( skip )) || [[ -n "$ONLY" ]]; then continue; fi
     decide_branch "$shared" "$db" "$dry" "$name"
   done < "$branches"
-  if ! rm -f "$inventory" "$branches"; then
-    warn "could not remove temp inventories ${inventory} ${branches} — remove them by hand"
-  fi
   [[ -n "$ONLY" ]] || expire_backups "$dry"
 
   local rc=0
-  python3 - "$abs_shared" "$db" "$dry" "$ROWS" <<'PY' || rc=$?
-import json, shlex, sys
+  python3 - "$abs_shared" "$db" "$dry" "$ROWS" "$branches" "$WORKDIR/origin-refs" <<'PY' || rc=$?
+import json, os, re, shlex, sys
 shared, db, dry, rows_path = sys.argv[1], sys.argv[2], sys.argv[3] == "1", sys.argv[4]
 result = {"shared": shared, "default_branch": db, "dry_run": dry, "worktrees_removed": [], "worktrees_kept": [],
           "branches_deleted": [], "branches_kept": [], "locks_released": [], "backups_expired": [], "failed": []}
+# The local inventory has one ref per line, ls-remote prefixes each ref with its object ID.
+taken = set()
+for filename in sys.argv[5:7]:
+    with open(filename, encoding="utf-8", errors="surrogateescape") as refs:
+        for line in refs:
+            ref = line.rstrip().split("\t")[-1]
+            if ref.startswith("refs/heads/"):
+                taken.add(ref[len("refs/heads/"):].casefold())
+
+
+def rescue_branch(path, head):
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", os.path.basename(path)).strip("-")[:200] or "worktree"
+    prefix = "rescue-" if "chore" in taken else "chore/rescue-"
+    base = prefix + slug
+    name = base
+    attempt = 0
+    while name.casefold() in taken or any(ref.startswith(name.casefold() + "/") for ref in taken):
+        attempt += 1
+        name = base + "-" + head[:8] + (f"-{attempt}" if attempt > 1 else "")
+    taken.add(name.casefold())
+    return name
+
+
 with open(rows_path, "rb") as handle:
     fields = handle.read().decode("utf-8", "surrogateescape").split("\0")
 if fields and fields[-1] == "":
@@ -2097,8 +2114,9 @@ for index in range(0, len(fields), 6):
                 kept["command"] = "git -C {} status".format(where)
             else:
                 kept["unpushed_commits"] = count
-                kept["command"] = ("git -C {} push -u origin HEAD".format(where) if branch else
-                                   "git -C {0} switch -c <branch> && git -C {0} push -u origin HEAD".format(where))
+                push = "git -C {} push -u origin HEAD".format(where)
+                kept["command"] = push if branch else "git -C {} switch -c {} && {}".format(
+                    where, rescue_branch(target, head), push)
         result["worktrees_kept"].append(kept)
     elif kind == "expired":
         expired = {"dir": target, "id": head or None, "created": extra or None}
