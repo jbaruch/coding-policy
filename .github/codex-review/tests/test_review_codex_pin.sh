@@ -21,7 +21,7 @@ STEP_NAME="Run Codex policy review"
 
 # The reviewer's model pin. Renewing the pin in review-codex.yml means
 # renewing it here too — a dropped or misspelled flag must fail this suite.
-PIN_MODEL="gpt-5.6-sol"
+PIN_MODEL="gpt-6.2-sol"
 PIN_EFFORT='model_reasoning_effort="high"'
 
 pass=0; fail=0
