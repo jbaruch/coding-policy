@@ -20,6 +20,16 @@ alwaysApply: true
 - Name the simpler options’ gaps. Briefly justify machinery with requirements, platform gaps, maintenance and failure likelihood and impact.
 - Add no approval gate.
 
+## ACR Skill Gate
+
+Narrow exception for the ACR skill gate.
+
+1. The owner opts a package into “ACR with lint and reivew gates”.
+2. “Also make passing lint a gate” applies to the package. For changed skills, “review should have --json that can be scritable to read and fail”. [Owner decision, 2026-12-29](https://github.com/jbaruch/nanoclaw/issues/1453#issuecomment-8192611049)
+3. The trusted fleet review scores each changed skill at most once automatically per PR head. The publisher requires its passing verdict for the exact tree, including the version to tag.
+
+In every other case, add no approval gate.
+
 ## Review
 
 - Use `rules/review-severity.md` to judge the simplest design that meets the goal.

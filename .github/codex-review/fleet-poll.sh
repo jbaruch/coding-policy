@@ -9,7 +9,7 @@
 #   GH_TOKEN        App installation token, scoped to every installed repo
 #   REVIEWER_LOGIN  the App's bot login, e.g. "coding-policy-fleet-reviewer[bot]"
 # Out: JSON array on stdout, one entry per PR needing review:
-#   [{"owner":..,"repo":..,"number":N,"base_ref":..,"head_sha":..}, ...]
+#   [{"owner":..,"repo":..,"number":N,"base_ref":..,"head_sha":..,"created_at":..}, ...]
 # Exit: 0 on success (array may be empty); non-zero with a stderr diagnostic.
 set -euo pipefail
 
@@ -44,7 +44,7 @@ main() {
     || { echo "error: could not list installation repositories — check GH_TOKEN (App installation token)" >&2; exit 1; }
 
   local worklist="[]"
-  local full owner repo prs_json pr number base head headrepo reviews_json reviewed state
+  local full owner repo prs_json pr number head headrepo reviews_json reviewed state
   while IFS= read -r full; do
     [[ -n "$full" ]] || continue
     owner=${full%%/*}; repo=${full#*/}
@@ -71,7 +71,7 @@ main() {
     # Guard the PR-list parse explicitly: a jq shape/parse failure must skip the
     # repo loudly, never yield a silent empty worklist (rules/error-handling.md).
     local pr_lines
-    if ! pr_lines=$(jq -c '.[] | {number, base: .base.ref, head: .head.sha, headrepo: .head.repo.full_name}' <<<"$prs_json"); then
+    if ! pr_lines=$(jq -c '.[] | {number, base: .base.ref, head: .head.sha, created_at: .created_at, headrepo: .head.repo.full_name}' <<<"$prs_json"); then
       echo "warn: could not parse the open-PR list for ${full} — skipping this repo" >&2
       continue
     fi
@@ -79,7 +79,6 @@ main() {
     while IFS= read -r pr; do
       [[ -n "$pr" ]] || continue
       number=$(jq -r '.number'  <<<"$pr")
-      base=$(jq -r   '.base'    <<<"$pr")
       head=$(jq -r   '.head'    <<<"$pr")
       headrepo=$(jq -r '.headrepo // ""' <<<"$pr")
 
@@ -111,8 +110,8 @@ main() {
       fi
 
       worklist=$(jq -c \
-        --arg o "$owner" --arg r "$repo" --argjson n "$number" --arg b "$base" --arg h "$head" \
-        '. + [{owner:$o, repo:$r, number:$n, base_ref:$b, head_sha:$h}]' <<<"$worklist")
+        --argjson pr "$pr" --arg o "$owner" --arg r "$repo" \
+        '. + [{owner:$o, repo:$r, number:$pr.number, base_ref:$pr.base, head_sha:$pr.head, created_at:$pr.created_at}]' <<<"$worklist")
     done <<<"$pr_lines"
   done <<<"$repos"
 

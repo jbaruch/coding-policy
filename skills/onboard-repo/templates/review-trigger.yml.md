@@ -36,6 +36,7 @@ jobs:
           GH_TOKEN: ${{ secrets.FLEET_DISPATCH_TOKEN }}
           REPO: ${{ github.event.repository.name }}
           PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
@@ -45,4 +46,4 @@ jobs:
           fi
           gh workflow run fleet-review.yml \
             --repo jbaruch/coding-policy \
-            -f repo="$REPO" -f pr="$PR" -f base="$BASE"
+            -f repo="$REPO" -f pr="$PR" -f base="$BASE" -f head="$HEAD_SHA"

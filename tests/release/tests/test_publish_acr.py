@@ -31,7 +31,7 @@ class PublishAcrTest(unittest.TestCase):
                     "GIT_COMMITTER_NAME": "fixture", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"}
         self.git("init", "--bare", "-q", "--initial-branch=main", str(self.remote), cwd=self.root)
         self.git("clone", "-q", str(self.remote), str(self.repo), cwd=self.root)
-        (self.repo / "agent-plugin.yaml").write_text("fixture manifest\n")
+        (self.repo / "agent-plugin.yaml").write_text("schemaVersion: 3\nname: o/r\nversion: 0.1.0\n")
         self.git("add", ".")
         self.git("commit", "-qm", "fixture")
         self.git("push", "-qu", "origin", "main")
@@ -67,6 +67,11 @@ class PublishAcrTest(unittest.TestCase):
         self.git("push", "-q", "origin", "v0.1.0")
         (self.bin / "base").write_text(self.base)
         (self.bin / "head").write_text(self.head)
+        (self.bin / "pr-base").write_text(self.base)
+        self.history = self.bin / "history"
+        self.history.write_text("[]")
+        (self.repo / "agent-plugin.yaml").write_text("schemaVersion: 3\nname: o/r\nversion: 0.4.0\n")
+        self.commit_source()
         self.calls = self.bin / "calls"
         self.verdict = self.bin / "verdict"
         self.answer = {"ok": True, "result": {"model": "fixture-model", "rubric_version": "v4",
@@ -81,7 +86,9 @@ class PublishAcrTest(unittest.TestCase):
             "acr": """
                 op = sys.argv[1]
                 if op == "validate":
-                    emit(dict(ok=True, result=dict(valid=True, name="o/r", version="0.4.0")))
+                    manifest = (Path(sys.argv[2]) / "agent-plugin.yaml").read_text().splitlines()
+                    version = next(line.split()[1] for line in manifest if line.startswith("version:"))
+                    emit(dict(ok=True, result=dict(valid=True, name="o/r", version=version)))
                 elif op == "lint":
                     assert sys.argv[2:] == ["--json"]
                     if (here / "lint-fail").exists():
@@ -99,7 +106,8 @@ class PublishAcrTest(unittest.TestCase):
                     with (here / "calls").open("a") as log:
                         print(sys.argv[2], file=log)
                     print((here / "answer").read_text())
-                    if (here / "review-fail").exists():
+                    failure = here / "review-fail"
+                    if failure.exists() and failure.read_text() in sys.argv[2]:
                         sys.exit(1)
                 elif op == "publish":
                     (here / "published").touch()
@@ -108,10 +116,17 @@ class PublishAcrTest(unittest.TestCase):
                     sys.exit(2)
             """,
             "gh": """
-                route = next(x for x in sys.argv if x.startswith("repos/o/r/"))
+                route = next(x for x in sys.argv if x.startswith("repos/"))
+                if "/actions/workflows/" in route:
+                    assert os.environ["GH_TOKEN"] in ("central-read", "central-dispatch")
+                    history = json.loads((here / "history").read_text())
+                    page = int(route.split("page=")[-1])
+                    emit(dict(workflow_runs=history[(page-1)*100:page*100]))
+                    sys.exit(0)
                 base = (here / "base").read_text()
                 head = (here / "head").read_text()
-                pr = dict(number=7, state="open", base=dict(ref="main"),
+                pr = dict(number=7, state="open", created_at="2025-01-01T00:00:00Z",
+                          base=dict(ref="main", sha=(here / "pr-base").read_text()),
                           head=dict(sha=head, repo=dict(full_name="o/r")))
                 if route.endswith("/pulls/7"):
                     emit(pr)
@@ -129,8 +144,10 @@ class PublishAcrTest(unittest.TestCase):
                         rows = [json.loads(file.read_text())] if file.exists() else []
                         emit([[], rows] if "--slurp" in sys.argv else rows)
                 elif "/commits/" in route:
-                    pr.update(merged_at="2025-01-02T00:00:00Z", merge_commit_sha=route.split("/")[4])
-                    emit([[pr]])
+                    merge = here / "merge"
+                    merged_sha = merge.read_text() if merge.exists() else head
+                    pr.update(merged_at="2025-01-02T00:00:00Z", merge_commit_sha=merged_sha)
+                    emit([[pr]] if route.split("/")[4] == merged_sha else [[]])
                 elif "/releases?" in route:
                     assets = [dict(name=n, id=i, state="uploaded") for i, n in enumerate(
                               ["acr-package.json", "checksums.txt", "r-0.1.0.tar.gz"], 1)]
@@ -158,15 +175,29 @@ class PublishAcrTest(unittest.TestCase):
     def commit_source(self):
         self.git("add", "-A")
         self.git("commit", "-qm", "package", "--allow-empty")
-        self.git("push", "-q", "origin", "main")
+        if not (self.bin / "pr-base").exists():
+            self.git("push", "-q", "origin", "main")
         self.head = self.git("rev-parse", "HEAD").strip()
 
-    def fleet(self, answer=None, unavailable=False, limit=2):
+    def fleet(self, answer=None, unavailable=False, limit=2, manual=False, dispatch_head=None):
         (self.bin / "answer").write_text(json.dumps(self.answer) if answer is None else answer)
         (self.bin / "head").write_text(self.head)
         self.git("push", "-q", "origin", "HEAD:refs/pull/7/head")
         review = SOURCE.parents[2] / ".github/claude-review/review.py"
-        env = dict(self.env, REVIEWER_LOGIN="jbaruch-claude-reviewer[bot]",
+        dispatch_head = self.head if dispatch_head is None else dispatch_head
+        event = self.bin / "event.json"
+        event.write_text(json.dumps({"inputs": {"head": dispatch_head}}))
+        title = f"Fleet quality r#7 at {dispatch_head}"
+        history = json.loads(self.history.read_text())
+        number = history[0]["run_number"] + 1 if history else 1
+        if manual:
+            number = next(r["run_number"] for r in reversed(history) if r["display_title"] == title)
+        else:
+            history.insert(0, dict(run_number=number, id=number, display_title=title, created_at="2025-01-02T00:00:00Z"))
+            self.history.write_text(json.dumps(history))
+        env = dict(self.env, GITHUB_REPOSITORY="o/central", ACTIONS_READ_TOKEN="central-read",
+                   GITHUB_EVENT_PATH=str(event), GITHUB_RUN_NUMBER=str(number),
+                   GITHUB_RUN_ATTEMPT="2" if manual else "1", REVIEWER_LOGIN="jbaruch-claude-reviewer[bot]",
                    ACR_SKILL_LIMIT=str(limit), CLAUDE_CODE_OAUTH_TOKEN="fixture-subscription")
         result = subprocess.run(["python3", "-B", str(review), "o", "r", "7", "main"], cwd=self.root,
                                 env=env, capture_output=True, text=True)
@@ -178,13 +209,24 @@ class PublishAcrTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
+    def poll(self, items, number):
+        poll = SOURCE.parents[2] / ".github/claude-review/acr_attempt.py"
+        env = dict(self.env, GITHUB_RUN_NUMBER=str(number), DISPATCH_TOKEN="central-dispatch",
+                   ACR_SKILL_GATE_REPOS='{"r":2}')
+        result = subprocess.run(["python3", str(poll)], text=True, input=json.dumps(items),
+                                env=env, capture_output=True, check=True)
+        return json.loads(result.stdout)
+
     def gated_publish(self, blocked=False):
+        self.git("push", "-q", "origin", "HEAD:main")
+        tags_before = self.git("tag").splitlines()
         result = subprocess.run(["bash", str(SOURCE), str(self.repo), self.head, "true"], cwd=self.root,
                                 env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 2 if blocked else 0, result.stderr)
         for directory in (self.repo, self.remote):
-            self.assertEqual(self.git("tag", "-l", "v0.4.0", cwd=directory).strip(), "" if blocked else "v0.4.0")
+            self.assertEqual(self.git("tag", cwd=directory).splitlines(), tags_before if blocked else sorted(tags_before + ["v0.4.0"]))
         self.assertEqual((self.bin / "published").exists(), not blocked)
+        return result
 
     def test_review_script_change_across_failed_release_once_and_tag_equivalent_merge(self):
         self.gate_fixture()
@@ -192,13 +234,14 @@ class PublishAcrTest(unittest.TestCase):
         self.commit_source()
         self.git("tag", "v0.2.0")
         self.git("push", "-q", "origin", "v0.2.0")
-        (self.repo / "agent-plugin.yaml").write_text("version: 0.4.0\n")
+        (self.repo / "CHANGELOG.md").write_text("0.4.0\n")
         self.commit_source()
         result = self.fleet()
         for field in ("fixture-model", "v4", "description", "structure", "concision", "clarity"):
             self.assertIn(field, result.stderr)
         self.assertEqual(json.loads(self.fleet().stdout)["state"], "already_reviewed")
         self.commit_source()  # Merge SHA differs from the reviewed head, tree is identical.
+        (self.bin / "merge").write_text(self.head)
         self.gated_publish()
         self.assertEqual(self.calls.read_text().splitlines(), ["./skills/alpha/SKILL.md"])
 
@@ -214,6 +257,64 @@ class PublishAcrTest(unittest.TestCase):
                 self.verdict.unlink()
                 self.commit_source()
 
+    def test_failed_batch_is_reserved_across_polls_and_queued_dispatches(self):
+        self.gate_fixture()
+        (self.repo / "skills/alpha/ref.md").write_text("changed")
+        self.commit_source()
+        (self.bin / "base").write_text("")
+        (self.bin / "review-fail").write_text("beta")
+        self.fleet(unavailable=True)
+        paid = self.calls.read_text().splitlines()
+        self.assertEqual(paid, ["./skills/alpha/SKILL.md", "./skills/beta/SKILL.md"])
+        (self.bin / "quality-call").unlink()
+        # The previous attempt sits beyond the first API page among unrelated runs.
+        first, = json.loads(self.history.read_text())
+        other = f"Fleet quality other#7 at {self.head}"
+        later = [dict(first, run_number=n, id=n, display_title=other) for n in range(101, 1, -1)]
+        self.history.write_text(json.dumps(later + [first]))
+        item = dict(repo="r", number=7, head_sha=self.head, created_at="2025-01-01T00:00:00Z")
+        new = dict(item, head_sha="c" * 40)
+        self.assertEqual(self.poll([item, new], 101), [new])
+        duplicate = self.fleet(unavailable=True)
+        self.assertEqual(self.calls.read_text().splitlines(), paid)
+        self.assertFalse((self.bin / "quality-call").exists())
+        self.assertIn("Manually rerun fleet run 1", duplicate.stderr)
+        (self.bin / "review-fail").unlink()
+        # A release lookup which failed at review time recovers before tagging.
+        self.fleet(manual=True)
+        (self.bin / "base").write_text(self.base)
+        self.gated_publish()
+        self.assertEqual(self.calls.read_text().splitlines(), paid * 2)
+
+    def test_unproven_history_and_stale_dispatch_cannot_spend(self):
+        self.gate_fixture()
+        self.fleet(unavailable=True, dispatch_head=self.base)
+        self.history.write_text(json.dumps([dict(run_number=4, id=4, display_title="unrelated",
+                                                created_at="2025-01-02T00:00:00Z")]))
+        gated = dict(repo="r", number=7, head_sha=self.head, created_at="2025-01-01T00:00:00Z")
+        ungated = dict(gated, repo="ordinary")
+        self.assertEqual(self.poll([gated, ungated], 4), [ungated])
+        self.assertIn("Cannot verify fleet workflow history", self.fleet(unavailable=True).stderr)
+        self.assertFalse((self.bin / "quality-call").exists())
+        self.assertFalse(self.calls.exists())
+
+    def test_post_merge_auto_bump_child_never_tags(self):
+        self.gate_fixture()
+        self.fleet()
+        (self.bin / "merge").write_text(self.head)
+        (self.repo / "agent-plugin.yaml").write_text("schemaVersion: 3\nname: o/r\nversion: 0.5.0\n")
+        self.commit_source()
+        self.assertIn("Post-merge auto-bump", self.gated_publish(blocked=True).stderr)
+
+    def test_inherited_manifest_version_cannot_authorize_a_tag(self):
+        self.gate_fixture()
+        (self.bin / "pr-base").write_text(self.head)
+        (self.repo / "skills/alpha/ref.md").write_text("changed")
+        self.commit_source()
+        self.assertIn("No version bump", self.fleet().stderr)
+        self.assertFalse(self.calls.exists())
+        self.assertIn("version bump", self.gated_publish(blocked=True).stderr)
+
     def test_reference_and_directory_rename_use_current_paths(self):
         self.gate_fixture()
         (self.repo / "skills/alpha/ref.md").write_text("changed")
@@ -228,12 +329,12 @@ class PublishAcrTest(unittest.TestCase):
         (self.bin / "lint-fail").write_text("skill_operation_cancelled")
         self.fleet(unavailable=True)
         (self.bin / "lint-fail").write_text("")
-        self.fleet()
+        self.fleet(manual=True)
         self.assertFalse(self.calls.exists())
         self.assertEqual(json.loads(self.verdict.read_text())["state"], "CHANGES_REQUESTED")
         (self.bin / "lint-fail").unlink()
         self.verdict.unlink()
-        self.fleet()
+        self.fleet(manual=True)
         (self.bin / "lint-fail").touch()
         self.gated_publish(blocked=True)
 
@@ -266,11 +367,13 @@ class PublishAcrTest(unittest.TestCase):
                 if key != "exit":
                     self.commit_source()
         (self.bin / "review-fail").unlink()
-        self.fleet()
+        self.fleet(manual=True)
         self.gated_publish()
 
-    def test_unchanged_skills_publish_with_lint_alone(self):
+    def test_version_only_release_requires_verdict_without_paid_scoring(self):
         self.gate_fixture()
+        self.gated_publish(blocked=True)
+        self.fleet()
         self.gated_publish()
         self.assertFalse(self.calls.exists())
 
@@ -296,12 +399,10 @@ class PublishAcrTest(unittest.TestCase):
                 self.verdict.write_text(json.dumps({**approved, **patch}))
                 self.gated_publish(blocked=True)
         self.verdict.write_text(json.dumps(approved))
-        (self.bin / "base").write_text("")
-        self.gated_publish(blocked=True)
-        (self.bin / "base").write_text(self.base)
-        (self.repo / "agent-plugin.yaml").write_text("merge changed content\n")
+        (self.repo / "CHANGELOG.md").write_text("merge changed content\n")
         self.commit_source()
-        self.gated_publish(blocked=True)
+        (self.bin / "merge").write_text(self.head)
+        self.assertIn("exact tree", self.gated_publish(blocked=True).stderr)
 
     def test_new_tag_publishes_and_same_commit_retry_preserves_it(self):
         first = self.publish()

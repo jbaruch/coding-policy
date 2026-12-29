@@ -1,4 +1,8 @@
 name: Fleet Reviews (Codex policy, Claude quality)
+run-name: >-
+  ${{ inputs.head && inputs.reviewer != 'policy' && vars.FLEET_REVIEWER_ENABLED == 'true'
+      && fromJSON(vars.ACR_SKILL_GATE_REPOS || '{}')[inputs.repo]
+      && format('Fleet quality {0}#{1} at {2}', inputs.repo, inputs.pr, inputs.head) || github.workflow }}
 
 # Central fleet reviewer: reviews every open same-repo PR across the reviewer
 # App's installation in independent policy and code-quality lanes. Both
@@ -50,7 +54,9 @@ on:
       base:
         description: "Base branch of the PR"
         required: false
-
+      head:
+        description: "Consumer PR head SHA for ACR scoring"
+        required: false
       reviewer:
         description: "Review lane (all by default; select one for recovery or a canary)"
         type: choice
@@ -98,21 +104,25 @@ jobs:
       - name: Dispatch a review of each PR that needs one
         env:
           GH_TOKEN: ${{ steps.apptoken.outputs.token }}
+          ACR_SKILL_GATE_REPOS: ${{ vars.ACR_SKILL_GATE_REPOS || '{}' }}
           DISPATCH_TOKEN: ${{ github.token }}
           REVIEWER_LOGIN: ${{ steps.apptoken.outputs.app-slug }}[bot]
           REVIEW_LANE: ${{ matrix.lane }}
         run: |
           set -euo pipefail
           worklist=$(bash .github/codex-review/fleet-poll.sh)
-          if ! items=$(jq -r '.[] | [.repo, .number, .base_ref] | @tsv' <<<"$worklist"); then
-            echo "error: fleet-poll.sh printed no JSON array of {repo,number,base_ref} items; inspect its output above" >&2
+          if [[ "$REVIEW_LANE" == quality && "$ACR_SKILL_GATE_REPOS" != '{}' ]]; then
+            worklist=$(python3 .github/claude-review/acr_attempt.py <<<"$worklist")
+          fi
+          if ! items=$(jq -r '.[] | [.repo, .number, .base_ref, .head_sha] | @tsv' <<<"$worklist"); then
+            echo "error: fleet-poll.sh printed no JSON array of {repo,number,base_ref,head_sha} items; inspect its output above" >&2
             exit 1
           fi
           fail=0
-          while IFS=$'\t' read -r repo pr base; do
+          while IFS=$'\t' read -r repo pr base head; do
             [ -n "$repo" ] || continue
             if GH_TOKEN="$DISPATCH_TOKEN" gh workflow run fleet-review.yml --repo "$GITHUB_REPOSITORY" \
-                -f repo="$repo" -f pr="$pr" -f base="$base" -f reviewer="$REVIEW_LANE"; then
+                -f repo="$repo" -f pr="$pr" -f base="$base" -f reviewer="$REVIEW_LANE" -f head="$head"; then
               echo "dispatched a ${REVIEW_LANE} review of ${repo}#${pr}"
             else
               echo "::warning::could not dispatch a ${REVIEW_LANE} review of ${repo}#${pr}; the next poll retries it"
@@ -122,6 +132,9 @@ jobs:
           exit "$fail"
 
   review:
+    permissions:
+      contents: read
+      actions: read
     if: vars.FLEET_REVIEWER_ENABLED == 'true' && github.event.inputs.repo
     strategy:
       fail-fast: false
@@ -145,7 +158,7 @@ jobs:
           persist-credentials: ${{ matrix.lane == 'quality' }}
 
       - uses: ./.github/actions/setup-acr-metadata
-        if: matrix.lane == 'policy'
+        if: matrix.lane == 'policy' || env.ACR_SKILL_LIMIT != ''
 
       - uses: actions/checkout@v7
         if: matrix.lane == 'policy' || env.ACR_SKILL_LIMIT != ''
@@ -155,11 +168,6 @@ jobs:
           ref: af24b8f911362621aa00851937dfc63ae9bfe370
           path: .test-dependencies/acr
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: env.ACR_SKILL_LIMIT != ''
-        with:
-          go-version-file: .test-dependencies/acr/go.mod
-          cache-dependency-path: .test-dependencies/acr/go.sum
       - name: Build the pinned ACR reviewer CLI
         if: matrix.lane == 'policy' || env.ACR_SKILL_LIMIT != ''
         working-directory: .test-dependencies/acr
@@ -221,6 +229,7 @@ jobs:
 
       - name: Review the dispatched PR
         env:
+          ACTIONS_READ_TOKEN: ${{ env.ACR_SKILL_LIMIT != '' && github.token || '' }}
           GH_TOKEN: ${{ steps.apptoken.outputs.token }}
           CENTRAL_DIR: ${{ github.workspace }}
           REVIEWER_LOGIN: ${{ steps.apptoken.outputs.app-slug }}[bot]

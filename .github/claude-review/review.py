@@ -22,6 +22,9 @@ import tempfile
 
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import acr_attempt
+
 sys.path.insert(0, str(HERE.parent))
 from reviewer_failure import reviewer_failure_hint
 
@@ -159,8 +162,24 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
         prior = already_reviewed(owner, repo, pr, endpoint, lane_command, lane, head)
         if prior:
             return prior
+        dispatched = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["inputs"].get("head")
+        if not dispatched:
+            print("Headless dispatch. The fleet poll will dispatch ACR scoring for the current head.", file=sys.stderr)
+            return {"state": "deferred", "head_sha": head}
+        if dispatched != head:
+            raise ReviewError("Dispatch the current PR head for ACR scoring. The fleet poll supplies it automatically.")
+        try:
+            previous = acr_attempt.prior_attempt(repo, pr, head, current["created_at"])
+        except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as exc:
+            if int(os.environ["GITHUB_RUN_ATTEMPT"]) == 1:
+                raise ReviewError("Cannot verify fleet workflow history. Inspect Actions access and manually rerun this job.") from exc
+            print("Continuing with incomplete fleet history on an explicit rerun.", file=sys.stderr)
+        else:
+            if previous:
+                raise ReviewError(f"ACR scoring was already dispatched for this head. "
+                                  f"Manually rerun fleet run {previous} to recover.")
     receipt = ""
-    marker = ""
+    release_candidate = False
     changed = []
     skill_failure = None
     with tempfile.TemporaryDirectory(prefix="claude-quality-") as temp:
@@ -181,7 +200,12 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
         run(["git", "checkout", "--quiet", "--detach", head], cwd=source)
         if limit:
             try:
-                changed, marker = acr_skill_gate.plan(source, f"{owner}/{repo}", head)
+                skills = acr_skill_gate.lint_skills(source)
+                release_candidate = acr_skill_gate.release_version_changed(source, current["base"]["sha"], head)
+                if release_candidate:
+                    changed = acr_skill_gate.changed_skills(source, f"{owner}/{repo}", head, skills)
+                else:
+                    print("No version bump in this PR. A gated tag requires a reviewed bump.", file=sys.stderr)
             except acr_skill_gate.SkillFailure as exc:
                 skill_failure = str(exc)
             if len(changed) > int(limit):
@@ -203,13 +227,13 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
         if not isinstance(usage, dict) or not any(MODEL in name for name in usage):
             raise ReviewError(f"Claude did not report a {MODEL} model for this review; check the pinned CLI's modelUsage output and retry")
 
-        if changed and not any(f["severity"] == "blocking" for f in review["findings"]):
+        if release_candidate and not any(f["severity"] == "blocking" for f in review["findings"]):
             try:
                 acr_skill_gate.review(source, changed, claude_environment(config))
             except acr_skill_gate.SkillFailure as exc:
                 skill_failure = str(exc)
             else:
-                receipt = marker + "\n"
+                receipt = acr_skill_gate.receipt(source, head) + "\n"
         if skill_failure:
             review["findings"].append({"severity": "blocking", "path": "agent-plugin.yaml",
                                        "line": 1, "message": f"ACR skill gate failed. {skill_failure}"})
@@ -255,7 +279,7 @@ def main() -> int:
     try:
         print(json.dumps(review_pr(*sys.argv[1:])))
     except acr_skill_gate.GateError as exc:
-        print(f"error: ACR skill evidence unavailable. {exc}", file=sys.stderr)
+        print(f"error: ACR skill evidence unavailable. {exc} After repair, manually rerun this fleet job.", file=sys.stderr)
         return 1
     except (ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
         # Parsing errors never echo the raw response or credentials.

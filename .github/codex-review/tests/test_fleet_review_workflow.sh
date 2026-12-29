@@ -132,8 +132,8 @@ EOF
   rmwarn "$work"
 }
 
-DISPATCH_ALPHA='dispatch-token-fixture workflow run fleet-review.yml --repo jbaruch/coding-policy -f repo=alpha -f pr=7 -f base=main -f reviewer=policy'
-DISPATCH_BETA='dispatch-token-fixture workflow run fleet-review.yml --repo jbaruch/coding-policy -f repo=beta -f pr=12 -f base=release/1.x -f reviewer=policy'
+DISPATCH_ALPHA='dispatch-token-fixture workflow run fleet-review.yml --repo jbaruch/coding-policy -f repo=alpha -f pr=7 -f base=main -f reviewer=policy -f head=aaa'
+DISPATCH_BETA='dispatch-token-fixture workflow run fleet-review.yml --repo jbaruch/coding-policy -f repo=beta -f pr=12 -f base=release/1.x -f reviewer=policy -f head=bbb'
 
 t_poll_dispatches_instead_of_reviewing() {
   run_poll "$WORKLIST" ""
@@ -181,10 +181,10 @@ t_push_and_poll_share_the_per_pr_group() {
   local group push_inputs=() key poll_policy push_policy push_quality other
   group=$(job_key review group)
   while IFS= read -r key; do
-    case "$key" in repo) push_inputs+=(repo=alpha) ;; pr) push_inputs+=(pr=7) ;; base) push_inputs+=(base=main) ;;
+    case "$key" in repo) push_inputs+=(repo=alpha) ;; pr) push_inputs+=(pr=7) ;; base) push_inputs+=(base=main) ;; head) push_inputs+=(head=aaa) ;;
       *) bad "share_group: unexpected trigger input '$key' in $TRIGGER"; return ;; esac
   done < <(grep -o -- '-f [a-z]*=' "$TRIGGER" | sed 's/^-f //; s/=$//')
-  [[ ${#push_inputs[@]} == 3 ]] || { bad "share_group: the push trigger sends repo, pr and base, got: ${push_inputs[*]}"; return; }
+  [[ ${#push_inputs[@]} == 4 ]] || { bad "share_group: the push trigger sends repo, pr, base and head, got: ${push_inputs[*]}"; return; }
   run_poll "$WORKLIST" ""
   local -a poll_inputs
   read -r -a poll_inputs <<<"$(head -n 1 <<<"$GH_LINES" | grep -o 'repo=[^ ]*\|pr=[^ ]*\|base=[^ ]*\|reviewer=[^ ]*' | tr '\n' ' ')"

@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""Bind the fleet App's ACR verdict to the Git tree and changed skill set.
+"""Bind the fleet App's ACR verdict to the Git tree.
 
 Fleet plans and reviews changed skills on the detached PR head. Only its acr review subprocess
 gets the isolated Claude environment. The publisher runs this file with ROOT
 and SHA, without Claude. Exit 0 authorizes tagging, 2 refuses. No stdout.
-The v1 line belongs immediately after the quality marker, before model text.
+The receipt line belongs immediately after the quality marker, before model text.
 """
 
-import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -70,7 +69,7 @@ def published(root, repo):
     return commit, {f["path"] for f in receipt["files"]}
 
 
-def plan(root, repo, head):
+def lint_skills(root):
     lint = json.loads(run(root, "acr", "lint", "--json"))
     if lint["ok"] is not True or not isinstance(lint["result"]["skills"], list):
         raise GateError("Repair the package and run acr lint before publishing.")
@@ -81,23 +80,40 @@ def plan(root, repo, head):
                 or path.name != "SKILL.md" or "error" in row):
             raise GateError("Check the skill paths and errors in acr lint --json.")
         skills.add(str(path))
-    changed = sorted(skills)
+    return sorted(skills)
+
+
+def release_version_changed(root, base, head):
+    fork = run(root, "git", "merge-base", base, head).decode().strip()
+    if not run(root, "git", "ls-tree", fork, "--", "agent-plugin.yaml"):
+        return True  # The PR introduces the package.
+    decoder = os.environ["ACR_METADATA_DECODER"]
+
+    def version(commit):
+        manifest = run(root, "git", "show", f"{commit}:agent-plugin.yaml")
+        return json.loads(run(root, decoder, "central-stamp", data=manifest))["version"]
+
+    return version(fork) != version(head)
+
+
+def changed_skills(root, repo, head, skills):
     try:
         baseline = published(root, repo) if skills else None
         if baseline:
             commit, files = baseline
             paths = run(root, "git", "diff", "--no-renames", "--name-only", "-z", commit, head).split(b"\0")
-            changed = [s for s in changed if s not in files or
-                       any(p.startswith(os.fsencode(s.removesuffix("SKILL.md"))) for p in paths)]
+            return [s for s in skills if s not in files or
+                    any(p.startswith(os.fsencode(s.removesuffix("SKILL.md"))) for p in paths)]
         elif skills:
             print("No verified ACR publication. Checking every skill.", file=sys.stderr)
     except (GateError, ValueError, KeyError, TypeError, OSError):
         print("Cannot verify the published ACR baseline. Checking every skill.", file=sys.stderr)
-    if not changed:
-        return [], ""
+    return skills
+
+
+def receipt(root, head):
     tree = run(root, "git", "rev-parse", head + "^{tree}").decode().strip()
-    scope = hashlib.sha256(json.dumps(changed).encode()).hexdigest()
-    return changed, f"<!-- acr-skill-gate:v1 tree={tree} skills={scope} -->"
+    return f"<!-- acr-skill-gate:v2 tree={tree} -->"
 
 
 def unique_fields(pairs):
@@ -129,22 +145,22 @@ def review(root, changed, claude_env):
 
 
 def verify(root, repo, head):
-    changed, marker = plan(root, repo, head)
-    if not changed:
-        return
+    lint_skills(root)
     pages = github(root, repo, f"commits/{head}/pulls?per_page=100", "--paginate", "--slurp")
     merged = [pr for page in pages for pr in page if pr["merged_at"] and pr["merge_commit_sha"] == head
               and pr["head"]["repo"]["full_name"] == repo]
     if len(merged) != 1:
-        raise GateError("Publish the exact merge of one same-repository PR with fleet review.")
+        raise GateError("Put the version bump in the reviewed PR and publish its exact merge. "
+                        "Post-merge auto-bump commits cannot use the ACR skill gate.")
     pr = merged[0]
     selector = str(Path(__file__).with_name("review-lanes.sh"))
     raw = run(root, "gh", "api", "--paginate", f"repos/{repo}/pulls/{pr['number']}/reviews?per_page=100")
     reviewed = pr["head"]["sha"]
     latest = json.loads(run(root, "bash", selector, "review", reviewed, data=raw)) or {}
     lines = (latest.get("body") or "").splitlines()
-    if latest.get("state") not in ("APPROVED", "COMMENTED") or lines[1:2] != [marker]:
-        raise GateError("Require a passing fleet ACR review for this exact tree and skill set. Sync the PR and review again.")
+    if latest.get("state") not in ("APPROVED", "COMMENTED") or lines[1:2] != [receipt(root, head)]:
+        raise GateError("Require a passing fleet ACR review for this exact tree. Include the version bump "
+                        "in a follow-up release PR and keep its tree current through merge.")
 
 
 if __name__ == "__main__":

@@ -15,9 +15,10 @@ inputs:
     default: ''
   skill-gate:
     description: >-
-      Require package lint and passing fleet ACR scores for changed skills on the merged tree before tagging.
+      Publish the exact merged PR tree, with the version bump in that PR. Post-merge auto-bumps are unsupported.
+      Require package lint and a passing fleet verdict covering all changed skills before tagging.
       Allocate a review limit in coding-policy's ACR_SKILL_GATE_REPOS before the PR.
-      Requires a lint-capable acr, Python 3, gh and read access to releases and PRs.
+      Requires a lint-capable acr, Python 3, gh and read access to PRs.
     required: false
     default: 'false'
 runs:
