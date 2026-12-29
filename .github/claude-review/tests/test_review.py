@@ -103,9 +103,10 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("app.py:2", self.posts[0]["body"])
 
     def test_review_without_a_reported_model_is_not_posted(self):
-        del self.output["modelUsage"]
-        with self.assertRaisesRegex(reviewer.ReviewError, "did not report the model"):
-            self.review()
+        for usage in (None, {}, {"claude-haiku-5-5": {}}):
+            self.output["modelUsage"] = usage
+            with self.subTest(usage=usage), self.assertRaisesRegex(reviewer.ReviewError, "did not report a sonnet model"):
+                self.review()
         self.assertEqual(self.posts, [])
 
     def test_no_findings_is_still_a_posted_review(self):

@@ -65,7 +65,7 @@ main() {
   local latest_model="${CENTRAL_DIR}/.github/codex-review/latest-sol-model.sh"
   local poster="${CENTRAL_DIR}/.github/codex-review/post-review.sh"
   local f
-  for f in "$schema" "$prompt" "$manifests" "$acr" "$authoring" "$history" "$assert" "$poster" "$runner" "$core_materializer"; do
+  for f in "$schema" "$prompt" "$manifests" "$acr" "$authoring" "$history" "$assert" "$poster" "$latest_model" "$runner" "$core_materializer"; do
     [[ -f "$f" ]] || { echo "error: central driver file missing: $f" >&2; exit 1; }
   done
 
@@ -208,7 +208,7 @@ main() {
   # Run Codex against the diff with the App token REMOVED from the environment.
   local out="${POLICY}/.codex-final.json" model
   # The newest Sol, picked per run (dependency-management.md Reviewer Model Carve-Out).
-  model=$(cd "$POLICY/reviewer" && env -u GH_TOKEN -u GITHUB_TOKEN -u TESSL_TOKEN CODEX_HOME="$codex_home" bash "$latest_model") \
+  model=$(cd "$POLICY/reviewer" && env -u GH_TOKEN -u GITHUB_TOKEN -u TESSL_TOKEN CODEX_HOME="$codex_home" bash "$latest_model" | jq -er .) \
     || { echo "error: could not pick the reviewer model for ${full}#${pr}" >&2; exit 1; }
   echo "Reviewer model: ${model}" >&2
   (

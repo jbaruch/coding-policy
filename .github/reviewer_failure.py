@@ -29,7 +29,7 @@ def reviewer_failure_hint(stdout: str, stderr: str) -> str:
         (("rate_limit_error", "rate_limit_exceeded", "api error: 429"),
          "provider rate or usage limit; check usage and respect the provider retry/reset before retrying"),
         (("model_not_found", "invalid model", "does not exist or you do not have access"),
-         "model unavailable; check the pinned model and subscription access"),
+         "model unavailable; check that the selected model is still offered and the subscription's access to it"),
         (("unknown option", "unknown argument", "unrecognized option"),
          "CLI argument rejected; check the pinned CLI's supported options"),
         (("econnreset", "econnrefused", "etimedout", "enotfound",

@@ -294,7 +294,7 @@ has_pair() {
   return 1
 }
 
-# --- codex runs on the pinned model at the pinned effort ---
+# --- codex runs on the newest Sol at the pinned effort ---
 t_model_pin() {
   local env_line; env_line=$(make_env) || exit 2   # propagate make_env setup failure (aggregate carve-out)
   read -r BIN CENTRAL CODEXH <<< "$env_line"

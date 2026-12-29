@@ -154,8 +154,8 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
             raise ReviewError("Claude did not complete a successful review; retry after checking subscription access")
         review = validate_review(envelope.get("structured_output"))
         usage = envelope.get("modelUsage")
-        if not isinstance(usage, dict) or not usage:
-            raise ReviewError("Claude did not report the model it ran; check the pinned CLI's modelUsage output and retry")
+        if not isinstance(usage, dict) or not any(MODEL in name for name in usage):
+            raise ReviewError(f"Claude did not report a {MODEL} model for this review; check the pinned CLI's modelUsage output and retry")
 
     latest = api(endpoint)
     if latest["state"] != "open" or latest["head"]["sha"] != head or latest["base"]["ref"] != base:
