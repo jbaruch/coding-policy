@@ -45,6 +45,7 @@ stub() { # <path> <rc> <stdout>
     printf 'cat -- %q\n' "$1.out"
     printf 'exit %d\n' "$2"
   } > "$1" || die "write the stub $1"
+  chmod +x "$1" || die "make the stub $1 executable"
 }
 
 # A sourced-library stub: records its name in $MARKER and defines <function>.

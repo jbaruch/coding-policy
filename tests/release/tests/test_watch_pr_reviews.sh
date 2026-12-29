@@ -113,7 +113,11 @@ SYNCED=0
 sleep() {
   if [[ "$SYNCED" == 1 ]]; then
     # A dropped listener is gone before the next check, not at some later one.
-    [[ "$MOCK_EVENTS" != drop ]] || wait "$LISTENER_PID" 2>/dev/null
+    if [[ "$MOCK_EVENTS" == drop && -n "$LISTENER_PID" ]]; then
+      local rc=0
+      wait "$LISTENER_PID" || rc=$?
+      [[ "$rc" == 1 ]] || { echo "mock: the dropped listener exited $rc, expected 1" >&2; exit 99; }
+    fi
     return 0
   fi
   SYNCED=1
@@ -418,7 +422,8 @@ deferred_run() {
   BUDGET_SEC=900
   queue "$(snap "$3" BLOCKED pending none none)" "$(snap MERGEABLE CLEAN success APPROVED APPROVED)"
   mkdir -p "$TMPDIR_TEST/tmp"
-  OUT=$(TMPDIR="$TMPDIR_TEST/tmp" main jbaruch coding-policy 42 2>"$TMPDIR_TEST/err") || return 1
+  OUT=$(TMPDIR="$TMPDIR_TEST/tmp" main jbaruch coding-policy 42 2>"$TMPDIR_TEST/err") \
+    || { echo "    FAIL: watcher exited nonzero: $(cat "$TMPDIR_TEST/err")" >&2; return 1; }
   ERR=$(cat "$TMPDIR_TEST/err")
   ELAPSED=$(jq -r '.watch.elapsed_seconds' <<<"$OUT")
   assert_eq "result" "ready" "$(result_of "$OUT")" || return 1
