@@ -10,10 +10,13 @@
 # rc 1: pending_at_budget (inspect the unresolved gate and retry after recovery).
 # rc 2: setup/poll failure, stderr diagnostic. Script-owned interval and budget
 # are overridable for tests; never wrap a watch in an invented timeout.
+# Snapshots follow `gh event listen` PR events, not a timer. INTERVAL_SEC is the
+# longest quiet gap between snapshots: it covers a lost event, and is the whole
+# wait when the listener cannot attach (gh too old, no free subscription).
 
 set -euo pipefail
 
-INTERVAL_SEC="${WATCH_PR_REVIEWS_INTERVAL_SEC:-15}"
+INTERVAL_SEC="${WATCH_PR_REVIEWS_INTERVAL_SEC:-300}"
 BUDGET_SEC="${WATCH_PR_REVIEWS_BUDGET_SEC:-900}"
 
 # Command substitution strips every trailing newline, so the script directory
@@ -52,6 +55,75 @@ fetch_snapshot() {
   bash "$POLL_CMD" "$owner" "$repo" "$pr"
 }
 
+LISTENER_PID=""
+LISTENER_DIR=""
+EVENTS_SEEN=0
+
+stop_listener() {
+  if [[ -n "$LISTENER_PID" ]] && kill -0 "$LISTENER_PID" 2>/dev/null; then
+    kill "$LISTENER_PID" 2>/dev/null || echo "warning: could not stop the gh event listener (pid ${LISTENER_PID}); it exits at its own timeout" >&2
+  fi
+  if [[ -n "$LISTENER_DIR" ]] && ! rm -rf "$LISTENER_DIR"; then
+    echo "warning: could not remove ${LISTENER_DIR}; delete it by hand" >&2
+  fi
+  return 0
+}
+
+# Say once that events stopped, and why; the interval re-read carries on.
+report_listener_failure() {
+  echo "warning: gh event listen $1; reading the PR every ${INTERVAL_SEC}s instead — run 'gh event listen --help' (needs gh 2.107 or newer) to check it: $(cat "$LISTENER_DIR/status")" >&2
+  kill -0 "$LISTENER_PID" 2>/dev/null || LISTENER_PID=""
+}
+
+# Attach before the first snapshot: earlier events are never replayed.
+start_listener() {
+  local owner="$1" repo="$2" pr="$3" tries
+  if ! LISTENER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/watch-pr-reviews.XXXXXX")"; then
+    echo "error: mktemp -d failed; check TMPDIR and re-run" >&2
+    exit 2
+  fi
+  trap stop_listener EXIT
+  # The background shell may not have opened these before the first read.
+  : > "$LISTENER_DIR/events"
+  : > "$LISTENER_DIR/status"
+  gh event listen --follow --timeout "$(( BUDGET_SEC + 60 ))s" \
+    --resource "https://github.com/${owner}/${repo}/pull/${pr}" \
+    --event com.github.pull_request.check_suite.status.changed.v1 \
+    --event com.github.pull_request.review.submitted.v1 \
+    --event com.github.pull_request.head.changed.v1 \
+    --event com.github.pull_request.state.changed.v1 \
+    --event com.github.pull_request.merge_conflict.v1 \
+    >"$LISTENER_DIR/events" 2>"$LISTENER_DIR/status" &
+  LISTENER_PID=$!
+  for (( tries = 0; tries < 30; tries++ )); do
+    if grep -q '^Listening for events' "$LISTENER_DIR/status"; then
+      return 0
+    fi
+    kill -0 "$LISTENER_PID" 2>/dev/null || break
+    sleep 1
+  done
+  report_listener_failure "did not attach"
+}
+
+# Wait up to $1 seconds for a new event, checking the local event file only.
+# Sets WAITED to the seconds spent, at least 1 so the budget always advances.
+wait_for_event() {
+  local limit="$1" count
+  WAITED=0
+  while (( WAITED < limit )); do
+    sleep 1
+    WAITED=$(( WAITED + 1 ))
+    count=$(wc -l < "$LISTENER_DIR/events")
+    if (( count > EVENTS_SEEN )); then
+      EVENTS_SEEN=$count
+      return 0
+    fi
+    if [[ -n "$LISTENER_PID" ]] && ! kill -0 "$LISTENER_PID" 2>/dev/null; then
+      report_listener_failure "stopped"
+    fi
+  done
+}
+
 emit_and_exit() {
   local result="$1" attempts="$2" elapsed="$3" snapshot="$4" rc="$5"
   printf '%s' "$snapshot" | jq \
@@ -76,6 +148,7 @@ main() {
 
   local owner="$1" repo="$2" pr="$3"
   local elapsed=0 attempts=0 snapshot=""
+  start_listener "$owner" "$repo" "$pr"
 
   # Loop bound is `<= BUDGET_SEC` (not strictly less) so a signal that lands
   # exactly at the budget boundary is still caught by the final poll.
@@ -121,14 +194,16 @@ main() {
       emit_and_exit "ready" "$attempts" "$elapsed" "$snapshot" 0
     fi
 
-    # Skip the trailing sleep on the boundary iteration; otherwise cap the
-    # sleep at remaining budget so total sleep tracks BUDGET_SEC.
+    # Skip the trailing wait on the boundary iteration; otherwise cap the
+    # wait at remaining budget so total waiting tracks BUDGET_SEC.
     (( elapsed == BUDGET_SEC )) && break
     local remaining=$(( BUDGET_SEC - elapsed ))
-    local sleep_for=$INTERVAL_SEC
-    (( sleep_for > remaining )) && sleep_for=$remaining
-    sleep "$sleep_for"
-    elapsed=$(( elapsed + sleep_for ))
+    local wait_for=$INTERVAL_SEC
+    # GitHub sends no event when it finishes computing mergeability.
+    [[ "$mergeable" == "UNKNOWN" ]] && (( wait_for > 15 )) && wait_for=15
+    (( wait_for > remaining )) && wait_for=$remaining
+    wait_for_event "$wait_for"
+    elapsed=$(( elapsed + WAITED ))
   done
 
   emit_and_exit "pending_at_budget" "$attempts" "$elapsed" "$snapshot" 1

@@ -75,7 +75,7 @@ class PublishAcrTest(unittest.TestCase):
         for command, script in {
             "claude": """
                 (here / "quality-call").touch()
-                print(json.dumps(dict(is_error=False, subtype="success",
+                print(json.dumps(dict(is_error=False, subtype="success", modelUsage={"claude-sonnet-fixture": {}},
                                       structured_output=dict(summary="Clean.", findings=[]))))
             """,
             "acr": """

@@ -30,9 +30,9 @@ import acr_skill_gate
 
 # Compatibility for existing diagnostic callers; both providers share the owner.
 claude_failure_hint = reviewer_failure_hint
-# Model IDs are version pins. Recheck alongside the Claude CLI Renovate update
-# and the weekly capability refresh (rules/dependency-management.md Freshness).
-MODEL = "claude-sonnet-5-5"
+# The CLI's alias for the newest Sonnet (dependency-management.md Reviewer Model
+# Carve-Out). The posted review names the version that ran.
+MODEL = "sonnet"
 
 
 class ReviewError(Exception):
@@ -199,6 +199,9 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
                 or envelope.get("subtype") != "success"):
             raise ReviewError("Claude did not complete a successful review; retry after checking subscription access")
         review = validate_review(envelope.get("structured_output"))
+        usage = envelope.get("modelUsage")
+        if not isinstance(usage, dict) or not any(MODEL in name for name in usage):
+            raise ReviewError(f"Claude did not report a {MODEL} model for this review; check the pinned CLI's modelUsage output and retry")
 
         if changed and not any(f["severity"] == "blocking" for f in review["findings"]):
             try:
@@ -216,7 +219,7 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
         raise ReviewError("PR changed during review; refusing to post a stale verdict; retry")
     marker = lane["quality_marker"]
     body = f"{marker}\n{receipt}## Claude code review\n\nReviewed commit: {head}. Code quality and bugs only.\n"
-    body += f"\n{quote_markdown(review['summary'])}\n"
+    body += f"\n{quote_markdown(review['summary'])}\n\nReviewer model: {', '.join(sorted(usage))}\n"
     blocking = [finding for finding in review["findings"] if finding["severity"] == "blocking"]
     advisory = [finding for finding in review["findings"] if finding["severity"] == "advisory"]
     for severity, findings in (("Blocking", blocking), ("Advisory", advisory)):
