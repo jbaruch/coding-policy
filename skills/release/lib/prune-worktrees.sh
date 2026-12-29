@@ -1053,11 +1053,13 @@ read_origin_tips() { # <shared>
   local listing="$WORKDIR/origin-refs"
   if [[ -z "$ORIGIN_TIPS" ]] && ! ORIGIN_TIPS="$(mktemp "${TMPDIR:-/tmp}/prune-worktrees.XXXXXX" 2>"$ERRFILE")"; then ORIGIN_TIPS=""; return 1; fi
   local rc=0
-  git -C "$1" ls-remote origin 'refs/heads/*' 'refs/pull/*/head' >"$listing" 2>"$ERRFILE" || rc=$?
+  git -C "$1" ls-remote origin 'refs/heads/*' 'refs/pull/*/head' >"$listing.new" 2>"$ERRFILE" || rc=$?
   if (( rc != 0 )); then
     network_failure "$rc" "$1" ls-remote origin "'refs/heads/*'" "'refs/pull/*/head'"
     return 1
   fi
+  # The final report reads this listing, so a failed refresh keeps the last good one.
+  mv -f "$listing.new" "$listing" 2>"$ERRFILE" || return 1
   local ok=0
   if python3 - "$1" "$listing" "$ORIGIN_TIPS" 2>"$ERRFILE" <<'PY'
 import subprocess
