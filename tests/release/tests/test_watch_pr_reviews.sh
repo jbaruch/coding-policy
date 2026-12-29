@@ -428,7 +428,9 @@ deferred_run() {
   ELAPSED=$(jq -r '.watch.elapsed_seconds' <<<"$OUT")
   assert_eq "result" "ready" "$(result_of "$OUT")" || return 1
   assert_eq "poll count" "2" "$(calls)" || return 1
-  assert_eq "listener files left" "" "$(ls -A "$TMPDIR_TEST/tmp")"
+  local left
+  left=$(ls -A "$TMPDIR_TEST/tmp") || return 1
+  assert_eq "listener files left" "" "$left"
 }
 
 test_event_wakes_the_watch() {

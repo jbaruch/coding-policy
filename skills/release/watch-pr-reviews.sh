@@ -78,7 +78,7 @@ report_listener_failure() {
 # Attach before the first snapshot: earlier events are never replayed.
 start_listener() {
   local owner="$1" repo="$2" pr="$3" tries
-  if ! LISTENER_DIR="$(mktemp -d)"; then
+  if ! LISTENER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/watch-pr-reviews.XXXXXX")"; then
     echo "error: mktemp -d failed; check TMPDIR and re-run" >&2
     exit 2
   fi
