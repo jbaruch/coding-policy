@@ -1,3 +1,7 @@
+## 0.10.143 — 2026-12-29
+
+- feat(ci): run each review lane on the newest model of its line (#1019)
+
 ## 0.10.142 — 2026-12-29
 
 - fix(release): wake the PR watcher on GitHub events, not a timer (#1018)
