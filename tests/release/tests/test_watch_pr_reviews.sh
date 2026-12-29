@@ -22,9 +22,12 @@
 #  11. Env-var validation — INTERVAL=0 and INTERVAL>BUDGET → exit 2.
 #  12. Poll failure → exit 2.
 #  13. Non-JSON snapshot → exit 2.
+#  14. A PR event wakes the watch; without one it re-reads at the interval.
+#  15. A listener that cannot attach warns and leaves the interval re-read.
+#  16. UNKNOWN mergeability, which sends no event, is re-read early.
 #
 # Approach mirrors test_resolve_publish_run.sh: source the script (the main()
-# guard prevents auto-run) and override `fetch_snapshot` + `sleep`. Because
+# guard prevents auto-run) and override `fetch_snapshot`, `sleep` + `gh`. Because
 # main() runs fetch_snapshot inside a command substitution (its own subshell),
 # "which call is this" can't live in a shell variable — state lives in a
 # tempfile the mock appends to and indexes into for each call's queued
@@ -103,18 +106,43 @@ fetch_snapshot() {
   esac
 }
 
-# Override sleep — record without waiting.
-sleep() { echo "$1" >> "$TMPDIR_TEST/sleeps"; }
+# Override sleep — no waiting, except that the first call of a run blocks until
+# the background `gh` stub has reported, so the attach loop never outruns it.
+SYNCED=0
+sleep() {
+  [[ "$SYNCED" == 0 ]] || return 0
+  SYNCED=1
+  read -r _ < "$TMPDIR_TEST/reported"
+}
+
+# Override `gh event listen`: MOCK_EVENTS events are already on stdout when it
+# reports attached, then it blocks on a FIFO until the watcher stops it.
+gh() {
+  [[ "$1 $2" == "event listen" ]] || { echo "mock gh: unexpected call: $*" >&2; return 2; }
+  if [[ "$MOCK_EVENTS" == refuse ]]; then
+    echo "mock: no free subscription" >&2
+    echo go > "$TMPDIR_TEST/reported"
+    return 1
+  fi
+  local i
+  for (( i = 0; i < MOCK_EVENTS; i++ )); do echo '{"type":"event"}'; done
+  echo "Listening for events." >&2
+  echo go > "$TMPDIR_TEST/reported"
+  read -r _ < "$TMPDIR_TEST/block"
+}
 
 reset_mocks() {
-  : > "$MOCK_CALLS_FILE"; : > "$MOCK_QUEUE_FILE"; : > "$TMPDIR_TEST/sleeps"
+  : > "$MOCK_CALLS_FILE"; : > "$MOCK_QUEUE_FILE"
+  # Fresh FIFOs, so a stopped listener of an earlier test can never answer.
+  rm -f "$TMPDIR_TEST/reported" "$TMPDIR_TEST/block"
+  mkfifo "$TMPDIR_TEST/reported" "$TMPDIR_TEST/block" || { echo "fatal: mkfifo failed" >&2; exit 2; }
   INTERVAL_SEC=1
   BUDGET_SEC=3
+  MOCK_EVENTS=0
 }
 
 queue() { for s in "$@"; do echo "$s" >> "$MOCK_QUEUE_FILE"; done; }
 calls() { wc -l < "$MOCK_CALLS_FILE" | tr -d ' '; }
-sleeps() { [[ -f "$TMPDIR_TEST/sleeps" ]] || { echo 0; return; }; wc -l < "$TMPDIR_TEST/sleeps" | tr -d ' '; }
 
 # Build a compact snapshot JSON. Args: mergeable mstatus ci codex claude [gh_comments claude_comments]
 snap() {
@@ -188,7 +216,8 @@ test_ready_first_poll() {
   assert_eq "exit code" "0" "$rc" || return 1
   assert_eq "result" "ready" "$(result_of "$out")" || return 1
   assert_eq "poll count" "1" "$(calls)" || return 1
-  assert_eq "sleep count" "0" "$(sleeps)" || return 1
+  # An immediately ready PR never waits between snapshots.
+  assert_eq "elapsed" "0" "$(jq -r '.watch.elapsed_seconds' <<<"$out")" || return 1
 }
 
 # A historical RULED snapshot cannot clear the gate.
@@ -214,7 +243,7 @@ test_deferred_ready() {
   assert_eq "exit code" "0" "$rc" || return 1
   assert_eq "result" "ready" "$(result_of "$out")" || return 1
   assert_eq "poll count" "2" "$(calls)" || return 1
-  assert_eq "sleep count" "1" "$(sleeps)" || return 1
+  assert_eq "elapsed" "1" "$(jq -r '.watch.elapsed_seconds' <<<"$out")" || return 1
 }
 
 # --- Test 3: both bots required (a lone verdict is not ready) -----------------
@@ -369,6 +398,47 @@ test_non_json() {
   echo "$err" | grep "non-JSON" >/dev/null || { echo "    FAIL: should flag non-JSON, got: ${err}" >&2; return 1; }
 }
 
+# Runs a pending snapshot followed by a ready one at production-sized knobs and
+# sets OUT, ERR, ELAPSED. Args: events, interval, first snapshot's mergeability.
+deferred_run() {
+  reset_mocks
+  MOCK_EVENTS="$1"
+  # shellcheck disable=SC2034  # read by the sourced watch-pr-reviews.sh
+  INTERVAL_SEC="$2"
+  # shellcheck disable=SC2034  # read by the sourced watch-pr-reviews.sh
+  BUDGET_SEC=900
+  queue "$(snap "$3" BLOCKED pending none none)" "$(snap MERGEABLE CLEAN success APPROVED APPROVED)"
+  mkdir -p "$TMPDIR_TEST/tmp"
+  OUT=$(TMPDIR="$TMPDIR_TEST/tmp" main jbaruch coding-policy 42 2>"$TMPDIR_TEST/err") || return 1
+  ERR=$(cat "$TMPDIR_TEST/err")
+  ELAPSED=$(jq -r '.watch.elapsed_seconds' <<<"$OUT")
+  assert_eq "result" "ready" "$(result_of "$OUT")" || return 1
+  assert_eq "poll count" "2" "$(calls)" || return 1
+  assert_eq "listener files left" "" "$(ls -A "$TMPDIR_TEST/tmp")"
+}
+
+test_event_wakes_the_watch() {
+  deferred_run 1 300 MERGEABLE || return 1
+  assert_eq "elapsed" "1" "$ELAPSED" || return 1
+  assert_eq "stderr" "" "$ERR"
+}
+
+test_quiet_pr_is_reread_at_the_interval() {
+  deferred_run 0 300 MERGEABLE || return 1
+  assert_eq "elapsed" "300" "$ELAPSED"
+}
+
+test_refused_listener_falls_back_to_the_interval() {
+  deferred_run refuse 300 MERGEABLE || return 1
+  assert_eq "elapsed" "300" "$ELAPSED" || return 1
+  [[ "$ERR" == *"did not attach"*"no free subscription"* ]] || { echo "    FAIL: missing listener warning, got: ${ERR}" >&2; return 1; }
+}
+
+test_unknown_mergeability_is_reread_early() {
+  deferred_run 0 300 UNKNOWN || return 1
+  assert_eq "elapsed" "15" "$ELAPSED"
+}
+
 # `run_suite`, not `main`: the sourced script under test owns `main`.
 # Progress goes to stderr; stdout carries one JSON result.
 run_suite() {
@@ -392,6 +462,10 @@ run_suite() {
   run "INTERVAL_SEC > BUDGET_SEC rejected" test_interval_gt_budget_rejected
   run "poll-pr-reviews.sh failure exits 2" test_poll_failure
   run "non-JSON snapshot exits 2" test_non_json
+  run "a PR event wakes the watch" test_event_wakes_the_watch
+  run "a quiet PR is re-read at the interval" test_quiet_pr_is_reread_at_the_interval
+  run "a refused listener warns and re-reads at the interval" test_refused_listener_falls_back_to_the_interval
+  run "UNKNOWN mergeability is re-read early" test_unknown_mergeability_is_reread_early
   printf '{"suite":"test_watch_pr_reviews.sh","passed":%d,"failed":%d}\n' "$PASS_COUNT" "$FAIL_COUNT"
   [[ $FAIL_COUNT -eq 0 ]]
 }

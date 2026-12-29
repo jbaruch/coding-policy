@@ -48,7 +48,8 @@
 ## Always Watch CI
 
 - After every push, watch the CI run to completion — never assume it will pass
-- Use `gh run watch <id> --interval 30` (its 3-second default exhausts the GitHub API quota) or equivalent to monitor the run in real time
+- Pull requests wait on events, never a timer: `gh event listen --resource <pr-url> --event <types>`, then read the state once after it attaches and once per event. Never `gh pr checks --watch`; every poller on an account drains one shared API quota
+- Use `gh run watch <id> --interval 30` (its 3-second default exhausts the GitHub API quota) only for a run with no pull request, such as a tag, publish or dispatch run
 - If CI fails, inspect the logs immediately, fix the issue, and push again
 - A task is not done until CI is green
 - Watch the event, not a stopwatch: bind the watch to the terminal signal it awaits — a run's `conclusion`, a review verdict posted, a moderation `pass` — never to an agent-chosen elapsed time

@@ -138,6 +138,7 @@ main() {
 
   # 6.
   stage watch watch-pr-reviews.sh
+  stub "$TMP/bin/gh" 1 ''
   stub "$STAGE/poll-pr-reviews.sh" 3 ''
   run watch-pr-reviews.sh owner repo 1
   if [[ $RC -eq 2 && "$ERRTEXT" == *"poll-pr-reviews.sh failed"* ]] && reached poll-pr-reviews.sh; then
