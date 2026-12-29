@@ -24,6 +24,7 @@
 #  13. Non-JSON snapshot → exit 2.
 #  14. A PR event wakes the watch; without one it re-reads at the interval.
 #  15. A listener that cannot attach warns and leaves the interval re-read.
+#      One that stops after attaching warns once and does the same.
 #  16. UNKNOWN mergeability, which sends no event, is re-read early.
 #
 # Approach mirrors test_resolve_publish_run.sh: source the script (the main()
@@ -110,13 +111,18 @@ fetch_snapshot() {
 # the background `gh` stub has reported, so the attach loop never outruns it.
 SYNCED=0
 sleep() {
-  [[ "$SYNCED" == 0 ]] || return 0
+  if [[ "$SYNCED" == 1 ]]; then
+    # A dropped listener is gone before the next check, not at some later one.
+    [[ "$MOCK_EVENTS" != drop ]] || wait "$LISTENER_PID" 2>/dev/null
+    return 0
+  fi
   SYNCED=1
   read -r _ < "$TMPDIR_TEST/reported"
 }
 
-# Override `gh event listen`: MOCK_EVENTS events are already on stdout when it
-# reports attached, then it blocks on a FIFO until the watcher stops it.
+# Override `gh event listen`. MOCK_EVENTS: 0 no event, 1 one event already on
+# stdout when it reports attached, refuse to attach, or drop after attaching.
+# Otherwise it blocks on a FIFO until the watcher stops it.
 gh() {
   [[ "$1 $2" == "event listen" ]] || { echo "mock gh: unexpected call: $*" >&2; return 2; }
   if [[ "$MOCK_EVENTS" == refuse ]]; then
@@ -124,10 +130,13 @@ gh() {
     echo go > "$TMPDIR_TEST/reported"
     return 1
   fi
-  local i
-  for (( i = 0; i < MOCK_EVENTS; i++ )); do echo '{"type":"event"}'; done
+  [[ "$MOCK_EVENTS" != 1 ]] || echo '{"type":"event"}'
   echo "Listening for events." >&2
   echo go > "$TMPDIR_TEST/reported"
+  if [[ "$MOCK_EVENTS" == drop ]]; then
+    echo "mock: stream lost" >&2
+    return 1
+  fi
   read -r _ < "$TMPDIR_TEST/block"
 }
 
@@ -434,6 +443,13 @@ test_refused_listener_falls_back_to_the_interval() {
   [[ "$ERR" == *"did not attach"*"no free subscription"* ]] || { echo "    FAIL: missing listener warning, got: ${ERR}" >&2; return 1; }
 }
 
+test_dropped_listener_warns_once() {
+  deferred_run drop 300 MERGEABLE || return 1
+  assert_eq "elapsed" "300" "$ELAPSED" || return 1
+  assert_eq "warnings" "1" "$(grep -c 'gh event listen stopped' <<<"$ERR")" || return 1
+  [[ "$ERR" == *"stream lost"* ]] || { echo "    FAIL: missing listener diagnostic, got: ${ERR}" >&2; return 1; }
+}
+
 test_unknown_mergeability_is_reread_early() {
   deferred_run 0 300 UNKNOWN || return 1
   assert_eq "elapsed" "15" "$ELAPSED"
@@ -465,6 +481,7 @@ run_suite() {
   run "a PR event wakes the watch" test_event_wakes_the_watch
   run "a quiet PR is re-read at the interval" test_quiet_pr_is_reread_at_the_interval
   run "a refused listener warns and re-reads at the interval" test_refused_listener_falls_back_to_the_interval
+  run "a dropped listener warns once and re-reads at the interval" test_dropped_listener_warns_once
   run "UNKNOWN mergeability is re-read early" test_unknown_mergeability_is_reread_early
   printf '{"suite":"test_watch_pr_reviews.sh","passed":%d,"failed":%d}\n' "$PASS_COUNT" "$FAIL_COUNT"
   [[ $FAIL_COUNT -eq 0 ]]

@@ -69,6 +69,12 @@ stop_listener() {
   return 0
 }
 
+# Say once that events stopped, and why; the interval re-read carries on.
+report_listener_failure() {
+  echo "warning: gh event listen $1; reading the PR every ${INTERVAL_SEC}s instead — run 'gh event listen --help' (needs gh 2.107 or newer) to check it: $(cat "$LISTENER_DIR/status")" >&2
+  kill -0 "$LISTENER_PID" 2>/dev/null || LISTENER_PID=""
+}
+
 # Attach before the first snapshot: earlier events are never replayed.
 start_listener() {
   local owner="$1" repo="$2" pr="$3" tries
@@ -96,7 +102,7 @@ start_listener() {
     kill -0 "$LISTENER_PID" 2>/dev/null || break
     sleep 1
   done
-  echo "warning: gh event listen did not attach; reading the PR every ${INTERVAL_SEC}s instead — run 'gh event listen --help' (needs gh 2.107 or newer) to check it: $(cat "$LISTENER_DIR/status")" >&2
+  report_listener_failure "did not attach"
 }
 
 # Wait up to $1 seconds for a new event, checking the local event file only.
@@ -111,6 +117,9 @@ wait_for_event() {
     if (( count > EVENTS_SEEN )); then
       EVENTS_SEEN=$count
       return 0
+    fi
+    if [[ -n "$LISTENER_PID" ]] && ! kill -0 "$LISTENER_PID" 2>/dev/null; then
+      report_listener_failure "stopped"
     fi
   done
 }
