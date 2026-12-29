@@ -67,5 +67,6 @@ Both reviewers emit findings in their review bodies. Reply in a PR comment citin
 
 Read both bodies before merge. On failed authentication, renew the subscription
 token in coding-policy and rerun the failed job. Do not use API-key fallback or
-request Copilot. The workflow pins the Claude CLI; recheck the model pin when
-Renovate updates the CLI and at the weekly capability refresh.
+request Copilot. The workflow pins both CLIs. Each lane picks the
+newest model of its line at run time, Sol for policy and Sonnet for quality, and
+the review names the model that ran.

@@ -88,3 +88,12 @@ The full preconditions and authority-of-record detail of each `rules/dependency-
   3. The gateway records the version it serves at each point, so an answer can be traced to its model version
   4. The caller reaches the gateway through `JEV_ENDPOINT` set by its host or launcher (`skills/jev/references/client-contract.md`)
 - A caller that sends to the public TypeSafe endpoint does NOT qualify; it pins a model version
+
+## Reviewer Model Carve-Out
+
+- A CI review lane MAY run the newest model of one line in place of a pinned model version
+- Preconditions (all required):
+  1. The provider picks the version: its CLI's own alias, or the highest listed version of the line in its CLI's model catalog
+  2. The line itself is fixed in the repository; moving to another line is a reviewed change
+  3. Every posted review names the exact model that ran
+  4. The lane fails without a verdict when it cannot resolve a model; it never falls back to another line
