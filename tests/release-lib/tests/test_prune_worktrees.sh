@@ -408,8 +408,9 @@ main() {
   add_wt "$SHARED" test/untracked "$ROOT/one-untracked"; printf 'z\n' > "$ROOT/one-untracked/scratch" || die "write failed"
   git -C "$SHARED" config status.showUntrackedFiles no || die "config failed"
   add_wt "$SHARED" test/modified "$ROOT/one-modified"; printf 'changed\n' > "$ROOT/one-modified/f" || die "write failed"
-  quiet "detached add failed" git -C "$SHARED" worktree add -q --detach "$ROOT/one-detached" origin/main
-  commit_in "$ROOT/one-detached" d
+  local detached="$ROOT/One ..DETACHED_lock"
+  quiet "detached add failed" git -C "$SHARED" worktree add -q --detach "$detached" origin/main
+  commit_in "$detached" d
   add_wt "$SHARED" test/locked "$ROOT/one-locked"; git -C "$SHARED" worktree lock "$ROOT/one-locked" || die "lock failed"
   git -C "$SHARED" branch --no-track merged-no-wt origin/main || die "branch failed"
   git -C "$SHARED" branch --no-track unmerged-no-wt origin/main || die "branch failed"
@@ -434,13 +435,33 @@ main() {
   echo "5b. a merged clean worktree needs no backup"
   if [[ -z "$(removed_backup "$ROOT/one-merged")" ]]; then pass; else fail "clean backup: out=$OUT"; fi
   echo "6. a detached worktree holding an unpushed commit is kept"
-  if [[ "$(kept_reason "$ROOT/one-detached")" == unpushed ]] && [[ -d "$ROOT/one-detached" ]]; then pass; else fail "out=$OUT"; fi
+  if [[ "$(kept_reason "$detached")" == unpushed ]] && [[ -d "$detached" ]]; then pass; else fail "out=$OUT"; fi
   echo "7. locked worktree is kept"
   if [[ "$(kept_reason "$ROOT/one-locked")" == locked ]] && [[ -d "$ROOT/one-locked" ]]; then pass; else fail "out=$OUT"; fi
   echo "9. the shared checkout is never listed and the default branch survives"
   if ! mentions_path "$SHARED" && has_branch "$SHARED" main && [[ "$(field default_branch)" == main ]]; then pass; else fail "out=$OUT"; fi
   echo "10. merged branch without a worktree is deleted; unmerged one is kept"
   if [[ "$(branches_deleted)" == *merged-no-wt* ]] && ! has_branch "$SHARED" merged-no-wt && [[ "$(branch_kept_reason unmerged-no-wt)" == unpushed ]] && has_branch "$SHARED" unmerged-no-wt; then pass; else fail "out=$OUT"; fi
+
+  echo "6b. the detached rescue command avoids taken names and pushes the commit"
+  local tip command stage=plain rescue=chore/rescue-one-detached-lock
+  tip="$(git -C "$detached" rev-parse HEAD)" || die "cannot read detached HEAD"
+  command="$(kept_field "$detached" command)" || die "cannot read rescue command"
+  if [[ "$command" == *"switch -c $rescue &&"* ]]; then
+    stage="local branch named chore"; rescue=chore-2/rescue-one-detached-lock
+    git -C "$SHARED" branch chore main || die "cannot reserve chore"
+    run "$SHARED" --only "$detached"
+    command="$(kept_field "$detached" command)" || die "cannot read rescue command"
+  fi
+  if (( RC == 0 )) && [[ "$command" == *"switch -c $rescue &&"* ]]; then
+    stage="name taken only on origin"
+    git -C "$SEED" push -q origin "main:refs/heads/$rescue" || die "cannot reserve origin branch"
+    run "$SHARED" --only "$detached"
+    command="$(kept_field "$detached" command)" || die "cannot read rescue command"
+  fi
+  if [[ "$stage" == "name taken only on origin" ]] && (( RC == 0 )) && [[ -n "$command" ]] && bash -c "$command" \
+    && [[ "$(git -C "$BARE" rev-parse "refs/heads/$rescue-${tip:0:8}")" == "$tip" ]]; then
+    pass; else fail "stage=$stage command=$command out=$OUT err=$ERRTEXT"; fi
 
   # --- 2. merged via origin: commit on a branch, land it on origin main, prune.
   mk_repo two
