@@ -277,7 +277,7 @@ t_happy() {
 
 # The reviewer's model pin. Renewing the pin in fleet-review-one.sh means
 # renewing it here too — a dropped or misspelled flag must fail this suite.
-PIN_MODEL="gpt-5.6-sol"
+PIN_MODEL="gpt-6.2-sol"
 PIN_EFFORT='model_reasoning_effort="high"'
 
 # has_pair <argv-log> <flag> <value>: true when <flag> is immediately followed

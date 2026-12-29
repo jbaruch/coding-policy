@@ -230,7 +230,7 @@ main() {
           --json \
           --skip-git-repo-check \
           --dangerously-bypass-approvals-and-sandbox \
-          --model gpt-5.6-sol \
+          --model gpt-6.2-sol \
           -c 'model_reasoning_effort="high"' \
           --output-schema "$schema" \
           --output-last-message "$out" \
