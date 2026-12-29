@@ -1,3 +1,7 @@
+## 0.10.144 — 2026-12-29
+
+- fix(release): print a runnable command for detached worktrees (#1016)
+
 ## 0.10.143 — 2026-12-29
 
 - feat(ci): run each review lane on the newest model of its line (#1019)
