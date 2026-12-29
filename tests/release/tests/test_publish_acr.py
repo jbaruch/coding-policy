@@ -53,6 +53,224 @@ class PublishAcrTest(unittest.TestCase):
         return subprocess.run(["bash", str(SOURCE), str(self.repo), *([source] if source else [])], cwd=self.root,
                               env=self.env, capture_output=True, text=True)
 
+    def gate_fixture(self):
+        self.env.update(GITHUB_REPOSITORY="o/r", GH_TOKEN="fixture-github",
+                        GIT_CONFIG_GLOBAL=str(self.root / "gitconfig"))
+        self.git("config", "--global", f"url.{self.remote}.insteadOf", "https://github.com/o/r.git")
+        for name in ("alpha", "beta"):
+            directory = self.repo / "skills" / name
+            directory.mkdir(parents=True)
+            (directory / "SKILL.md").write_text("fixture\n")
+        self.commit_source()
+        self.base = self.head
+        self.git("tag", "v0.1.0")
+        self.git("push", "-q", "origin", "v0.1.0")
+        (self.bin / "base").write_text(self.base)
+        (self.bin / "head").write_text(self.head)
+        self.calls = self.bin / "calls"
+        self.verdict = self.bin / "verdict"
+        self.answer = {"ok": True, "result": {"model": "fixture-model", "rubric_version": "v4",
+                       "dimensions": {key: {"score": 3} for key in
+                                      ("description", "structure", "concision", "clarity")}}}
+        for command, script in {
+            "claude": """
+                print(json.dumps(dict(is_error=False, subtype="success",
+                                      structured_output=dict(summary="Clean.", findings=[]))))
+            """,
+            "acr": """
+                op = sys.argv[1]
+                if op == "validate":
+                    emit(dict(ok=True, result=dict(valid=True, name="o/r", version="0.4.0")))
+                elif op == "lint":
+                    assert sys.argv[2:] == ["--json"]
+                    if (here / "lint-fail").exists():
+                        sys.exit(1)
+                    emit(dict(ok=True, result=dict(skills=[dict(path=str(p)) for p in
+                                                         Path(".").glob("skills/*/SKILL.md")])))
+                elif op == "review":
+                    assert sys.argv[3:] == ["--runner", "claude", "--json"]
+                    assert os.getenv("CLAUDE_CODE_OAUTH_TOKEN") == "fixture-subscription"
+                    assert "GH_TOKEN" not in os.environ
+                    with (here / "calls").open("a") as log:
+                        print(sys.argv[2], file=log)
+                    print((here / "answer").read_text())
+                    if (here / "review-fail").exists():
+                        sys.exit(1)
+                elif op == "publish":
+                    (here / "published").touch()
+                    emit(dict(ok=True))
+                else:
+                    sys.exit(2)
+            """,
+            "gh": """
+                route = next(x for x in sys.argv if x.startswith("repos/o/r/"))
+                base = (here / "base").read_text()
+                head = (here / "head").read_text()
+                pr = dict(number=7, state="open", base=dict(ref="main"),
+                          head=dict(sha=head, repo=dict(full_name="o/r")))
+                if route.endswith("/pulls/7"):
+                    emit(pr)
+                elif "/reviews" in route:
+                    file = here / "verdict"
+                    if "--method" in sys.argv:
+                        data = json.load(sys.stdin)
+                        data.update(id=1, submitted_at="2025-01-01T00:00:00Z",
+                                    user=dict(login="jbaruch-claude-reviewer[bot]"),
+                                    state={"APPROVE":"APPROVED","REQUEST_CHANGES":"CHANGES_REQUESTED"}[data["event"]])
+                        file.write_text(json.dumps(data))
+                        emit(data)
+                    else:
+                        assert "--paginate" in sys.argv
+                        rows = [json.loads(file.read_text())] if file.exists() else []
+                        emit([[], rows] if "--slurp" in sys.argv else rows)
+                elif "/commits/" in route:
+                    pr.update(merged_at="2025-01-02T00:00:00Z", merge_commit_sha=route.split("/")[4])
+                    emit([[pr]])
+                elif "/releases?" in route:
+                    assets = [dict(name=n, id=i, state="uploaded") for i, n in enumerate(
+                              ["acr-package.json", "checksums.txt", "r-0.1.0.tar.gz"], 1)]
+                    emit([[dict(draft=True, prerelease=False, tag_name="v0.2.0"),
+                           dict(draft=False, prerelease=False, published_at="2024-02-01T00:00:00Z",
+                                tag_name="tools", assets=[])],
+                          [dict(draft=False, prerelease=False, published_at="2024-01-01T00:00:00Z",
+                                tag_name="v0.1.0", assets=assets)]] if base else [[]])
+                elif route.endswith("/assets/1"):
+                    emit(dict(metadataVersion=1, name="o/r", tag="v0.1.0", version="0.1.0", commit=base,
+                              archive=dict(name="r-0.1.0.tar.gz"),
+                              files=[dict(path="skills/"+n+"/SKILL.md") for n in ["alpha", "beta"]]))
+                elif route.endswith("/git/ref/tags/v0.1.0"):
+                    emit(dict(object=dict(sha=base)))
+                else:
+                    sys.exit(1)
+            """,
+        }.items():
+            stub = self.bin / command
+            stub.write_text("#!/usr/bin/env python3\nimport json, os, sys\nfrom pathlib import Path\n"
+                            "here = Path(__file__).parent\ndef emit(obj): print(json.dumps(obj))\n"
+                            + textwrap.dedent(script))
+            stub.chmod(0o755)
+
+    def commit_source(self):
+        self.git("add", "-A")
+        self.git("commit", "-qm", "package", "--allow-empty")
+        self.git("push", "-q", "origin", "main")
+        self.head = self.git("rev-parse", "HEAD").strip()
+
+    def fleet(self, answer=None):
+        (self.bin / "answer").write_text(json.dumps(self.answer) if answer is None else answer)
+        (self.bin / "head").write_text(self.head)
+        self.git("push", "-q", "origin", "HEAD:refs/pull/7/head")
+        review = SOURCE.parents[2] / ".github/claude-review/review.py"
+        env = dict(self.env, REVIEWER_LOGIN="jbaruch-claude-reviewer[bot]",
+                   ACR_SKILL_GATE="true", CLAUDE_CODE_OAUTH_TOKEN="fixture-subscription")
+        result = subprocess.run(["python3", "-B", str(review), "o", "r", "7", "main"], cwd=self.root,
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result
+
+    def gated_publish(self, blocked=False):
+        result = subprocess.run(["bash", str(SOURCE), str(self.repo), self.head, "true"], cwd=self.root,
+                                env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2 if blocked else 0, result.stderr)
+        for directory in (self.repo, self.remote):
+            self.assertEqual(self.git("tag", "-l", "v0.4.0", cwd=directory).strip(), "" if blocked else "v0.4.0")
+        self.assertEqual((self.bin / "published").exists(), not blocked)
+
+    def test_review_script_change_across_failed_release_once_and_tag_equivalent_merge(self):
+        self.gate_fixture()
+        (self.repo / "skills/alpha/run.sh").write_text("changed\n")
+        self.commit_source()
+        self.git("tag", "v0.2.0")
+        self.git("push", "-q", "origin", "v0.2.0")
+        (self.repo / "agent-plugin.yaml").write_text("version: 0.4.0\n")
+        self.commit_source()
+        result = self.fleet()
+        for field in ("fixture-model", "v4", "description", "structure", "concision", "clarity"):
+            self.assertIn(field, result.stderr)
+        self.assertEqual(json.loads(self.fleet().stdout)["state"], "already_reviewed")
+        self.commit_source()  # Merge SHA differs from the reviewed head, tree is identical.
+        self.gated_publish()
+        self.assertEqual(self.calls.read_text().splitlines(), ["./skills/alpha/SKILL.md"])
+
+    def test_first_publication_and_unreliable_baseline_review_every_skill(self):
+        self.gate_fixture()
+        for base in ("", "b" * 40):
+            with self.subTest(base=base):
+                (self.bin / "base").write_text(base)
+                self.fleet()
+                self.assertEqual(self.calls.read_text().splitlines(),
+                                 ["./skills/alpha/SKILL.md", "./skills/beta/SKILL.md"])
+                self.calls.unlink()
+                self.verdict.unlink()
+                self.commit_source()
+
+    def test_reference_and_directory_rename_use_current_paths(self):
+        self.gate_fixture()
+        (self.repo / "skills/alpha/ref.md").write_text("changed")
+        self.git("mv", "skills/beta", "skills/gamma")
+        self.commit_source()
+        self.fleet()
+        self.assertEqual(self.calls.read_text().splitlines(), ["./skills/alpha/SKILL.md", "./skills/gamma/SKILL.md"])
+
+    def test_lint_failure_prevents_review_and_tag_even_with_prior_approval(self):
+        self.gate_fixture()
+        (self.bin / "base").write_text("")
+        (self.bin / "lint-fail").touch()
+        self.fleet()
+        self.assertFalse(self.calls.exists())
+        self.assertEqual(json.loads(self.verdict.read_text())["state"], "CHANGES_REQUESTED")
+        (self.bin / "lint-fail").unlink()
+        self.verdict.unlink()
+        self.fleet()
+        (self.bin / "lint-fail").touch()
+        self.gated_publish(blocked=True)
+
+    def test_unscored_low_malformed_and_unsuccessful_reviews_never_tag(self):
+        self.gate_fixture()
+        (self.bin / "base").write_text("")
+        for key, value in (("description", 2), ("structure", None), ("concision", "3"), ("clarity", 5),
+                           ("clarity", 3.0), ("missing", None), ("ok", False), ("json", None),
+                           ("duplicate", None), ("exit", 1)):
+            with self.subTest(key=key, value=value):
+                data = json.loads(json.dumps(self.answer))
+                if key == "missing":
+                    del data["result"]["dimensions"]["clarity"]
+                elif key == "ok":
+                    data["ok"] = value
+                elif key == "exit":
+                    (self.bin / "review-fail").touch()
+                elif key not in ("json", "duplicate"):
+                    data["result"]["dimensions"][key]["score"] = value
+                output = json.dumps(data)
+                if key == "duplicate":
+                    output = '{"ok":false,' + output[1:]
+                self.fleet("{" if key == "json" else output)
+                self.assertEqual(json.loads(self.verdict.read_text())["state"], "CHANGES_REQUESTED")
+                self.assertEqual(self.calls.read_text().splitlines(), ["./skills/alpha/SKILL.md"])
+                self.gated_publish(blocked=True)
+                self.verdict.unlink()
+                self.calls.unlink()
+                self.commit_source()
+
+    def test_require_trusted_live_bound_approval_even_with_no_changed_skills(self):
+        self.gate_fixture()
+        self.gated_publish(blocked=True)
+        self.fleet()
+        self.assertFalse(self.calls.exists())
+        approved = json.loads(self.verdict.read_text())
+        for patch in ({"user": {"login": "someone"}}, {"commit_id": "a" * 40}, {"state": "DISMISSED"},
+                      {"body": approved["body"].replace("<!-- acr-", "> <!-- acr-")}):
+            with self.subTest(patch=patch):
+                self.verdict.write_text(json.dumps({**approved, **patch}))
+                self.gated_publish(blocked=True)
+        self.verdict.write_text(json.dumps(approved))
+        (self.bin / "base").write_text("")
+        self.gated_publish(blocked=True)
+        (self.bin / "base").write_text(self.base)
+        (self.repo / "agent-plugin.yaml").write_text("merge changed content\n")
+        self.commit_source()
+        self.gated_publish(blocked=True)
+
     def test_new_tag_publishes_and_same_commit_retry_preserves_it(self):
         first = self.publish()
         self.assertEqual(first.returncode, 0, first.stderr)
@@ -251,7 +469,7 @@ class PublishAcrTest(unittest.TestCase):
         text = ACTION.read_text()
         self.assertIn("      shell: bash\n", text)
         bindings, run = text.split("      env:\n", 1)[1].split("      run: ", 1)
-        inputs = {"path": str(self.repo), "bin-directory": str(self.bin), "source-commit": self.head}
+        inputs = {"path": str(self.repo), "bin-directory": str(self.bin), "source-commit": self.head, "skill-gate": "false"}
         environment = dict(self.env, GITHUB_ACTION_PATH=str(ACTION.parent))
         for line in bindings.splitlines():
             match = re.fullmatch(r"        ([A-Z_]+): \$\{\{ inputs\.([a-z-]+) \}\}", line)
@@ -277,6 +495,10 @@ class PublishAcrTest(unittest.TestCase):
         self.assertTrue(json.loads(result.stdout)["ok"])
         self.assertTrue((self.root / "published").exists())
         self.assertEqual(self.git("rev-parse", "v0.4.0").strip(), self.head)
+        environment["SKILL_GATE"] = "true"
+        result = subprocess.run(["bash", "-c", run], cwd=self.root, env=environment, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("validated package repository", result.stderr)
 
     def test_dirty_or_stale_default_never_creates_a_release_tag(self):
         (self.repo / "untracked").write_text("keep\n")

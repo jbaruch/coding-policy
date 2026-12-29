@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Bind the fleet App's ACR verdict to the Git tree and changed skill set.
+
+Fleet calls review() on the detached PR head. Only its acr review subprocess
+gets the isolated Claude environment. The publisher runs this file with ROOT
+and SHA, without Claude. Exit 0 authorizes tagging, 2 refuses. No stdout.
+The v1 line belongs immediately after the quality marker, before model text.
+"""
+
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import subprocess
+import sys
+
+from latest_quality_review import submitted_quality_reviews
+
+
+class GateError(Exception):
+    """Safe, actionable diagnostic for the job log and PR."""
+
+
+def run(root, *args, env=None):
+    # Never forward raw command output or the review job's credential set.
+    if env is None:
+        env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR") if k in os.environ}
+        if args[0] == "gh" and "GH_TOKEN" in os.environ:
+            env["GH_TOKEN"] = os.environ["GH_TOKEN"]
+    result = subprocess.run(args, cwd=root, env=env, capture_output=True)
+    if result.returncode:
+        raise GateError(f"{args[0]} {args[1]} failed ({result.returncode}). Check the CLI, access and package.")
+    return result.stdout
+
+
+def github(root, repo, endpoint, *options):
+    return json.loads(run(root, "gh", "api", *options, f"repos/{repo}/{endpoint}"))
+
+
+def published(root, repo):
+    """Only a finalized ACR release with a matching receipt and tag is a base."""
+    pages = github(root, repo, "releases?per_page=100", "--paginate", "--slurp")
+    releases = [r for page in pages for r in page
+                if r["draft"] is False and r["prerelease"] is False and r["published_at"]
+                and any(a["name"] == "acr-package.json" for a in r["assets"])]
+    if not releases:
+        return None
+    release = max(releases, key=lambda r: r["published_at"])
+    tag = release["tag_name"]
+    assets = {a["name"]: a["id"] for a in release["assets"] if a["state"] == "uploaded"}
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag) or "acr-package.json" not in assets:
+        return None
+    receipt = github(root, repo, f"releases/assets/{assets['acr-package.json']}",
+                     "-H", "Accept: application/octet-stream")
+    commit = receipt["commit"]
+    if (receipt["metadataVersion"] != 1 or receipt["name"] != repo or receipt["tag"] != tag
+            or receipt["version"] != tag[1:] or receipt["archive"]["name"] not in assets
+            or "checksums.txt" not in assets or not re.fullmatch("[0-9a-f]{40}", commit)
+            or github(root, repo, f"git/ref/tags/{tag}")["object"]["sha"] != commit):
+        return None
+    return commit, {f["path"] for f in receipt["files"]}
+
+
+def plan(root, repo, head):
+    lint = json.loads(run(root, "acr", "lint", "--json"))
+    if lint["ok"] is not True or not isinstance(lint["result"]["skills"], list):
+        raise GateError("Repair the package and run acr lint before publishing.")
+    skills = set()
+    for row in lint["result"]["skills"]:
+        path = PurePosixPath(row["path"])
+        if (path.is_absolute() or ".." in path.parts or len(path.parts) < 2
+                or path.name != "SKILL.md" or "error" in row):
+            raise GateError("Check the skill paths and errors in acr lint --json.")
+        skills.add(str(path))
+    changed = sorted(skills)
+    try:
+        baseline = published(root, repo) if skills else None
+        if baseline:
+            commit, files = baseline
+            paths = run(root, "git", "diff", "--no-renames", "--name-only", "-z", commit, head).split(b"\0")
+            changed = [s for s in changed if s not in files or
+                       any(p.startswith(os.fsencode(s.removesuffix("SKILL.md"))) for p in paths)]
+        elif skills:
+            print("No verified ACR publication. Checking every skill.", file=sys.stderr)
+    except (GateError, ValueError, KeyError, TypeError, OSError):
+        print("Cannot verify the published ACR baseline. Checking every skill.", file=sys.stderr)
+    tree = run(root, "git", "rev-parse", head + "^{tree}").decode().strip()
+    scope = hashlib.sha256(json.dumps(changed).encode()).hexdigest()
+    return changed, f"<!-- acr-skill-gate:v1 tree={tree} skills={scope} -->"
+
+
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise GateError("Duplicate JSON field. Check the ACR review output.")
+    return fields
+
+
+def review(root, repo, head, claude_env):
+    changed, marker = plan(root, repo, head)
+    for skill in changed:
+        output = run(root, "acr", "review", "./" + skill, "--runner", "claude", "--json", env=claude_env)
+        if any(value and value.encode() in output for value in
+               (claude_env["CLAUDE_CODE_OAUTH_TOKEN"], os.environ["GH_TOKEN"])):
+            raise GateError("Credential material in ACR output. Inspect runner isolation.")
+        data = json.loads(output, object_pairs_hook=unique_fields)
+        result = data["result"]
+        meta = {key: result[key] for key in ("rubric_version", "model")}
+        if data["ok"] is not True or not all(re.fullmatch(r"[A-Za-z0-9._-]+", v) for v in meta.values()):
+            raise GateError("Check ACR review success, rubric and model identity.")
+        scores = {key: result["dimensions"][key]["score"]
+                  for key in ("description", "structure", "concision", "clarity")}
+        logged = {k: v if type(v) is int or v is None else "invalid" for k, v in scores.items()}
+        print(json.dumps({"skill": skill, **meta, **logged}), file=sys.stderr)
+        if not all(type(v) is int and v in (3, 4) for v in scores.values()):
+            raise GateError(f"Fix {skill} and review the four ACR scores in the fleet log. Each must be 3 or 4.")
+    return marker
+
+
+def verify(root, repo, head):
+    _, marker = plan(root, repo, head)
+    pages = github(root, repo, f"commits/{head}/pulls?per_page=100", "--paginate", "--slurp")
+    merged = [pr for page in pages for pr in page if pr["merged_at"] and pr["merge_commit_sha"] == head
+              and pr["head"]["repo"]["full_name"] == repo]
+    if len(merged) != 1:
+        raise GateError("Publish the exact merge of one same-repository PR with fleet review.")
+    pr = merged[0]
+    lane = json.loads(run(root, "bash", str(Path(__file__).with_name("review-lanes.sh"))))
+    raw = run(root, "gh", "api", "--paginate", f"repos/{repo}/pulls/{pr['number']}/reviews?per_page=100")
+    reviews = submitted_quality_reviews(raw.decode(), lane["quality_login"])
+    latest = reviews[-1] if reviews else {}
+    reviewed = pr["head"]["sha"]
+    lines = (latest.get("body") or "").splitlines()
+    if (latest.get("state") != "APPROVED" or latest.get("commit_id") != reviewed
+            or lines[:2] != [lane["quality_marker"], marker]
+            or f"Reviewed commit: {reviewed}. Code quality and bugs only." not in lines):
+        raise GateError("Require fleet ACR approval for this exact tree and skill set. Sync the PR and review again.")
+
+
+if __name__ == "__main__":
+    try:
+        verify(Path(sys.argv[1]), os.environ["GITHUB_REPOSITORY"], sys.argv[2])
+    except GateError as exc:
+        print(f"publish-acr: {exc}", file=sys.stderr)
+        sys.exit(2)
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        print("publish-acr: check ACR lint output, GitHub release and PR review access.", file=sys.stderr)
+        sys.exit(2)

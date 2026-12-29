@@ -134,6 +134,9 @@ jobs:
       group: fleet-review-${{ github.event.inputs.repo }}-${{ github.event.inputs.pr }}-${{ matrix.lane }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
+    # Trusted, space-separated bare repo names. PR content cannot opt into paid calls.
+    env:
+      ACR_SKILL_GATE: ${{ matrix.lane == 'quality' && contains(format(' {0} ', vars.ACR_SKILL_GATE_REPOS), format(' {0} ', github.event.inputs.repo)) }}
     # Backstop so a stuck run cannot hold the concurrency slot and block the queue.
     timeout-minutes: 20
     steps:
@@ -142,10 +145,10 @@ jobs:
           persist-credentials: ${{ matrix.lane == 'quality' }}
 
       - uses: ./.github/actions/setup-acr-metadata
-        if: matrix.lane == 'policy'
+        if: matrix.lane == 'policy' || env.ACR_SKILL_GATE == 'true'
 
       - uses: actions/checkout@v7
-        if: matrix.lane == 'policy'
+        if: matrix.lane == 'policy' || env.ACR_SKILL_GATE == 'true'
         with:
           repository: jbaruch/agentic-context-registry
           # Renew with the ACR test and publish pin in a dedicated dependency change.
@@ -153,7 +156,7 @@ jobs:
           path: .test-dependencies/acr
           persist-credentials: false
       - name: Build the pinned ACR reviewer CLI
-        if: matrix.lane == 'policy'
+        if: matrix.lane == 'policy' || env.ACR_SKILL_GATE == 'true'
         working-directory: .test-dependencies/acr
         run: |
           set -euo pipefail

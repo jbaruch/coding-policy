@@ -25,6 +25,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from reviewer_failure import reviewer_failure_hint
 
+sys.path.insert(0, str(HERE.parents[1] / "skills/release"))
+import acr_skill_gate
+
 # Compatibility for existing diagnostic callers; both providers share the owner.
 claude_failure_hint = reviewer_failure_hint
 # Model IDs are version pins. Recheck alongside the Claude CLI Renovate update
@@ -110,6 +113,32 @@ def claude_command() -> list[str]:
     ]
 
 
+def already_reviewed(owner, repo, pr, endpoint, lane_command, lane, head):
+    pages = json.loads(run(["gh", "api", "--paginate", "--slurp", endpoint + "/reviews?per_page=100"]))
+    if (not isinstance(pages, list) or not all(isinstance(page, list) for page in pages)
+            or not all(isinstance(item, dict) for page in pages for item in page)):
+        raise ReviewError("GitHub returned an unreadable review list; nothing was posted; retry the review")
+    reviews = [item for page in pages for item in page]
+    verdict = subprocess.run([*lane_command, "state", head], input=json.dumps(reviews),
+                             text=True, capture_output=True, check=False)
+    if verdict.returncode == 2:
+        raise ReviewError("Quality review selector unavailable; restore the matching review helper and ensure Python 3 and jq are on PATH")
+    if verdict.returncode != 0:
+        raise ReviewError(f"Quality review ordering unresolved for {owner}/{repo}#{pr}; inspect native IDs, "
+                          f"actor logins and submission times with 'gh api --paginate {endpoint}/reviews' and retry")
+    try:
+        state = json.loads(verdict.stdout)
+    except json.JSONDecodeError as error:
+        raise ReviewError("Expected a JSON quality state from review-lanes.sh; restore the matching helper and retry") from error
+    if not isinstance(state, str) or state not in ("none", "APPROVED", "COMMENTED", "CHANGES_REQUESTED"):
+        raise ReviewError("Expected a JSON quality state from review-lanes.sh; restore the matching helper and retry")
+    if state != "none":
+        print(f"{lane['quality_login']} already reviewed {owner}/{repo}#{pr} at {head}; "
+              "the latest verdict is bound to this head, so nothing was posted", file=sys.stderr)
+        return {"state": "already_reviewed", "reviewer": "claude", "head_sha": head}
+    return None
+
+
 def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
     lane_command = ["bash", str(HERE.parents[1] / "skills/release/review-lanes.sh")]
     lane = json.loads(run(lane_command))
@@ -125,6 +154,12 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ReviewError("GitHub returned an invalid PR head SHA")
 
+    gated = os.environ.get("ACR_SKILL_GATE") == "true"
+    if gated:
+        prior = already_reviewed(owner, repo, pr, endpoint, lane_command, lane, head)
+        if prior:
+            return prior
+    receipt = ""
     with tempfile.TemporaryDirectory(prefix="claude-quality-") as temp:
         root = Path(temp)
         source, config = root / "source", root / "config"
@@ -154,11 +189,19 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
             raise ReviewError("Claude did not complete a successful review; retry after checking subscription access")
         review = validate_review(envelope.get("structured_output"))
 
+        if gated and not any(f["severity"] == "blocking" for f in review["findings"]):
+            try:
+                receipt = acr_skill_gate.review(source, f"{owner}/{repo}", head, claude_environment(config)) + "\n"
+            except (acr_skill_gate.GateError, OSError, ValueError, KeyError, TypeError) as exc:
+                reason = str(exc) if isinstance(exc, acr_skill_gate.GateError) else "Check ACR installation and JSON output."
+                review["findings"].append({"severity": "blocking", "path": "agent-plugin.yaml",
+                                           "line": 1, "message": f"ACR skill gate failed. {reason}"})
+
     latest = api(endpoint)
     if latest["state"] != "open" or latest["head"]["sha"] != head or latest["base"]["ref"] != base:
         raise ReviewError("PR changed during review; refusing to post a stale verdict; retry")
     marker = lane["quality_marker"]
-    body = f"{marker}\n## Claude code review\n\nReviewed commit: {head}. Code quality and bugs only.\n"
+    body = f"{marker}\n{receipt}## Claude code review\n\nReviewed commit: {head}. Code quality and bugs only.\n"
     body += f"\n{quote_markdown(review['summary'])}\n"
     blocking = [finding for finding in review["findings"] if finding["severity"] == "blocking"]
     advisory = [finding for finding in review["findings"] if finding["severity"] == "advisory"]
@@ -169,29 +212,9 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
                 path = finding["path"].replace("\r\n", "\n").replace("\r", "\n").replace("\n", r"\n")
                 ticks = "`" * (1 + max((len(run) for run in re.findall(r"`+", path)), default=0))
                 body += f"\n- {ticks} {path}:{finding['line']} {ticks}\n\n{quote_markdown(finding['message'], '  ')}\n"
-    # Read every page immediately before posting so a queued dispatch sees the latest verdict.
-    pages = json.loads(run(["gh", "api", "--paginate", "--slurp", endpoint + "/reviews?per_page=100"]))
-    if (not isinstance(pages, list) or not all(isinstance(page, list) for page in pages)
-            or not all(isinstance(item, dict) for page in pages for item in page)):
-        raise ReviewError("GitHub returned an unreadable review list; nothing was posted; retry the review")
-    reviews = [item for page in pages for item in page]
-    verdict = subprocess.run([*lane_command, "state", head], input=json.dumps(reviews),
-                             text=True, capture_output=True, check=False)
-    if verdict.returncode == 2:
-        raise ReviewError("Quality review selector unavailable; restore the matching review helper and ensure Python 3 and jq are on PATH")
-    if verdict.returncode != 0:
-        raise ReviewError(f"Quality review ordering unresolved for {owner}/{repo}#{pr}; inspect native IDs, "
-                          f"actor logins and submission times with 'gh api --paginate {endpoint}/reviews' and retry")
-    try:
-        state = json.loads(verdict.stdout)
-    except json.JSONDecodeError as error:
-        raise ReviewError("Expected a JSON quality state from review-lanes.sh; restore the matching helper and retry") from error
-    if not isinstance(state, str) or state not in ("none", "APPROVED", "COMMENTED", "CHANGES_REQUESTED"):
-        raise ReviewError("Expected a JSON quality state from review-lanes.sh; restore the matching helper and retry")
-    if state != "none":
-        print(f"{lane['quality_login']} already reviewed {owner}/{repo}#{pr} at {head}; "
-              "the latest verdict is bound to this head, so nothing was posted", file=sys.stderr)
-        return {"state": "already_reviewed", "reviewer": "claude", "head_sha": head}
+    prior = already_reviewed(owner, repo, pr, endpoint, lane_command, lane, head)
+    if prior:
+        return prior
     # An App's COMMENT does not supersede its earlier REQUEST_CHANGES. Approve
     # every nonblocking result, with advisory notes in the body. The dedicated
     # App is distinct from PR authors and the policy reviewer.

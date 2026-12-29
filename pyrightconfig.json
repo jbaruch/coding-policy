@@ -36,6 +36,7 @@
     "skills/release/hooks/merge-guard.py",
     "skills/release/existing-pr.py",
     "skills/release/latest_quality_review.py",
+    "skills/release/acr_skill_gate.py",
     "skills/release/stamp-changelog.py",
     "skills/release/fleet_publish_record.py",
     "tests/adopt-fork-pr/tests/test_skill_repo_binding.py",
@@ -100,7 +101,8 @@
     {
       "root": ".github/claude-review",
       "extraPaths": [
-        ".github"
+        ".github",
+        "skills/release"
       ]
     },
     {

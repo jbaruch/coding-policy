@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publish an explicitly versioned ACR package from its fetched default branch.
-# argv: package root [explicit reviewed source commit]. stdout: acr publish
+# argv: package root [explicit reviewed source commit [skill gate true|false]]. stdout: acr publish
 # --json's result. stderr: diagnostics. An explicit source must equal HEAD and
 # remain reachable from the fetched default; normal calls require its exact tip.
 # Exit 2 on setup/precondition failure, otherwise acr's status. Creates/pushes
@@ -9,8 +9,8 @@
 set -euo pipefail
 
 main() {
-  if (( $# < 1 || $# > 2 )) || [[ ! -d "$1" ]]; then
-    echo 'usage: publish-acr.sh <package-root> [explicit-reviewed-source-commit]' >&2
+  if (( $# < 1 || $# > 3 )) || [[ ! -d "$1" ]]; then
+    echo 'usage: publish-acr.sh <package-root> [explicit-reviewed-source-commit [true|false]]' >&2
     return 2
   fi
   local root tool validation version head default tag tagged top status rc=0
@@ -71,14 +71,26 @@ main() {
       echo "publish-acr: immutable ${tag} already names another commit; reconcile that publication without moving it" >&2
       return 2
     fi
-  elif (( rc == 1 )); then
+  elif (( rc != 1 )); then
+    echo "publish-acr: cannot read ${tag}; repair Git refs before retrying" >&2
+    return 2
+  fi
+  case "${3-false}" in
+    true)
+      if ! jq -e --arg repo "${GITHUB_REPOSITORY:-}" '.ok == true and .result.name == $repo and $repo != ""' <<<"$validation" >/dev/null; then
+        echo 'publish-acr: run the skill gate in the validated package repository' >&2
+        return 2
+      fi
+      python3 -B "$(dirname "${BASH_SOURCE[0]}")/acr_skill_gate.py" "$root" "$head" || return 2
+      ;;
+    false) ;;
+    *) echo 'publish-acr: set skill-gate to true or false' >&2; return 2 ;;
+  esac
+  if (( rc == 1 )); then
     if ! git -C "$root" tag "$tag" "$head" >/dev/null 2>&1; then
       echo "publish-acr: cannot create ${tag}; repair local Git write access and refs, then retry the same reviewed commit without moving an existing tag" >&2
       return 2
     fi
-  else
-    echo "publish-acr: cannot read ${tag}; repair Git refs before retrying" >&2
-    return 2
   fi
   if ! git -C "$root" push origin "refs/tags/$tag" >/dev/null 2>&1; then
     echo "publish-acr: cannot push ${tag}; restore origin write access and reconcile any conflicting remote tag without moving it, then retry" >&2

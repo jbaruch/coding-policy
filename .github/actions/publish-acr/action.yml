@@ -13,6 +13,13 @@ inputs:
     description: Explicit reviewed triggering commit, already reachable from the default branch
     required: false
     default: ''
+  skill-gate:
+    description: >-
+      Require package lint and fleet ACR approval of the exact merged tree before tagging.
+      Enable the repository in coding-policy's ACR_SKILL_GATE_REPOS before the PR.
+      Requires a lint-capable acr, Python 3, gh and read access to releases and PRs.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -22,4 +29,5 @@ runs:
         PACKAGE_ROOT: ${{ inputs.path }}
         ACR_BIN_DIRECTORY: ${{ inputs.bin-directory }}
         SOURCE_COMMIT: ${{ inputs.source-commit }}
-      run: PATH="${ACR_BIN_DIRECTORY:+$ACR_BIN_DIRECTORY:}$PATH" bash "$GITHUB_ACTION_PATH/../../../skills/release/publish-acr.sh" "$PACKAGE_ROOT" "$SOURCE_COMMIT"
+        SKILL_GATE: ${{ inputs.skill-gate }}
+      run: PATH="${ACR_BIN_DIRECTORY:+$ACR_BIN_DIRECTORY:}$PATH" bash "$GITHUB_ACTION_PATH/../../../skills/release/publish-acr.sh" "$PACKAGE_ROOT" "$SOURCE_COMMIT" "$SKILL_GATE"
