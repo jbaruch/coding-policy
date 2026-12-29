@@ -1,3 +1,7 @@
+## 0.10.142 — 2026-12-29
+
+- fix(release): wake the PR watcher on GitHub events, not a timer (#1018)
+
 ## 0.10.141 — 2026-12-29
 
 - fix(ci): pin the Codex policy reviewer to gpt-6.2-sol (#1017)
