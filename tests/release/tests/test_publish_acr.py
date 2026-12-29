@@ -74,6 +74,7 @@ class PublishAcrTest(unittest.TestCase):
                                       ("description", "structure", "concision", "clarity")}}}
         for command, script in {
             "claude": """
+                (here / "quality-call").touch()
                 print(json.dumps(dict(is_error=False, subtype="success",
                                       structured_output=dict(summary="Clean.", findings=[]))))
             """,
@@ -84,6 +85,10 @@ class PublishAcrTest(unittest.TestCase):
                 elif op == "lint":
                     assert sys.argv[2:] == ["--json"]
                     if (here / "lint-fail").exists():
+                        code = (here / "lint-fail").read_text() or "skill_lint_failed"
+                        print(json.dumps(dict(ok=False, command="lint", error=dict(code="skill_lint_failed"),
+                                              result=dict(skills=[dict(error=dict(code=code))]))),
+                              file=sys.stderr)
                         sys.exit(1)
                     emit(dict(ok=True, result=dict(skills=[dict(path=str(p)) for p in
                                                          Path(".").glob("skills/*/SKILL.md")])))
@@ -156,16 +161,21 @@ class PublishAcrTest(unittest.TestCase):
         self.git("push", "-q", "origin", "main")
         self.head = self.git("rev-parse", "HEAD").strip()
 
-    def fleet(self, answer=None):
+    def fleet(self, answer=None, unavailable=False, limit=2):
         (self.bin / "answer").write_text(json.dumps(self.answer) if answer is None else answer)
         (self.bin / "head").write_text(self.head)
         self.git("push", "-q", "origin", "HEAD:refs/pull/7/head")
         review = SOURCE.parents[2] / ".github/claude-review/review.py"
         env = dict(self.env, REVIEWER_LOGIN="jbaruch-claude-reviewer[bot]",
-                   ACR_SKILL_GATE="true", CLAUDE_CODE_OAUTH_TOKEN="fixture-subscription")
+                   ACR_SKILL_LIMIT=str(limit), CLAUDE_CODE_OAUTH_TOKEN="fixture-subscription")
         result = subprocess.run(["python3", "-B", str(review), "o", "r", "7", "main"], cwd=self.root,
                                 env=env, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        if unavailable:
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("error:", result.stderr)
+            self.assertFalse(self.verdict.exists())
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
         return result
 
     def gated_publish(self, blocked=False):
@@ -215,7 +225,9 @@ class PublishAcrTest(unittest.TestCase):
     def test_lint_failure_prevents_review_and_tag_even_with_prior_approval(self):
         self.gate_fixture()
         (self.bin / "base").write_text("")
-        (self.bin / "lint-fail").touch()
+        (self.bin / "lint-fail").write_text("skill_operation_cancelled")
+        self.fleet(unavailable=True)
+        (self.bin / "lint-fail").write_text("")
         self.fleet()
         self.assertFalse(self.calls.exists())
         self.assertEqual(json.loads(self.verdict.read_text())["state"], "CHANGES_REQUESTED")
@@ -244,19 +256,39 @@ class PublishAcrTest(unittest.TestCase):
                 output = json.dumps(data)
                 if key == "duplicate":
                     output = '{"ok":false,' + output[1:]
-                self.fleet("{" if key == "json" else output)
-                self.assertEqual(json.loads(self.verdict.read_text())["state"], "CHANGES_REQUESTED")
+                self.fleet("{" if key == "json" else output, unavailable=key != "description")
+                if key == "description":
+                    self.assertEqual(json.loads(self.verdict.read_text())["state"], "CHANGES_REQUESTED")
                 self.assertEqual(self.calls.read_text().splitlines(), ["./skills/alpha/SKILL.md"])
                 self.gated_publish(blocked=True)
-                self.verdict.unlink()
+                self.verdict.unlink(missing_ok=True)
                 self.calls.unlink()
-                self.commit_source()
+                if key != "exit":
+                    self.commit_source()
+        (self.bin / "review-fail").unlink()
+        self.fleet()
+        self.gated_publish()
 
-    def test_require_trusted_live_bound_approval_even_with_no_changed_skills(self):
+    def test_unchanged_skills_publish_with_lint_alone(self):
         self.gate_fixture()
+        self.gated_publish()
+        self.assertFalse(self.calls.exists())
+
+    def test_oversized_batch_stops_before_first_skill_call(self):
+        self.gate_fixture()
+        (self.bin / "base").write_text("")
+        result = self.fleet(unavailable=True, limit=1)
+        self.assertFalse((self.bin / "quality-call").exists())
+        self.assertIn("2 skills exceed the configured limit of 1", result.stderr)
+        self.assertFalse(self.calls.exists())
+        self.gated_publish(blocked=True)
+
+    def test_require_trusted_live_bound_review_for_changed_skills(self):
+        self.gate_fixture()
+        (self.repo / "skills/alpha/ref.md").write_text("changed")
+        self.commit_source()
         self.gated_publish(blocked=True)
         self.fleet()
-        self.assertFalse(self.calls.exists())
         approved = json.loads(self.verdict.read_text())
         for patch in ({"user": {"login": "someone"}}, {"commit_id": "a" * 40}, {"state": "DISMISSED"},
                       {"body": approved["body"].replace("<!-- acr-", "> <!-- acr-")}):

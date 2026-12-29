@@ -134,9 +134,9 @@ jobs:
       group: fleet-review-${{ github.event.inputs.repo }}-${{ github.event.inputs.pr }}-${{ matrix.lane }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    # Trusted, space-separated bare repo names. PR content cannot opt into paid calls.
+    # Trusted per-repository review limits. An absent entry opts out.
     env:
-      ACR_SKILL_GATE: ${{ matrix.lane == 'quality' && contains(format(' {0} ', vars.ACR_SKILL_GATE_REPOS), format(' {0} ', github.event.inputs.repo)) }}
+      ACR_SKILL_LIMIT: ${{ matrix.lane == 'quality' && fromJSON(vars.ACR_SKILL_GATE_REPOS || '{}')[github.event.inputs.repo] || '' }}
     # Backstop so a stuck run cannot hold the concurrency slot and block the queue.
     timeout-minutes: 20
     steps:
@@ -145,18 +145,23 @@ jobs:
           persist-credentials: ${{ matrix.lane == 'quality' }}
 
       - uses: ./.github/actions/setup-acr-metadata
-        if: matrix.lane == 'policy' || env.ACR_SKILL_GATE == 'true'
+        if: matrix.lane == 'policy'
 
       - uses: actions/checkout@v7
-        if: matrix.lane == 'policy' || env.ACR_SKILL_GATE == 'true'
+        if: matrix.lane == 'policy' || env.ACR_SKILL_LIMIT != ''
         with:
           repository: jbaruch/agentic-context-registry
           # Renew with the ACR test and publish pin in a dedicated dependency change.
           ref: af24b8f911362621aa00851937dfc63ae9bfe370
           path: .test-dependencies/acr
           persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: env.ACR_SKILL_LIMIT != ''
+        with:
+          go-version-file: .test-dependencies/acr/go.mod
+          cache-dependency-path: .test-dependencies/acr/go.sum
       - name: Build the pinned ACR reviewer CLI
-        if: matrix.lane == 'policy' || env.ACR_SKILL_GATE == 'true'
+        if: matrix.lane == 'policy' || env.ACR_SKILL_LIMIT != ''
         working-directory: .test-dependencies/acr
         run: |
           set -euo pipefail

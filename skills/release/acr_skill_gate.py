@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bind the fleet App's ACR verdict to the Git tree and changed skill set.
 
-Fleet calls review() on the detached PR head. Only its acr review subprocess
+Fleet plans and reviews changed skills on the detached PR head. Only its acr review subprocess
 gets the isolated Claude environment. The publisher runs this file with ROOT
 and SHA, without Claude. Exit 0 authorizes tagging, 2 refuses. No stdout.
 The v1 line belongs immediately after the quality marker, before model text.
@@ -15,21 +15,29 @@ import re
 import subprocess
 import sys
 
-from latest_quality_review import submitted_quality_reviews
-
-
 class GateError(Exception):
     """Safe, actionable diagnostic for the job log and PR."""
 
 
-def run(root, *args, env=None):
+class SkillFailure(GateError):
+    """ACR confirmed a package failure that requires a source change."""
+
+
+def run(root, *args, env=None, data=None):
     # Never forward raw command output or the review job's credential set.
     if env is None:
         env = {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR") if k in os.environ}
         if args[0] == "gh" and "GH_TOKEN" in os.environ:
             env["GH_TOKEN"] = os.environ["GH_TOKEN"]
-    result = subprocess.run(args, cwd=root, env=env, capture_output=True)
+    result = subprocess.run(args, cwd=root, env=env, input=data, capture_output=True)
     if result.returncode:
+        if args[:2] == ("acr", "lint"):
+            report = json.loads(result.stderr, object_pairs_hook=unique_fields)
+            if report["ok"] is False and report["command"] == "lint" and report["error"]["code"] == "skill_lint_failed":
+                # Project lint also wraps interruptions in skill_lint_failed.
+                for row in report["result"]["skills"]:
+                    if "error" in row and row["error"]["code"] == "skill_lint_failed":
+                        raise SkillFailure("Fix the reported skill errors with acr lint.")
         raise GateError(f"{args[0]} {args[1]} failed ({result.returncode}). Check the CLI, access and package.")
     return result.stdout
 
@@ -85,6 +93,8 @@ def plan(root, repo, head):
             print("No verified ACR publication. Checking every skill.", file=sys.stderr)
     except (GateError, ValueError, KeyError, TypeError, OSError):
         print("Cannot verify the published ACR baseline. Checking every skill.", file=sys.stderr)
+    if not changed:
+        return [], ""
     tree = run(root, "git", "rev-parse", head + "^{tree}").decode().strip()
     scope = hashlib.sha256(json.dumps(changed).encode()).hexdigest()
     return changed, f"<!-- acr-skill-gate:v1 tree={tree} skills={scope} -->"
@@ -97,8 +107,7 @@ def unique_fields(pairs):
     return fields
 
 
-def review(root, repo, head, claude_env):
-    changed, marker = plan(root, repo, head)
+def review(root, changed, claude_env):
     for skill in changed:
         output = run(root, "acr", "review", "./" + skill, "--runner", "claude", "--json", env=claude_env)
         if any(value and value.encode() in output for value in
@@ -113,29 +122,29 @@ def review(root, repo, head, claude_env):
                   for key in ("description", "structure", "concision", "clarity")}
         logged = {k: v if type(v) is int or v is None else "invalid" for k, v in scores.items()}
         print(json.dumps({"skill": skill, **meta, **logged}), file=sys.stderr)
-        if not all(type(v) is int and v in (3, 4) for v in scores.values()):
-            raise GateError(f"Fix {skill} and review the four ACR scores in the fleet log. Each must be 3 or 4.")
-    return marker
+        if not all(type(v) is int and 0 <= v <= 4 for v in scores.values()):
+            raise GateError("ACR returned incomplete or invalid scores. Check the runner and rubric.")
+        if min(scores.values()) < 3:
+            raise SkillFailure(f"Fix {skill} and review the four ACR scores in the fleet log. Each must be 3 or 4.")
 
 
 def verify(root, repo, head):
-    _, marker = plan(root, repo, head)
+    changed, marker = plan(root, repo, head)
+    if not changed:
+        return
     pages = github(root, repo, f"commits/{head}/pulls?per_page=100", "--paginate", "--slurp")
     merged = [pr for page in pages for pr in page if pr["merged_at"] and pr["merge_commit_sha"] == head
               and pr["head"]["repo"]["full_name"] == repo]
     if len(merged) != 1:
         raise GateError("Publish the exact merge of one same-repository PR with fleet review.")
     pr = merged[0]
-    lane = json.loads(run(root, "bash", str(Path(__file__).with_name("review-lanes.sh"))))
+    selector = str(Path(__file__).with_name("review-lanes.sh"))
     raw = run(root, "gh", "api", "--paginate", f"repos/{repo}/pulls/{pr['number']}/reviews?per_page=100")
-    reviews = submitted_quality_reviews(raw.decode(), lane["quality_login"])
-    latest = reviews[-1] if reviews else {}
     reviewed = pr["head"]["sha"]
+    latest = json.loads(run(root, "bash", selector, "review", reviewed, data=raw)) or {}
     lines = (latest.get("body") or "").splitlines()
-    if (latest.get("state") != "APPROVED" or latest.get("commit_id") != reviewed
-            or lines[:2] != [lane["quality_marker"], marker]
-            or f"Reviewed commit: {reviewed}. Code quality and bugs only." not in lines):
-        raise GateError("Require fleet ACR approval for this exact tree and skill set. Sync the PR and review again.")
+    if latest.get("state") not in ("APPROVED", "COMMENTED") or lines[1:2] != [marker]:
+        raise GateError("Require a passing fleet ACR review for this exact tree and skill set. Sync the PR and review again.")
 
 
 if __name__ == "__main__":

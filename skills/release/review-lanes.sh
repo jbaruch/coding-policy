@@ -2,6 +2,7 @@
 # Shared lane classifier for fleet dedup and release snapshots.
 # With no arguments emit lane metadata. With state HEAD, read native review
 # pages on stdin and emit the bound quality state (or "none") as JSON.
+# review HEAD emits the effective live quality review (or null).
 set -euo pipefail
 
 CLAUDE_REVIEW_LOGIN="jbaruch-claude-reviewer[bot]"
@@ -72,9 +73,13 @@ quality_review_for_head() {
       else $latest end' <<< "$reviews"
 }
 
-latest_live_quality_state() {
+live_quality_review_for_head() {
   quality_review_for_head "$1" | jq -r --arg head "$1" "$(review_lanes_jq)"'
-    if live_quality_review($head) then .state else "none" end'
+    if live_quality_review($head) then . else null end'
+}
+
+latest_live_quality_state() {
+  live_quality_review_for_head "$1" | jq -r '.state // "none"'
 }
 
 main() {
@@ -87,9 +92,14 @@ main() {
     latest_live_quality_state "$2" | jq -R .
     return
   fi
+  if [[ $# == 2 && "$1" == review ]]; then
+    require_quality_selector || return
+    live_quality_review_for_head "$2"
+    return
+  fi
   case $# in
     0) jq -n --arg login "$CLAUDE_REVIEW_LOGIN" "$(review_lanes_jq)"' {quality_marker: quality_marker, quality_login: $login}' ;;
-    *) echo "usage: review-lanes.sh [state HEAD]" >&2; return 2 ;;
+    *) echo "usage: review-lanes.sh [state|review HEAD]" >&2; return 2 ;;
   esac
 }
 

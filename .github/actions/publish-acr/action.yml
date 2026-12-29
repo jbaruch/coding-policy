@@ -15,8 +15,8 @@ inputs:
     default: ''
   skill-gate:
     description: >-
-      Require package lint and fleet ACR approval of the exact merged tree before tagging.
-      Enable the repository in coding-policy's ACR_SKILL_GATE_REPOS before the PR.
+      Require package lint and passing fleet ACR scores for changed skills on the merged tree before tagging.
+      Allocate a review limit in coding-policy's ACR_SKILL_GATE_REPOS before the PR.
       Requires a lint-capable acr, Python 3, gh and read access to releases and PRs.
     required: false
     default: 'false'

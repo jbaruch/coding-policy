@@ -154,12 +154,15 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
     if not re.fullmatch(r"[0-9a-f]{40}", head):
         raise ReviewError("GitHub returned an invalid PR head SHA")
 
-    gated = os.environ.get("ACR_SKILL_GATE") == "true"
-    if gated:
+    limit = os.environ.get("ACR_SKILL_LIMIT")
+    if limit:
         prior = already_reviewed(owner, repo, pr, endpoint, lane_command, lane, head)
         if prior:
             return prior
     receipt = ""
+    marker = ""
+    changed = []
+    skill_failure = None
     with tempfile.TemporaryDirectory(prefix="claude-quality-") as temp:
         root = Path(temp)
         source, config = root / "source", root / "config"
@@ -176,6 +179,14 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
         if fetched != head:
             raise ReviewError("PR head changed during fetch; retry against the new head")
         run(["git", "checkout", "--quiet", "--detach", head], cwd=source)
+        if limit:
+            try:
+                changed, marker = acr_skill_gate.plan(source, f"{owner}/{repo}", head)
+            except acr_skill_gate.SkillFailure as exc:
+                skill_failure = str(exc)
+            if len(changed) > int(limit):
+                raise acr_skill_gate.GateError(f"{len(changed)} skills exceed the configured limit of {limit}. "
+                                               "Check the publication baseline and allocated review budget.")
         diff = run(["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color",
                     f"origin/{base}...{head}"], cwd=source)
         prompt = f"Review {owner}/{repo} PR #{pr}, exact head {head}, base {base}.\nDiff:\n{diff}"
@@ -189,13 +200,16 @@ def review_pr(owner: str, repo: str, pr: str, base: str) -> dict:
             raise ReviewError("Claude did not complete a successful review; retry after checking subscription access")
         review = validate_review(envelope.get("structured_output"))
 
-        if gated and not any(f["severity"] == "blocking" for f in review["findings"]):
+        if changed and not any(f["severity"] == "blocking" for f in review["findings"]):
             try:
-                receipt = acr_skill_gate.review(source, f"{owner}/{repo}", head, claude_environment(config)) + "\n"
-            except (acr_skill_gate.GateError, OSError, ValueError, KeyError, TypeError) as exc:
-                reason = str(exc) if isinstance(exc, acr_skill_gate.GateError) else "Check ACR installation and JSON output."
-                review["findings"].append({"severity": "blocking", "path": "agent-plugin.yaml",
-                                           "line": 1, "message": f"ACR skill gate failed. {reason}"})
+                acr_skill_gate.review(source, changed, claude_environment(config))
+            except acr_skill_gate.SkillFailure as exc:
+                skill_failure = str(exc)
+            else:
+                receipt = marker + "\n"
+        if skill_failure:
+            review["findings"].append({"severity": "blocking", "path": "agent-plugin.yaml",
+                                       "line": 1, "message": f"ACR skill gate failed. {skill_failure}"})
 
     latest = api(endpoint)
     if latest["state"] != "open" or latest["head"]["sha"] != head or latest["base"]["ref"] != base:
@@ -237,6 +251,9 @@ def main() -> int:
         return 2
     try:
         print(json.dumps(review_pr(*sys.argv[1:])))
+    except acr_skill_gate.GateError as exc:
+        print(f"error: ACR skill evidence unavailable. {exc}", file=sys.stderr)
+        return 1
     except (ReviewError, OSError, ValueError, KeyError, TypeError) as exc:
         # Parsing errors never echo the raw response or credentials.
         message = str(exc) if isinstance(exc, ReviewError) else type(exc).__name__ + ": review failed; check CLI/API response format and runner setup"
