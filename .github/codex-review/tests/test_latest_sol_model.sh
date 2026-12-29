@@ -43,6 +43,7 @@ check "highest listed Sol wins, by number not text" \
   0 '"gpt-6.10-sol"' ""
 check "no Sol fails" '{"models":[{"slug":"gpt-7-astra","visibility":"list"}]}' 1 "" "lists no gpt-<version>-sol"
 check "unreadable catalog fails" 'not json' 1 "" "could not read the Codex catalog"
+check "empty catalog fails" '' 1 "" "could not read the Codex catalog"
 check "failed codex fails without its output" fail 1 "" "codex debug models' failed"
 
 printf '{"suite":"test_latest_sol_model.sh","passed":%d,"failed":%d}\n' "$pass" "$fail"

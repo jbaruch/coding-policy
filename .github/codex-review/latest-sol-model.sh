@@ -18,7 +18,7 @@ main() {
   fi
   if ! model=$(jq -c '[.models[] | select(.visibility == "list") | .slug
       | select(test("^gpt-[0-9]+(\\.[0-9]+)*-sol$"))]
-      | max_by(ltrimstr("gpt-") | rtrimstr("-sol") | split(".") | map(tonumber))' <<<"$catalog" 2>/dev/null); then
+      | max_by(ltrimstr("gpt-") | rtrimstr("-sol") | split(".") | map(tonumber))' <<<"$catalog" 2>/dev/null) || [[ -z "$model" ]]; then
     echo "error: could not read the Codex catalog as JSON; check that jq is installed and that 'codex debug models' still prints a models list" >&2
     exit 1
   fi
