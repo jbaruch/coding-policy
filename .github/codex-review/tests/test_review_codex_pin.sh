@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for the self-review call in .github/workflows/review-codex.yml: the
-# "Run Codex policy review" step must run codex on the pinned model at the
-# pinned effort. The step's `run:` block is extracted from the workflow and
+# "Run Codex policy review" step must run codex on the newest Sol model at the
+# pinned effort and name that model in the review. The step's `run:` block is extracted from the workflow and
 # executed with git and codex faked on PATH, so the assertion is on the argv
 # codex actually receives — no network, no real Codex. Deterministic, hermetic
 # (rules/testing-standards.md).
@@ -19,9 +19,8 @@ WORKFLOW="$(cd "$(dirname "$0")/../../workflows" && pwd)/review-codex.yml"
 
 STEP_NAME="Run Codex policy review"
 
-# The reviewer's model pin. Renewing the pin in review-codex.yml means
-# renewing it here too — a dropped or misspelled flag must fail this suite.
-PIN_MODEL="gpt-5.6-sol"
+# The newest listed Sol in the codex stub's catalog.
+PIN_MODEL="gpt-6.10-sol"
 PIN_EFFORT='model_reasoning_effort="high"'
 
 pass=0; fail=0
@@ -59,7 +58,7 @@ has_pair() {
   return 1
 }
 
-# --- the self-review step runs codex on the pinned model at the pinned effort ---
+# --- the self-review step runs codex on the newest Sol at the pinned effort ---
 t_self_review_pin() {
   local script
   if ! script=$(extract_run "$WORKFLOW" "$STEP_NAME"); then
@@ -78,14 +77,20 @@ t_self_review_pin() {
     cat > "$bin/codex" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${1:-} ${2:-}" == "debug models" ]]; then
+  echo '{"models":[{"slug":"gpt-6.2-sol","visibility":"list"},{"slug":"gpt-6.10-sol","visibility":"list"},{"slug":"gpt-7-astra","visibility":"list"},{"slug":"gpt-8-sol","visibility":"hide"}]}'
+  exit 0
+fi
 # Record argv one arg per line, then drain the prompt on stdin.
 printf '%s\n' "$@" > "$CODEX_ARGV_LOG"
 cat > /dev/null
+while [[ $# -gt 0 ]]; do [[ "$1" == --output-last-message ]] && echo '{"summary":"Clear.","findings":[]}' > "$2"; shift; done
 exit 0
 EOF
     chmod +x "$bin/git" "$bin/codex"
     mkdir -p "$work/.github/codex-review"
     cp "$(dirname "$WORKFLOW")/../reviewer_failure.py" "$work/.github/reviewer_failure.py"
+    cp "$(dirname "$WORKFLOW")/../codex-review/latest-sol-model.sh" "$work/.github/codex-review/"
     echo 'prompt' > "$work/.github/codex-review/prompt.md"
     printf '{"last_review":null,"items":[]}\n' > "$work/codex-prior-feedback.json"
     printf 'clean\n' > "$work/codex-whitespace-status.txt"
@@ -98,16 +103,18 @@ EOF
     echo "fatal: fixture setup failed" >&2; rmwarn "$bin" "$work"; exit 2
   fi
 
-  local log="$work/argv.log" rc=0 model_ok=1 effort_ok=1 out
+  local log="$work/argv.log" rc=0 model_ok=1 effort_ok=1 out summary
   out=$(cd "$work" && PATH="$bin:$PATH" RUNNER_TEMP="$work" CODEX_ARGV_LOG="$log" bash step.sh 2>&1) || rc=$?
   if [[ -f "$log" ]]; then
     has_pair "$log" --model "$PIN_MODEL" && model_ok=0
     has_pair "$log" -c "$PIN_EFFORT" && effort_ok=0
   fi
+  summary=$(jq -r .summary "$work/codex-final.json")
   rmwarn "$bin" "$work"
   [[ $rc -eq 0 ]]        || { bad "self_review_pin: step exits 0 (rc=$rc, out=$out)"; return; }
   [[ $model_ok -eq 0 ]]  || { bad "self_review_pin: codex argv carries --model $PIN_MODEL"; return; }
   [[ $effort_ok -eq 0 ]] || { bad "self_review_pin: codex argv carries -c $PIN_EFFORT"; return; }
+  [[ "$summary" == *"Reviewer model: $PIN_MODEL" ]] || { bad "self_review_pin: the review names its model (got: $summary)"; return; }
   ok "self-review runs codex with --model $PIN_MODEL and -c $PIN_EFFORT"
 }
 

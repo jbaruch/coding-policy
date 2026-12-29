@@ -1,3 +1,15 @@
+## 0.10.143 — 2026-12-29
+
+- feat(ci): run each review lane on the newest model of its line (#1019)
+
+## 0.10.142 — 2026-12-29
+
+- fix(release): wake the PR watcher on GitHub events, not a timer (#1018)
+
+## 0.10.141 — 2026-12-29
+
+- fix(ci): pin the Codex policy reviewer to gpt-6.2-sol (#1017)
+
 ## 0.10.140 — 2026-12-27
 
 - fix(release): let an owner override cover its finding across heads (#1015)
