@@ -1,3 +1,7 @@
+## 0.10.148 — 2026-12-30
+
+- feat(ci): require ACR lint on publishing PR heads (#1023)
+
 ## 0.10.147 — 2026-12-30
 
 - fix(fleet-review): authenticate ACR release resolution and surface its error (#1007)
