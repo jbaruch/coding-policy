@@ -1,0 +1,185 @@
+name: ACR publishing checks
+
+# Run trusted code from the default branch. Treat the candidate as data.
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+  workflow_call:
+    inputs:
+      repo:
+        type: string
+        required: true
+      pr:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      contains(fromJSON(vars.ACR_LINT_REPOS || '[]'), inputs.repo || github.event.repository.name)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: acr-pr-${{ inputs.repo || github.repository }}-${{ inputs.pr || github.event.number }}
+      cancel-in-progress: false
+    env:
+      REPO: ${{ inputs.repo || github.event.repository.name }}
+      PR: ${{ inputs.pr || github.event.number }}
+      # Set a positive per-head skill limit only after allocating scoring quota.
+      SCORE_LIMIT: ${{ fromJSON(vars.ACR_SCORE_LIMITS || '{}')[inputs.repo || github.event.repository.name] || '0' }}
+    steps:
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        id: app
+        with:
+          app-id: ${{ secrets.FLEET_APP_ID }}
+          private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.REPO }}
+          permission-contents: read
+          permission-pull-requests: read
+          permission-statuses: write
+
+      - name: Capture the open PR and check for an existing verdict
+        id: target
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_LOGIN: ${{ steps.app.outputs.app-slug }}[bot]
+        run: |
+          set -euo pipefail
+          [[ "$REPO" =~ ^[A-Za-z0-9._-]+$ && "$PR" =~ ^[1-9][0-9]*$ ]]
+          api="repos/$GITHUB_REPOSITORY_OWNER/$REPO"
+          pr=$(gh api "$api/pulls/$PR")
+          jq -e '.state == "open" and .base.ref == "main"' <<<"$pr" >/dev/null || exit 0
+          head=$(jq -er '.head.sha' <<<"$pr")
+          base=$(jq -er '.base.sha' <<<"$pr")
+          context=acr/lint
+          if [[ "$SCORE_LIMIT" != 0 ]]; then context=acr/skill-review; fi
+          # A pending, interrupted attempt needs explicit recovery before spending again.
+          prior=$(gh api "$api/commits/$head/status" --jq '.statuses' |
+            jq -r --arg name "$context" --arg app "$APP_LOGIN" '.[] | select(.context == $name and .creator.login == $app) | .state')
+          if [[ "$prior" == success || ( -n "$prior" && "$GITHUB_RUN_ATTEMPT" == 1 ) ]]; then exit 0; fi
+          {
+            echo "head=$head"
+            echo "base=$base"
+            echo "context=$context"
+            echo "same_repo=$(jq '.head.repo.full_name == .base.repo.full_name' <<<"$pr")"
+          } >> "$GITHUB_OUTPUT"
+          gh api "$api/statuses/$head" -f context="$context" -f state=pending \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.target.outputs.head
+        with:
+          repository: jbaruch/agentic-context-registry
+          ref: 3fe1f93e3b0dd24ea95a3853009bee2dabaf7283 # v0.25.0, rubric v5
+          path: acr-src
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.target.outputs.head
+        with:
+          go-version-file: acr-src/go.mod
+          cache: false
+      - name: Build the released ACR CLI
+        if: steps.target.outputs.head
+        working-directory: acr-src
+        run: go build -mod=readonly -o "$RUNNER_TEMP/acr" ./cmd/acr
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.target.outputs.head
+        with:
+          repository: ${{ github.repository_owner }}/${{ env.REPO }}
+          ref: ${{ steps.target.outputs.head }}
+          path: candidate
+          token: ${{ steps.app.outputs.token }}
+          persist-credentials: false
+          # ACR only reads files. No candidate script, action or build runs here.
+          allow-unsafe-pr-checkout: true
+          fetch-depth: 0
+      - name: Lint the head and select changed skills
+        if: steps.target.outputs.head
+        id: lint
+        env:
+          BASE: ${{ steps.target.outputs.base }}
+          SAME_REPO: ${{ steps.target.outputs.same_repo }}
+        run: |
+          set -euo pipefail
+          test -f candidate/agent-plugin.yaml
+          if ! "$RUNNER_TEMP/acr" lint --project candidate --json > "$RUNNER_TEMP/lint.json"; then
+            jq -c '{code: .error.code, failed: [.result.skills[]? | select(.error) | .path]}' "$RUNNER_TEMP/lint.json" >&2
+            exit 1
+          fi
+          [[ "$SCORE_LIMIT" != 0 ]] || exit 0
+          jq -jer '.result.skills | map(.path + "\u0000") | join("")' "$RUNNER_TEMP/lint.json" > "$RUNNER_TEMP/skills"
+          ancestor=$(git -C candidate merge-base "$BASE" HEAD)
+          if [[ $(git -C candidate rev-parse HEAD:agent-plugin.yaml) != "$(git -C candidate rev-parse --verify --quiet "$ancestor:agent-plugin.yaml")" ]]; then
+            # A manifest can newly publish a skill whose files already existed.
+            git -C candidate worktree add --quiet --detach "$RUNNER_TEMP/before" "$ancestor"
+            echo '[]' > "$RUNNER_TEMP/previous"
+            if [[ -f "$RUNNER_TEMP/before/agent-plugin.yaml" ]]; then
+              # A broken base skill can still be listed by ACR and repaired on this PR.
+              "$RUNNER_TEMP/acr" lint --project "$RUNNER_TEMP/before" --json > "$RUNNER_TEMP/base.json" || :
+              jq -e '.result.skills | map(.path)' "$RUNNER_TEMP/base.json" > "$RUNNER_TEMP/previous"
+            fi
+          fi
+          count=0
+          while IFS= read -r -d '' path; do
+            if git -C candidate --literal-pathspecs diff --quiet "$BASE...HEAD" -- "$(dirname -- "$path")"; then
+              if [[ ! -f "$RUNNER_TEMP/previous" ]] || jq -e --arg path "$path" 'index($path) != null' "$RUNNER_TEMP/previous" >/dev/null; then
+                continue
+              fi
+            else
+              [[ $? == 1 ]] || exit 1
+            fi
+            printf '%s\0' "$path" >> "$RUNNER_TEMP/changed"
+            ((count+=1))
+          done < "$RUNNER_TEMP/skills"
+          [[ "$SCORE_LIMIT" =~ ^[1-9][0-9]*$ && "$count" -le "$SCORE_LIMIT" ]] || {
+            echo "::error::Changed skills exceed the allocated score budget"; exit 1;
+          }
+          if (( count )); then
+            [[ "$SAME_REPO" == true ]] || { echo "::error::Scoring requires a trusted same-repository head"; exit 1; }
+            echo 'score=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        if: steps.lint.outputs.score
+        with:
+          node-version: '26.15.1'
+          package-manager-cache: false
+      - name: Install the ACR review runner
+        if: steps.lint.outputs.score
+        run: npm install -g @anthropic-ai/claude-code@2.1.357
+      - name: Require at least three on every dimension
+        if: steps.lint.outputs.score
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          : "${CLAUDE_CODE_OAUTH_TOKEN:?Missing subscription credential}"
+          while IFS= read -r -d '' path; do
+            "$RUNNER_TEMP/acr" review "./candidate/$path" --runner claude --model claude-opus-5-5 --json |
+              jq -e '.ok and (.result.rubric_version == "v5") and
+                (.result.dimensions | [.description, .structure, .concision, .clarity] |
+                 all(.score == 3 or .score == 4))' >/dev/null || {
+                   echo "::error::ACR did not return four passing scores"; exit 1;
+                 }
+          done < "$RUNNER_TEMP/changed"
+
+      - name: Post the verdict to the captured head
+        if: always() && steps.target.outputs.head
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          HEAD_SHA: ${{ steps.target.outputs.head }}
+          CONTEXT: ${{ steps.target.outputs.context }}
+          RESULT: ${{ job.status }}
+        run: |
+          state=failure
+          if [[ "$RESULT" == success ]]; then state=success; fi
+          gh api "repos/$GITHUB_REPOSITORY_OWNER/$REPO/statuses/$HEAD_SHA" \
+            -f context="$CONTEXT" -f state="$state" \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent

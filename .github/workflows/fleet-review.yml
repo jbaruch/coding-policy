@@ -121,6 +121,16 @@ jobs:
           done <<<"$items"
           exit "$fail"
 
+  acr:
+    if: >-
+      github.ref == 'refs/heads/main' && inputs.repo && inputs.reviewer != 'policy' &&
+      contains(fromJSON(vars.ACR_LINT_REPOS || '[]'), inputs.repo)
+    uses: ./.github/workflows/acr-pr.yml
+    with:
+      repo: ${{ inputs.repo }}
+      pr: ${{ inputs.pr }}
+    secrets: inherit
+
   review:
     if: vars.FLEET_REVIEWER_ENABLED == 'true' && github.event.inputs.repo
     strategy:
