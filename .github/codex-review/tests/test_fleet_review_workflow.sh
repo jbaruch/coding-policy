@@ -267,43 +267,8 @@ t_event_inputs_stay_out_of_step_logs() {
   ok 'dispatch fields reach both lanes as arguments and rejected values stay out of step logs'
 }
 
-# Run the production score step against native JSON envelopes. The runner only
-# supplies fixed scores so the test does not need a subscription.
-t_acr_dimension_threshold() {
-  local WORKFLOW="$HERE/../../workflows/acr-pr.yml" step work value expected rc
-  step=$(extract_run 'Require at least three on every dimension')
-  work=$(mktemp -d) || exit 2
-  printf '%s\0' 'skills/example/SKILL.md' > "$work/changed"
-  cat > "$work/acr" <<'MOCK'
-#!/usr/bin/env bash
-set -euo pipefail
-cat "$RUNNER_TEMP/answer"
-MOCK
-  chmod +x "$work/acr" || exit 2
-  for value in 3 2 null; do
-    expected=1
-    [[ "$value" == 3 ]] && expected=0
-    jq -n --argjson score "$value" '{ok:true,result:{rubric_version:"v5",dimensions:{
-      description:{score:4},structure:{score:4},concision:{score:4},clarity:{score:$score}}}}' > "$work/answer" || exit 2
-    rc=0
-    : > "$work/out"
-    RUNNER_TEMP="$work" GITHUB_OUTPUT="$work/out" CLAUDE_CODE_OAUTH_TOKEN=fixture bash -c "$step" >/dev/null 2>&1 || rc=$?
-    if [[ "$value" == 2 ]] && ! grep -qx 'source_failure=true' "$work/out"; then
-      bad 'a confirmed two must hold the head across reruns'; rmwarn "$work"; return
-    fi
-    if [[ "$value" == null ]] && grep -qx 'source_failure=true' "$work/out"; then
-      bad 'an incomplete score must remain retryable'; rmwarn "$work"; return
-    fi
-    if [[ "$rc" != "$expected" ]]; then
-      bad "ACR clarity score $value returned $rc, expected $expected"; rmwarn "$work"; return
-    fi
-  done
-  rmwarn "$work"
-  ok 'all four dimensions must pass, including a score exactly at the threshold'
-}
-
 t_acr_existing_verdict() {
-  local WORKFLOW="$HERE/../../workflows/acr-pr.yml" step work state attempt
+  local step work state
   step=$(extract_run 'Capture the open PR and check for an existing verdict')
   work=$(mktemp -d) || exit 2
   cat > "$work/gh" <<'MOCK'
@@ -315,32 +280,71 @@ case "$2" in
   'repos/example/plugin/commits/head/statuses?per_page=100')
     if [[ "$STATE" == unused ]]; then echo '[]'; exit 0; fi
     jq -n --arg state "$STATE" '[{context:"acr/lint",state:"success",creator:{login:"other"}},
-      {context:"acr/skill-review",state:$state,creator:{login:"app[bot]"}}]' ;;
-  repos/example/plugin/statuses/head) [[ " $* " == *" state=pending "* ]] ;;
+      {context:"acr/lint",state:$state,creator:{login:"app[bot]"}}]' ;;
   *) exit 2 ;;
 esac
 MOCK
   chmod +x "$work/gh" || exit 2
   for state in pending error failure success unused; do
-    attempt=1
-    [[ "$state" == failure || "$state" == success ]] && attempt=2
     : > "$work/out"
     if ! PATH="$work:$PATH" STATE="$state" REPO=plugin PR=1 GITHUB_REPOSITORY_OWNER=example \
-        SCORE_LIMIT=2 APP_LOGIN='app[bot]' GITHUB_RUN_ATTEMPT="$attempt" GITHUB_OUTPUT="$work/out" \
-        GITHUB_SERVER_URL=https://example.invalid GITHUB_REPOSITORY=example/policy GITHUB_RUN_ID=1 bash -c "$step"; then
+        APP_LOGIN='app[bot]' GITHUB_OUTPUT="$work/out" bash -c "$step"; then
       bad "could not check prior state $state"; rmwarn "$work"; return
     fi
-    if [[ "$state" == unused ]]; then
-      grep -qx 'head=head' "$work/out" || { bad 'new head did not start'; rmwarn "$work"; return; }
+    if [[ "$state" != success && "$state" != failure ]]; then
+      grep -qx 'head=head' "$work/out" || { bad "head in $state did not start"; rmwarn "$work"; return; }
     elif [[ -s "$work/out" ]]; then
       bad "existing $state verdict allowed new work"; rmwarn "$work"; return
     fi
   done
   rmwarn "$work"
-  ok 'duplicate dispatches leave pending and terminal App verdicts alone'
+  ok 'only a completed source verdict from the issuing App skips lint'
 }
 
-for t in t_acr_existing_verdict t_acr_dimension_threshold t_poll_dispatches_instead_of_reviewing t_poll_failed_dispatch_fails_after_the_rest \
+# Exercise the lint and status steps together, including a transient CLI error.
+t_acr_lint_status() {
+  local work lint post result state outcome source
+  work=$(mktemp -d) || exit 2
+  lint=$(extract_run 'Lint the captured plugin')
+  post=$(extract_run 'Post the verdict to the captured head')
+  mkdir "$work/candidate" || exit 2
+  touch "$work/candidate/agent-plugin.yaml"
+  cat > "$work/acr" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$*" == 'lint --project candidate --json' ]] || exit 2
+case "$FIXTURE" in
+  clean) exit 0 ;;
+  invalid) echo '{"result":{"skills":[{"error":{"code":"skill_lint_failed"}}]}}'; exit 1 ;;
+  *) exit 1 ;;
+esac
+MOCK
+  cat > "$work/gh" <<'MOCK'
+#!/usr/bin/env bash
+[[ "$1 $2" == 'api repos/example/plugin/statuses/abc' ]] || exit 2
+printf '%s\n' "$@" > "$RUNNER_TEMP/status"
+MOCK
+  chmod +x "$work/acr" "$work/gh" || exit 2
+  for result in clean invalid interrupted; do
+    : > "$work/out"
+    outcome=success
+    (cd "$work" && FIXTURE="$result" RUNNER_TEMP="$work" GITHUB_OUTPUT="$work/out" bash -c "$lint") > "$work/log" 2>&1 || outcome=failure
+    case "$result" in clean) state=success ;; invalid) state=failure ;; *) state=error ;; esac
+    source=$(sed -n 's/^source_failure=//p' "$work/out")
+    if ! PATH="$work:$PATH" RUNNER_TEMP="$work" REPO=plugin HEAD_SHA=abc GITHUB_REPOSITORY_OWNER=example \
+        GITHUB_SERVER_URL=https://example.invalid GITHUB_REPOSITORY=example/policy GITHUB_RUN_ID=1 \
+        SOURCE_FAILURE="$source" RESULT="$outcome" LINT_RESULT="$outcome" bash -c "$post" ||
+        ! grep -qx "state=$state" "$work/status" || ! grep -qx 'context=acr/lint' "$work/status"; then
+      bad "wrong status for $result"; rmwarn "$work"; return
+    fi
+    if [[ "$result" != clean ]] && ! grep -qF 'acr lint --project . --json' "$work/status"; then
+      bad "missing local repair command for $result"; rmwarn "$work"; return
+    fi
+  done
+  rmwarn "$work"
+  ok 'the App reports clean, invalid and interrupted lint on the captured head'
+}
+
+for t in t_acr_existing_verdict t_acr_lint_status t_poll_dispatches_instead_of_reviewing t_poll_failed_dispatch_fails_after_the_rest \
   t_poll_empty_worklist_dispatches_nothing t_poll_malformed_worklist_fails \
   t_push_and_poll_share_the_per_pr_group t_polls_never_overlap t_poll_app_token_is_read_only \
   t_manual_run_starts_only_the_selected_lane t_event_inputs_stay_out_of_step_logs; do

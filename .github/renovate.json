@@ -17,7 +17,6 @@
         ".github/actions/setup-zsh/action.yml",
         ".github/workflows/review-codex.yml",
         ".github/workflows/fleet-review.yml",
-        ".github/workflows/acr-pr.yml",
         ".github/workflows/review-claude.yml"
       ],
       "matchStrings": [
