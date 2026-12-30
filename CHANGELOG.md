@@ -1,3 +1,7 @@
+## 0.10.147 — 2026-12-30
+
+- fix(fleet-review): authenticate ACR release resolution and surface its error (#1007)
+
 ## 0.10.146 — 2026-12-30
 
 - ci(release): publish ACR and Tessl from the same prepared commit (#1021)
