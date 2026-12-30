@@ -213,11 +213,14 @@ jobs:
           set -euo pipefail
           if [[ ! -f candidate/agent-plugin.yaml ]]; then
             echo 'source_failure=true' >> "$GITHUB_OUTPUT"
+            echo 'Restore agent-plugin.yaml at the repository root, then run acr lint --project . --json' > "$RUNNER_TEMP/lint-repair"
             echo '::error::Restore agent-plugin.yaml at the repository root and run acr lint --project . --json'
             exit 1
           fi
           if ! "$RUNNER_TEMP/acr" lint --project candidate --json > /dev/null 2> "$RUNNER_TEMP/lint.json"; then
-            if jq -e 'any(.result.skills[]?; .error.code == "skill_lint_failed")' "$RUNNER_TEMP/lint.json" >/dev/null 2>&1; then
+            if jq -er 'first(.result.skills[]? | select(.error.code == "skill_lint_failed") |
+              ("Run acr lint --project . --json and repair " + (.path | @json))[:140]) // empty' \
+                "$RUNNER_TEMP/lint.json" > "$RUNNER_TEMP/lint-repair" 2>/dev/null; then
               echo 'source_failure=true' >> "$GITHUB_OUTPUT"
             fi
             echo '::error::From the repository root, run acr lint --project . --json'
@@ -238,7 +241,7 @@ jobs:
           detail='Check the workflow run and rerun after repair'
           if [[ "$SOURCE_FAILURE" == true ]]; then
             state=failure
-            detail='Run acr lint --project . --json at the repository root and repair the plugin'
+            detail=$(<"$RUNNER_TEMP/lint-repair")
           elif [[ "$RESULT" == success ]]; then
             state=success
             detail='ACR lint passed'

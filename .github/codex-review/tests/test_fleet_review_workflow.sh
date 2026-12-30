@@ -314,7 +314,7 @@ t_acr_lint_status() {
 [[ "$*" == 'lint --project candidate --json' ]] || exit 2
 case "$FIXTURE" in
   clean) exit 0 ;;
-  invalid) echo '{"result":{"skills":[{"error":{"code":"skill_lint_failed"}}]}}' >&2; exit 1 ;;
+  invalid) echo '{"result":{"skills":[{"path":"skills/probe/SKILL.md","error":{"code":"skill_lint_failed"}}]}}' >&2; exit 1 ;;
   *) exit 1 ;;
 esac
 MOCK
@@ -335,6 +335,9 @@ MOCK
         SOURCE_FAILURE="$source" RESULT="$outcome" LINT_RESULT="$outcome" bash -c "$post" ||
         ! grep -qx "state=$state" "$work/status" || ! grep -qx 'context=acr/lint' "$work/status"; then
       bad "wrong status for $result"; rmwarn "$work"; return
+    fi
+    if [[ "$result" == invalid ]] && { ! grep -qF 'skills/probe/SKILL.md' "$work/status" || grep -qF 'skills/probe/SKILL.md' "$work/log"; }; then
+      bad 'the failing skill path belongs in the consuming repository status'; rmwarn "$work"; return
     fi
     if [[ "$result" != clean ]] && ! grep -qF 'acr lint --project . --json' "$work/status"; then
       bad "missing local repair command for $result"; rmwarn "$work"; return
