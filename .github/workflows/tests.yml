@@ -72,6 +72,8 @@ jobs:
           fi
       # Match the publisher's paired realization, including shared skills.
       - name: Check Codex and Antigravity realization
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           scratch=$(mktemp -d "$RUNNER_TEMP/acr-preflight.XXXXXX")

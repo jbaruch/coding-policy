@@ -215,6 +215,7 @@ jobs:
 
       - name: Review the dispatched PR
         env:
+          GITHUB_TOKEN: ${{ matrix.lane == 'policy' && github.token || '' }}
           GH_TOKEN: ${{ steps.apptoken.outputs.token }}
           CENTRAL_DIR: ${{ github.workspace }}
           REVIEWER_LOGIN: ${{ steps.apptoken.outputs.app-slug }}[bot]

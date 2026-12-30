@@ -42,6 +42,8 @@ cleanup() {
 main() {
   [[ $# -eq 4 ]] || { echo "usage: $0 <owner> <repo> <pr-number> <base-ref>" >&2; exit 2; }
   local owner="$1" repo="$2" pr="$3" base="$4"
+  local acr_token="${GITHUB_TOKEN:?read-only job token required for ACR}"
+  unset GITHUB_TOKEN
   local full="${owner}/${repo}"
   : "${GH_TOKEN:?GH_TOKEN (App installation token) required}"
   : "${CENTRAL_DIR:?CENTRAL_DIR (coding-policy checkout path) required}"
@@ -151,7 +153,7 @@ main() {
     fi
     printf '%s\n' '{"mode":"managed","dependencies":{}}' > "$legacy/tessl.json"
   fi
-  acr_context=$(python3 -I "$acr" "$POLICY/acr" "$work" "$reviewed_sha" <<< "$plan") || exit 1
+  acr_context=$(GH_TOKEN="$acr_token" python3 -I "$acr" "$POLICY/acr" "$work" "$reviewed_sha" <<< "$plan") || exit 1
   jq -c '{providers: [.providers[] | {provider, requested, version, commit}], validation}' <<< "$acr_context" >&2
   acr_gaps=$(jq -r '.limitations[] | "- " + .' <<< "$acr_context")
   if [[ -n "$acr_gaps" ]]; then

@@ -10,6 +10,7 @@ set -uo pipefail
 SCRIPT="$(cd "$(dirname "$0")/.." && pwd)/fleet-review-one.sh"
 [[ -f "$SCRIPT" && -r "$SCRIPT" ]] || { echo "fatal: fleet-review-one.sh not readable at $SCRIPT" >&2; exit 2; }
 REAL_GIT=$(command -v git) || exit 2
+export GITHUB_TOKEN=read-fixture
 export REAL_GIT GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z
 
@@ -123,9 +124,9 @@ import sys
 bin_dir = Path(__file__).parent
 assert not {"GITHUB_TOKEN", "TESSL_TOKEN", "CODEX_HOME", "CODEX_AUTH_JSON"} & os.environ.keys()
 cmd, *args = sys.argv[1:]
-# Only the mandatory policy install gets the job token.
-if cmd == "install" and args[0].startswith("github:jbaruch/coding-policy@"):
-    assert os.environ["GH_TOKEN"] == "tok"
+# Every provider install gets the job credential, never the posting credential.
+if cmd == "install":
+    assert os.environ["GH_TOKEN"] == "read-fixture"
 else:
     assert "GH_TOKEN" not in os.environ
 project = Path(args[args.index("--project") + 1])
@@ -140,7 +141,7 @@ if cmd == "install":
     refused = bin_dir / "refusal"
     if refused.exists() and source.endswith("coding-policy"):
         if refused.read_text().startswith("json"):
-            message = "API rate limit exceeded for 1.2.3.4 bearer tok ghs_abc123\n"
+            message = "API rate limit exceeded for 1.2.3.4 bearer read-fixture ghs_abc123\n"
             print(json.dumps({"ok": False, "command": cmd, "error": {"code": "dependency_operation_failed", "message": message}}), file=sys.stderr)
             sys.exit(1)
         print("installer-output-sentinel", file=sys.stderr)
@@ -208,7 +209,7 @@ EOF
 set -euo pipefail
 # Record argv one arg per line (so the test can assert the model pin), then
 # write the canned structured result to the --output-last-message path.
-[[ -z "${GH_TOKEN+x}" && -z "${TESSL_TOKEN+x}" && ! -e .git && ! -e .codex && ! -e AGENTS.md ]]
+[[ -z "${GH_TOKEN+x}" && -z "${GITHUB_TOKEN+x}" && -z "${TESSL_TOKEN+x}" && ! -e .git && ! -e .codex && ! -e AGENTS.md ]]
 if [[ "${1:-} ${2:-}" == "debug models" ]]; then
   echo '{"models":[{"slug":"gpt-6.2-sol","visibility":"list"},{"slug":"gpt-6.10-sol","visibility":"list"},{"slug":"gpt-7-astra","visibility":"list"},{"slug":"gpt-8-sol","visibility":"hide"}]}'
   exit 0
@@ -890,7 +891,7 @@ t_install_refusal_and_posting() {
   review_fixture main
   if [[ "$RC" -ne 0 && ! -e "$CODEXH/prompt" ]] &&
       grep -qF 'acr: API rate limit exceeded for 1.2.3.4 bearer [redacted] [redacted]' "$CODEXH/stderr" &&
-      assert_no_match 'tok( |$)|ghs_abc123' "$CODEXH/stderr"; then
+      assert_no_match 'read-fixture|ghs_abc123' "$CODEXH/stderr"; then
     ok "mandatory policy refusal reports acr's redacted error"
   else bad "acr's structured error must reach the failure message, redacted (rc=$RC)"; fi
   rm "$BIN/refusal" && touch "$BIN/missing-rules" || exit 2
