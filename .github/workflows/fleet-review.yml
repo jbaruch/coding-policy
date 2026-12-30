@@ -201,6 +201,8 @@ jobs:
           app-id: ${{ secrets[matrix.lane == 'quality' && 'CLAUDE_REVIEW_APP_ID' || 'FLEET_APP_ID'] }}
           private-key: ${{ secrets[matrix.lane == 'quality' && 'CLAUDE_REVIEW_APP_PRIVATE_KEY' || 'FLEET_APP_PRIVATE_KEY'] }}
           owner: ${{ github.repository_owner }}
+          permission-contents: read
+          permission-pull-requests: write
 
       - name: Write auth.json from the secret (runtime-only, never persisted)
         if: matrix.lane == 'policy'

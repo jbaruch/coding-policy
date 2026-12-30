@@ -64,7 +64,11 @@ jobs:
             jq -er --arg name "$context" --arg app "$APP_LOGIN" '
               first(.[] | select(.context == $name and .creator.login == $app) | .state) //
               (if length == 100 then error("Incomplete status history; use a fresh PR head") else "unused" end)')
-          if [[ "$prior" == success || ( "$prior" != unused && "$GITHUB_RUN_ATTEMPT" == 1 ) ]]; then exit 0; fi
+          case "$prior" in
+            unused) ;;
+            pending|error) [[ "$GITHUB_RUN_ATTEMPT" != 1 ]] || exit 0 ;;
+            *) exit 0 ;; # A retry cannot change a completed source verdict.
+          esac
           {
             echo "head=$head"
             echo "base=$base"
@@ -92,17 +96,23 @@ jobs:
         working-directory: acr-src
         run: go build -mod=readonly -o "$RUNNER_TEMP/acr" ./cmd/acr
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Fetch the captured commits without exposing private refs or commit subjects
         if: steps.target.outputs.head
-        with:
-          repository: ${{ github.repository_owner }}/${{ env.REPO }}
-          ref: ${{ steps.target.outputs.head }}
-          path: candidate
-          token: ${{ steps.app.outputs.token }}
-          persist-credentials: false
-          # ACR only reads files. No candidate script, action or build runs here.
-          allow-unsafe-pr-checkout: true
-          fetch-depth: 0
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BASE: ${{ steps.target.outputs.base }}
+          HEAD_SHA: ${{ steps.target.outputs.head }}
+        run: |
+          set -euo pipefail
+          git init --quiet candidate
+          git -C candidate -c 'credential.helper=!gh auth git-credential' fetch --quiet --no-tags \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY_OWNER/$REPO.git" "$BASE" "$HEAD_SHA" 2>/dev/null || {
+              echo "::error::Cannot fetch the captured commits; verify App access and PR availability"; exit 1;
+            }
+          printf '%s\n' '* -filter -text -ident !eol !working-tree-encoding' > candidate/.git/info/attributes
+          git -C candidate checkout --quiet --detach "$HEAD_SHA" 2>/dev/null || {
+            echo "::error::Cannot materialize the captured PR head; check repository access"; exit 1;
+          }
       - name: Lint the head and select changed skills
         if: steps.target.outputs.head
         id: lint
@@ -113,7 +123,12 @@ jobs:
           set -euo pipefail
           test -f candidate/agent-plugin.yaml
           if ! "$RUNNER_TEMP/acr" lint --project candidate --json > "$RUNNER_TEMP/lint.json"; then
-            jq -c '{code: .error.code, failed_skills: ([.result.skills[]? | select(.error)] | length)}' "$RUNNER_TEMP/lint.json" >&2
+            if jq -e 'any(.result.skills[]?; .error.code == "skill_lint_failed")' "$RUNNER_TEMP/lint.json" >/dev/null; then
+              echo 'source_failure=true' >> "$GITHUB_OUTPUT"
+            fi
+            jq -r 'first(.result.skills[]? | select(.error) | "Run acr lint and repair " + (.path|@json)) //
+                "Check agent-plugin.yaml and run acr lint --json" | .[:140]' "$RUNNER_TEMP/lint.json" > "$RUNNER_TEMP/verdict-detail"
+            echo "::error::Lint failed; see the commit status in the publishing repository"
             exit 1
           fi
           [[ "$SCORE_LIMIT" != 0 ]] || exit 0
@@ -164,6 +179,7 @@ jobs:
         if: steps.lint.outputs.score
         run: npm install -g @anthropic-ai/claude-code@2.1.357
       - name: Require at least three on every dimension
+        id: score
         if: steps.lint.outputs.score
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -181,9 +197,13 @@ jobs:
             elif jq -e '.result.dimensions | [.description, .structure, .concision, .clarity] |
                 all(.score == 3 or .score == 4)' "$result" >/dev/null; then
               continue
-            else
+            elif jq -e '.result.dimensions | [.description, .structure, .concision, .clarity] |
+                any(.score == 1 or .score == 2 or .score == 0)' "$result" >/dev/null; then
+              echo 'source_failure=true' >> "$GITHUB_OUTPUT"
               reason=$(jq -r '.result.dimensions as $d | ["description","structure","concision","clarity"] |
-                map(select($d[.].score != 3 and $d[.].score != 4)) | "Repair " + join(", ")' "$result")
+                map(select($d[.].score == 0 or $d[.].score == 1 or $d[.].score == 2)) | "Repair " + join(", ")' "$result")
+            else
+              reason="Incomplete ACR scores; check runner and rerun"
             fi
             # The consuming repository owns this detail. Keep its skill paths out of central logs.
             jq -nr --arg reason "$reason" --arg path "$path" '($reason + ": " + ($path|@json))[:140]' > "$RUNNER_TEMP/verdict-detail"
@@ -198,8 +218,10 @@ jobs:
           HEAD_SHA: ${{ steps.target.outputs.head }}
           CONTEXT: ${{ steps.target.outputs.context }}
           RESULT: ${{ job.status }}
+          SOURCE_FAILURE: ${{ steps.score.outputs.source_failure || steps.lint.outputs.source_failure }}
         run: |
-          state=failure
+          state=error
+          if [[ "$SOURCE_FAILURE" == true ]]; then state=failure; fi
           if [[ "$RESULT" == success ]]; then state=success; fi
           detail="ACR publishing check $state"
           if [[ -s "$RUNNER_TEMP/verdict-detail" ]]; then detail=$(<"$RUNNER_TEMP/verdict-detail"); fi

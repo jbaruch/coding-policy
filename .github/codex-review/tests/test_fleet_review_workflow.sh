@@ -275,7 +275,8 @@ t_acr_dimension_threshold() {
   work=$(mktemp -d) || exit 2
   printf '%s\0' 'skills/example/SKILL.md' > "$work/changed"
   cat > "$work/acr" <<'MOCK'
-#!/bin/sh
+#!/usr/bin/env bash
+set -euo pipefail
 cat "$RUNNER_TEMP/answer"
 MOCK
   chmod +x "$work/acr" || exit 2
@@ -285,7 +286,11 @@ MOCK
     jq -n --argjson score "$value" '{ok:true,result:{rubric_version:"v5",dimensions:{
       description:{score:4},structure:{score:4},concision:{score:4},clarity:{score:$score}}}}' > "$work/answer" || exit 2
     rc=0
+    : > "$work/out"
     RUNNER_TEMP="$work" GITHUB_OUTPUT="$work/out" CLAUDE_CODE_OAUTH_TOKEN=fixture bash -c "$step" >/dev/null 2>&1 || rc=$?
+    if [[ "$value" == 2 ]] && ! grep -qx 'source_failure=true' "$work/out"; then
+      bad 'a confirmed two must hold the head across reruns'; rmwarn "$work"; return
+    fi
     if [[ "$rc" != "$expected" ]]; then
       bad "ACR clarity score $value returned $rc, expected $expected"; rmwarn "$work"; return
     fi
@@ -295,25 +300,36 @@ MOCK
 }
 
 t_acr_existing_verdict() {
-  local WORKFLOW="$HERE/../../workflows/acr-pr.yml" step work state
+  local WORKFLOW="$HERE/../../workflows/acr-pr.yml" step work state attempt
   step=$(extract_run 'Capture the open PR and check for an existing verdict')
   work=$(mktemp -d) || exit 2
   cat > "$work/gh" <<'MOCK'
 #!/usr/bin/env bash
+set -euo pipefail
 case "$2" in
   repos/example/plugin/pulls/1)
     printf '%s\n' '{"state":"open","base":{"ref":"main","sha":"base"},"head":{"sha":"head"}}' ;;
   'repos/example/plugin/commits/head/statuses?per_page=100')
+    if [[ "$STATE" == unused ]]; then echo '[]'; exit 0; fi
     jq -n --arg state "$STATE" '[{context:"acr/lint",state:"success",creator:{login:"other"}},
       {context:"acr/skill-review",state:$state,creator:{login:"app[bot]"}}]' ;;
+  repos/example/plugin/statuses/head) [[ " $* " == *" state=pending "* ]] ;;
   *) exit 2 ;;
 esac
 MOCK
   chmod +x "$work/gh" || exit 2
-  for state in pending failure success; do
+  for state in pending error failure success unused; do
+    attempt=1
+    [[ "$state" == failure || "$state" == success ]] && attempt=2
+    : > "$work/out"
     if ! PATH="$work:$PATH" STATE="$state" REPO=plugin PR=1 GITHUB_REPOSITORY_OWNER=example \
-        SCORE_LIMIT=2 APP_LOGIN='app[bot]' GITHUB_RUN_ATTEMPT=1 GITHUB_OUTPUT="$work/out" \
-        bash -c "$step" || [[ -s "$work/out" ]]; then
+        SCORE_LIMIT=2 APP_LOGIN='app[bot]' GITHUB_RUN_ATTEMPT="$attempt" GITHUB_OUTPUT="$work/out" \
+        GITHUB_SERVER_URL=https://example.invalid GITHUB_REPOSITORY=example/policy GITHUB_RUN_ID=1 bash -c "$step"; then
+      bad "could not check prior state $state"; rmwarn "$work"; return
+    fi
+    if [[ "$state" == unused ]]; then
+      grep -qx 'head=head' "$work/out" || { bad 'new head did not start'; rmwarn "$work"; return; }
+    elif [[ -s "$work/out" ]]; then
       bad "existing $state verdict allowed new work"; rmwarn "$work"; return
     fi
   done
