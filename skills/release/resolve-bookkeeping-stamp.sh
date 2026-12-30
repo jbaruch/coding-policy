@@ -13,6 +13,7 @@
 # step's reported time window count. It does not confirm the publisher or
 # watch Tests.
 # Exit 0 emits {"outcome":"pushed"|"noop","source_commit":"<sha>"}.
+# The independent layout also returns "version" from that commit’s plugin manifest.
 # Pushed means the logged commit is a single-parent child of the source and on
 # fetched main, even if the push command reported failure. In the fleet layout
 # its sole parent may instead be the fleet CHANGELOG stamp: a single-parent
@@ -209,7 +210,21 @@ main() {
     fail "commit $commit is not proven on fetched $repo main; inspect the remote history before retrying"
   fi
 
-  printf '{"outcome":"%s","source_commit":"%s"}\n' "$outcome" "$commit"
+  if [[ "$job_name" == release-checks ]]; then
+    # Match smart-publish's manifest precedence, at the verified release commit.
+    local manifest version
+    manifest=$(git --no-replace-objects ls-tree --name-only "$commit" -- .tessl-plugin/plugin.json tile.json) ||
+      fail "cannot inspect manifests at $commit; restore the fetched release commit and retry"
+    manifest=${manifest%%$'\n'*}
+    if [[ -z "$manifest" ]] || ! version=$(git --no-replace-objects show "$commit:$manifest" | jq -er '.version | strings'); then
+      fail "cannot read the prepared version at $commit; inspect its plugin manifest"
+    fi
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+      fail "invalid prepared version at $commit; inspect its plugin manifest"
+    printf '{"outcome":"%s","source_commit":"%s","version":"%s"}\n' "$outcome" "$commit" "$version"
+  else
+    printf '{"outcome":"%s","source_commit":"%s"}\n' "$outcome" "$commit"
+  fi
 }
 
 [[ "${BASH_SOURCE[0]}" == "${0}" ]] && main "$@"

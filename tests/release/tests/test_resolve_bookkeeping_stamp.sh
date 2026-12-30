@@ -129,7 +129,7 @@ expect_refusal() {
   fi
 }
 
-for scenario in independent pushed lost_reply noop acr_retry publish_then_acr_retry unavailable_run unavailable_log wrong_run absent_job \
+for scenario in independent independent_legacy_manifest independent_missing_manifest pushed lost_reply noop acr_retry publish_then_acr_retry unavailable_run unavailable_log wrong_run absent_job \
   ambiguous_job wrong_attempt wrong_job_source unclear_earlier_attempt two_publish_attempts skipped_stamp \
   missing_marker outside_step_window ambiguous_stamps conflicting_noop wrong_ref wrong_parent unlanded fetch_failure \
   fleet_pushed fleet_changelog_stamp fleet_other_parent own_layout_changelog_parent \
@@ -140,12 +140,33 @@ for scenario in independent pushed lost_reply noop acr_retry publish_then_acr_re
     fi
     setup "$scenario"
     case "$scenario" in
-      independent)
+      independent|independent_legacy_manifest|independent_missing_manifest)
         edit_fixture jobs-1 '.jobs[0] |= (.name = "release-checks" | .steps[1].name = "Prepare release commit")'
         export LOG_JOB='release-checks' LOG_STEP='Prepare release commit'
-        stamp_line "$STAMP"
-        push_main
-        expect_result pushed "$STAMP"
+        if [[ "$scenario" == independent_missing_manifest ]]; then
+          stamp_line "$STAMP"
+          push_main
+          expect_refusal 'cannot read the prepared version'
+        else
+          git reset --quiet --hard "$SOURCE"
+          manifest=tile.json
+          if [[ "$scenario" == independent ]]; then
+            mkdir -p .tessl-plugin
+            manifest=.tessl-plugin/plugin.json
+            echo '{"version":"0.0.9"}' > tile.json
+            git add tile.json
+          fi
+          echo '{"version":"0.1.1"}' > "$manifest"
+          git add "$manifest"
+          git -c user.name=fixture -c user.email=fixture@example.invalid commit --quiet -m stamp
+          STAMP=$(git rev-parse HEAD)
+          stamp_line "$STAMP"
+          echo '{"version":"0.1.2"}' > "$manifest"
+          git -c user.name=fixture -c user.email=fixture@example.invalid commit --quiet -am later
+          push_main
+          result=$(bash "$SCRIPT" "$OWNER" "$REPO" "$SOURCE" "$RUN")
+          jq -e --arg stamp "$STAMP" '. == {outcome:"pushed",source_commit:$stamp,version:"0.1.1"}' <<< "$result" >/dev/null
+        fi
         ;;
       pushed)
         log_line 'Run unit tests' 'smart-publish: manifest already at 0.1.1, nothing to commit back.'

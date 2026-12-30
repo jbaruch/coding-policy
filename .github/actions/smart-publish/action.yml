@@ -61,7 +61,7 @@ inputs:
 
 outputs:
   source-commit:
-    description: 'Auto-bump source SHA, including a verified remote stamp after a push error or the checked-out SHA when no commit was needed.'
+    description: 'Prepared or auto-bump source SHA, including a verified remote stamp after a push error or the checked-out SHA when no commit was needed.'
     value: ${{ steps.publish.outputs.source-commit }}
   credit-signature:
     description: |
@@ -71,9 +71,9 @@ outputs:
     value: ${{ steps.publish.outputs.credit-signature }}
   version:
     description: |
-      The published version — including on the landed-after-error path, where
-      the publish command exited non-zero but the registry confirmed that exact
-      version landed. Empty only when nothing landed.
+      In prepare mode, the selected version, including when the bookkeeping
+      push fails. In upload modes, the published version when landing succeeds
+      or is reconciled. See the step outcome for failures.
     value: ${{ steps.publish.outputs.version }}
   landed-after-error:
     description: |

@@ -104,6 +104,7 @@ jobs:
         env:
           RELEASE_SHA: ${{ needs.release-checks.outputs.source-commit }}
         run: |
+          set -euo pipefail
           if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo '::error::Missing or invalid source commit. Inspect Prepare release commit before retrying.' >&2
             exit 1
@@ -139,6 +140,7 @@ jobs:
         env:
           RELEASE_SHA: ${{ needs.release-checks.outputs.source-commit }}
         run: |
+          set -euo pipefail
           if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo '::error::Missing or invalid source commit. Inspect Prepare release commit before retrying.' >&2
             exit 1
