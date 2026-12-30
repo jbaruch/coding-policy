@@ -48,10 +48,12 @@ must be a regular contained file under that same provider. Refuse linked
 target components, missing files and provider/target substitution before
 execution. Retain the verified provider identity across the readback sequence.
 
-The helpers retain their own watch budgets and publication gates. Their input,
-output, exit-code and recovery contracts are canonical in
-`skills/release/references/PUBLICATION.md`; the confirmation helper's successful
-version stdout also follows Version Stdout below.
+`skills/release/references/PUBLICATION.md` documents run resolution,
+moderation and the JSON registry gate used by the release sequence.
+The header of `skills/release/confirm-tessl-landed.sh` defines the wrapper's
+arguments, output and exit codes. On exit 1, inspect the reported publication
+failure. On exit 2, address the diagnostic and retry. Both failures leave
+stdout empty. Successful version output follows Version Stdout below.
 A successful lookup never substitutes for successful source-bound publication,
 registry advance or moderation. Readback grants no approval of changed bytes.
 
