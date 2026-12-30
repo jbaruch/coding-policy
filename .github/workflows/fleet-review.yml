@@ -216,7 +216,7 @@ jobs:
             echo '::error::Restore agent-plugin.yaml at the repository root and run acr lint --project . --json'
             exit 1
           fi
-          if ! "$RUNNER_TEMP/acr" lint --project candidate --json > "$RUNNER_TEMP/lint.json" 2>/dev/null; then
+          if ! "$RUNNER_TEMP/acr" lint --project candidate --json > /dev/null 2> "$RUNNER_TEMP/lint.json"; then
             if jq -e 'any(.result.skills[]?; .error.code == "skill_lint_failed")' "$RUNNER_TEMP/lint.json" >/dev/null 2>&1; then
               echo 'source_failure=true' >> "$GITHUB_OUTPUT"
             fi

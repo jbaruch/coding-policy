@@ -314,7 +314,7 @@ t_acr_lint_status() {
 [[ "$*" == 'lint --project candidate --json' ]] || exit 2
 case "$FIXTURE" in
   clean) exit 0 ;;
-  invalid) echo '{"result":{"skills":[{"error":{"code":"skill_lint_failed"}}]}}'; exit 1 ;;
+  invalid) echo '{"result":{"skills":[{"error":{"code":"skill_lint_failed"}}]}}' >&2; exit 1 ;;
   *) exit 1 ;;
 esac
 MOCK
