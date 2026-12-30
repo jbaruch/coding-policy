@@ -13,7 +13,8 @@
 #
 # Args: <owner> <repo> <pr-number> <base-ref>
 # Env:
-#   GH_TOKEN     App installation token (used to fetch + to post)
+#   GH_TOKEN     Reviewer App installation token for private PR reads and review posting
+#   GITHUB_TOKEN Read-only job token for ACR provider installs (Contents: read)
 #   REVIEWER_LOGIN  the App's bot login that posts, e.g. "coding-policy-fleet-reviewer[bot]"
 #                (prior-feedback.py reads its reviews; post-review.sh skips a head it already reviewed)
 #   CENTRAL_DIR  path to this coding-policy checkout (holds .github/codex-review/*)

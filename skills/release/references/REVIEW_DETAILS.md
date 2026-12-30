@@ -38,7 +38,14 @@ The `.github/workflows/review-codex.yml` GitHub Actions workflow runs the OpenAI
 
 ### B. Consumer repos — central `coding-policy-fleet-reviewer[bot]` App
 
-Consumer repos carry no per-repo Codex review workflow (`review-codex.yml`) and no `CODEX_AUTH_JSON` — only a thin `.github/workflows/review-trigger.yml`, one lightweight `FLEET_DISPATCH_TOKEN` PAT, and a `.github/fleet-review-enabled` marker that enrolls the repo in the scheduled backstop poll (scaffolded by `skills/onboard-repo/scaffold.sh`). The central fleet App reads the published Coding Policy release through ACR. It reads rendered rules and binding references from private provider projects. The captured target commit selects additional ACR and legacy Tessl providers. The review includes native validation evidence for an authored ACR package at the captured head.
+Consumer repos carry no per-repo Codex review workflow (`review-codex.yml`) and no `CODEX_AUTH_JSON` — only a thin `.github/workflows/review-trigger.yml`, one lightweight `FLEET_DISPATCH_TOKEN` PAT, and a `.github/fleet-review-enabled` marker that enrolls the repo in the scheduled backstop poll (scaffolded by `skills/onboard-repo/scaffold.sh`). The policy lane installs the published Coding Policy release and selected ACR providers with the job token. It reads the rendered rules and binding references from isolated provider projects. The captured target commit selects additional ACR and legacy Tessl providers. The review includes native validation evidence for an authored ACR package at the captured head.
+
+The fleet workflow supplies both credentials to `.github/codex-review/fleet-review-one.sh`. Direct callers must also set `GITHUB_TOKEN` to a Contents-read credential for the provider sources and `GH_TOKEN` to the reviewer App installation credential for fetching the target PR and posting the verdict. The driver passes only the read credential to ACR installs. Neither credential reaches Codex. With the remaining environment from the script header configured, invoke the driver as follows.
+
+```sh
+GITHUB_TOKEN="$job_read_token" GH_TOKEN="$reviewer_app_token" \
+  bash .github/codex-review/fleet-review-one.sh "$owner" "$repo" "$pr_number" "$base_ref"
+```
 
 - **Trigger:** the consumer's in-repo `.github/workflows/review-trigger.yml` fires on the same `pull_request` events and dispatches `fleet-review.yml` (single-PR `workflow_dispatch`) in coding-policy via the `FLEET_DISPATCH_TOKEN` PAT; a scheduled marker-gated cron poll in coding-policy is the backstop for any dispatch that never fired (cadence in the `fleet-review.yml` header).
 - **Authorship:** submitted as `coding-policy-fleet-reviewer[bot]`.
