@@ -23,7 +23,7 @@ class Unavailable(ValueError):
 
 def output(command, cwd, env, stdin=subprocess.DEVNULL):
     # A package file inventory or a diagnostic can be large. Bound the bytes
-    # decoded into the review process, and never forward the native message.
+    # decoded into the review process. Only install errors expose a redacted excerpt.
     with tempfile.TemporaryFile(dir=env["TMPDIR"]) as out, tempfile.TemporaryFile(dir=env["TMPDIR"]) as err:
         try:
             proc = subprocess.run(command, cwd=cwd, env=env, stdin=stdin,
@@ -37,7 +37,8 @@ def output(command, cwd, env, stdin=subprocess.DEVNULL):
         try:
             body = json.load(stream)
         except (ValueError, RecursionError) as exc:
-            raise Unavailable(f"native tool exited {proc.returncode} without a readable JSON result") from exc
+            raise Unavailable(f"native tool exited {proc.returncode} without a readable JSON result; "
+                              "check the pinned tool, package availability and runner connectivity") from exc
     if not isinstance(body, dict):
         raise Unavailable("the tool returned an unexpected evidence shape")
     return proc.returncode, body
