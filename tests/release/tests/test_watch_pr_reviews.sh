@@ -26,7 +26,7 @@
 #  15. A listener that cannot attach warns and leaves the interval re-read.
 #      One that stops after attaching warns once and does the same.
 #      The watch deletes its own subscription. At the account limit it deletes
-#      this script's subscriptions of finished PRs, then tries once more.
+#      this script's subscriptions of merged PRs, then tries once more.
 #  16. UNKNOWN mergeability, which sends no event, is re-read early.
 #
 # Approach mirrors test_resolve_publish_run.sh: source the script (the main()
@@ -131,7 +131,7 @@ sleep() {
 # True while the current listener is one that stops by itself.
 listener_ends() {
   [[ "$MOCK_EVENTS" == drop ]] && return 0
-  [[ "$MOCK_EVENTS" == shared && "$(wc -l < "$TMPDIR_TEST/created")" -eq 1 ]]
+  [[ "$MOCK_EVENTS" == shared && "$(wc -l < "$TMPDIR_TEST/created")" -le 2 ]]
 }
 
 # Tell the watcher's next sleep this listener has printed its status, and wait for
@@ -145,7 +145,7 @@ report() {
 # Override `gh`. MOCK_EVENTS: 0 no event, 1 one event already on stdout when it
 # reports attached, refuse to subscribe, throttle: refuse with the API rate
 # limit, drop after attaching, shared: another watch deletes the subscription
-# after the first attach, or limit: refuse until one is deleted. Otherwise the
+# after the first two attaches, or limit: refuse until one is deleted. Otherwise the
 # listener blocks on a FIFO until the watcher stops it. Deleted ids are recorded
 # in order.
 gh() {
@@ -154,19 +154,30 @@ gh() {
       case "$MOCK_EVENTS" in
         refuse) echo "mock: events unavailable" >&2; return 1 ;;
         throttle) echo "GitHub API rate limit exceeded" >&2; return 1 ;;
-        limit) [[ -s "$TMPDIR_TEST/deleted" ]] || { echo "HTTP 422: Subscription limit exceeded" >&2; return 1; } ;;
+        limit | throttled_cleanup) [[ -s "$TMPDIR_TEST/deleted" ]] || {
+          echo refused >> "$TMPDIR_TEST/refused"
+          echo "HTTP 422: Subscription limit exceeded" >&2
+          return 1
+        } ;;
       esac
       echo create >> "$TMPDIR_TEST/created"
       echo sub_own; return 0 ;;
-    "event subscription delete") echo "$4" >> "$TMPDIR_TEST/deleted"; return 0 ;;
+    "event subscription delete")
+      if [[ "$MOCK_EVENTS" == throttled_cleanup ]]; then
+        echo delete >> "$TMPDIR_TEST/listed"
+        echo "GitHub API rate limit exceeded" >&2
+        return 1
+      fi
+      echo "$4" >> "$TMPDIR_TEST/deleted"; return 0 ;;
     "event subscription list")
       echo list >> "$TMPDIR_TEST/listed"
-      jq -cn --arg types "$EVENT_TYPES" --argjson finished "$MOCK_FINISHED" '
+      jq -cn --arg types "$EVENT_TYPES" --argjson merged "$MOCK_MERGED" '
         ($types | split(",")) as $t
         | [{id: "sub_open", resourceUrl: "https://github.com/o/r/pull/1", eventTypes: $t},
+           {id: "sub_closed", resourceUrl: "https://github.com/o/r/pull/3", eventTypes: $t},
            {id: "sub_other_events", resourceUrl: "https://github.com/o/r/pull/2", eventTypes: $t[:1]}]
-          + (if $finished then [{id: "sub_merged", resourceUrl: "https://github.com/o/r/pull/2", eventTypes: ($t | reverse)},
-                                {id: "sub_closed", resourceUrl: "https://github.com/o/r/pull/3", eventTypes: $t}] else [] end)'
+          + (if $merged then [{id: "sub_merged", resourceUrl: "https://github.com/o/r/pull/2", eventTypes: ($t | reverse)},
+                                {id: "sub_merged_too", resourceUrl: "https://github.com/o/r/pull/2", eventTypes: $t}] else [] end)'
       return 0 ;;
     "api graphql -f")
       jq -cn '{data: {p0: {url: "https://github.com/o/r/pull/1", state: "OPEN"},
@@ -197,7 +208,7 @@ gh() {
 
 reset_mocks() {
   : > "$MOCK_CALLS_FILE"; : > "$MOCK_QUEUE_FILE"; : > "$TMPDIR_TEST/deleted"
-  : > "$TMPDIR_TEST/created"; : > "$TMPDIR_TEST/listed"
+  : > "$TMPDIR_TEST/created"; : > "$TMPDIR_TEST/listed"; : > "$TMPDIR_TEST/refused"
   # Fresh FIFOs, so a stopped listener of an earlier test can never answer.
   rm -f "$TMPDIR_TEST/reported" "$TMPDIR_TEST/released" "$TMPDIR_TEST/block"
   mkfifo "$TMPDIR_TEST/reported" "$TMPDIR_TEST/released" "$TMPDIR_TEST/block" || { echo "fatal: mkfifo failed" >&2; exit 2; }
@@ -205,7 +216,7 @@ reset_mocks() {
   INTERVAL_SEC=1
   BUDGET_SEC=3
   MOCK_EVENTS=0
-  MOCK_FINISHED=true
+  MOCK_MERGED=true
 }
 
 queue() { for s in "$@"; do echo "$s" >> "$MOCK_QUEUE_FILE"; done; }
@@ -467,11 +478,11 @@ test_non_json() {
 
 # Runs a pending snapshot followed by a ready one at production-sized knobs and
 # sets OUT, ERR, ELAPSED. Args: events, interval, first snapshot's mergeability,
-# whether finished PRs hold subscriptions (default true).
+# whether merged PRs hold subscriptions (default true).
 deferred_run() {
   reset_mocks
   MOCK_EVENTS="$1"
-  MOCK_FINISHED="${4:-true}"
+  MOCK_MERGED="${4:-true}"
   # shellcheck disable=SC2034  # read by the sourced watch-pr-reviews.sh
   INTERVAL_SEC="$2"
   # shellcheck disable=SC2034  # read by the sourced watch-pr-reviews.sh
@@ -496,9 +507,9 @@ test_event_wakes_the_watch() {
   assert_eq "stderr" "" "$ERR"
 }
 
-test_limit_frees_finished_subscriptions_and_attaches() {
+test_limit_frees_merged_subscriptions_and_attaches() {
   deferred_run limit 300 MERGEABLE || return 1
-  assert_eq "deleted subscriptions" "sub_merged sub_closed sub_own" "$(paste -sd ' ' "$TMPDIR_TEST/deleted")" || return 1
+  assert_eq "deleted subscriptions" "sub_merged sub_merged_too sub_own" "$(paste -sd ' ' "$TMPDIR_TEST/deleted")" || return 1
   assert_eq "stderr" "" "$ERR"
 }
 
@@ -515,12 +526,30 @@ test_api_throttling_starts_no_cleanup() {
   [[ "$ERR" == *"API rate limit exceeded"* && "$ERR" != *"subscription limit"* ]] || { echo "    FAIL: wrong throttling warning, got: ${ERR}" >&2; return 1; }
 }
 
-test_shared_subscription_deleted_elsewhere_reattaches() {
-  deferred_run shared 300 MERGEABLE || return 1
-  assert_eq "subscriptions created" "2" "$(wc -l < "$TMPDIR_TEST/created" | tr -d ' ')" || return 1
-  (( ELAPSED < 300 )) || { echo "    FAIL: waited the whole interval (${ELAPSED}s) before reading again" >&2; return 1; }
+test_throttled_cleanup_stops_at_the_first_error() {
+  deferred_run throttled_cleanup 300 MERGEABLE || return 1
+  assert_eq "cleanup calls" "list delete" "$(paste -sd ' ' "$TMPDIR_TEST/listed")" || return 1
+  assert_eq "create attempts" "1" "$(wc -l < "$TMPDIR_TEST/refused" | tr -d ' ')" || return 1
+  [[ "$ERR" == *"API rate limit exceeded"*"at its event subscription limit"* ]] || { echo "    FAIL: missing cleanup diagnostic, got: ${ERR}" >&2; return 1; }
+}
+
+test_shared_subscription_deleted_twice_reattaches_each_time() {
+  reset_mocks
+  MOCK_EVENTS=shared
+  # shellcheck disable=SC2034  # read by the sourced watch-pr-reviews.sh
+  INTERVAL_SEC=300
+  # shellcheck disable=SC2034  # read by the sourced watch-pr-reviews.sh
+  BUDGET_SEC=900
+  local pending out err
+  pending=$(snap MERGEABLE BLOCKED pending none none)
+  queue "$pending" "$pending" "$(snap MERGEABLE CLEAN success APPROVED APPROVED)"
+  out=$(main jbaruch coding-policy 42 2>"$TMPDIR_TEST/err") || return 1
+  err=$(cat "$TMPDIR_TEST/err")
+  assert_eq "result" "ready" "$(result_of "$out")" || return 1
+  assert_eq "subscriptions created" "3" "$(wc -l < "$TMPDIR_TEST/created" | tr -d ' ')" || return 1
+  (( $(jq -r '.watch.elapsed_seconds' <<<"$out") < 300 )) || { echo "    FAIL: waited a whole interval before reading again" >&2; return 1; }
   assert_eq "deleted subscriptions" "sub_own" "$(cat "$TMPDIR_TEST/deleted")" || return 1
-  assert_eq "stderr" "" "$ERR"
+  assert_eq "stderr" "" "$err"
 }
 
 test_failed_watch_deletes_its_subscription() {
@@ -579,10 +608,11 @@ run_suite() {
   run "poll-pr-reviews.sh failure exits 2" test_poll_failure
   run "non-JSON snapshot exits 2" test_non_json
   run "a PR event wakes the watch" test_event_wakes_the_watch
-  run "the account limit frees finished PRs' subscriptions" test_limit_frees_finished_subscriptions_and_attaches
+  run "the account limit frees merged PRs' subscriptions" test_limit_frees_merged_subscriptions_and_attaches
   run "the account limit with nothing to free falls back" test_limit_with_nothing_to_free_falls_back
   run "API throttling starts no subscription cleanup" test_api_throttling_starts_no_cleanup
-  run "a subscription another watch deleted is replaced" test_shared_subscription_deleted_elsewhere_reattaches
+  run "a throttled cleanup stops at the first error" test_throttled_cleanup_stops_at_the_first_error
+  run "a subscription other watches delete is replaced each time" test_shared_subscription_deleted_twice_reattaches_each_time
   run "a failed watch deletes its subscription" test_failed_watch_deletes_its_subscription
   run "a quiet PR is re-read at the interval" test_quiet_pr_is_reread_at_the_interval
   run "a refused listener warns and re-reads at the interval" test_refused_listener_falls_back_to_the_interval
