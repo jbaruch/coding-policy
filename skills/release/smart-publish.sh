@@ -327,7 +327,7 @@ commit_back() {
       SP_SOURCE_COMMIT="$stamp"
       echo "smart-publish: verified bookkeeping commit ${stamp} on ${ref_name} after the push error." >&2
     fi
-    echo "error: published ${name}@${version} but git push reported failure. Check ${stamp} against the remote ${ref_name} history before retrying publication." >&2
+    echo "error: git push reported failure for the ${name}@${version} bookkeeping commit. Check ${stamp} against the remote ${ref_name} history before retrying publication." >&2
     return 1
   fi
   SP_SOURCE_COMMIT="$stamp"
@@ -464,7 +464,7 @@ main() {
       reg="$({
         printf '%s\n' "${PREPARE_TESSL_BASELINE?capture the existing Tessl release before preparing a dual release}"
         awk -v name="$name" 'NF == 4 && $1 == "Bump" && $2 == name && $3 == "to" {print $4}' <<< "$reservations"
-        sed 's/^v//' <<< "$tags"
+        awk '{print substr($0, 2)}' <<< "$tags"
       } | awk '/^[0-9]+\.[0-9]+\.[0-9]+$/' | sort -V | tail -n 1)"
     else
       reg_json="$(bash "${_sp_dir}/registry-version.sh" "$workspace" "$plugin_slug")" || rc_reg=$?
@@ -519,7 +519,11 @@ main() {
     fi
   fi
   if [[ "$mode" == "prepare" ]]; then
-    commit_back "$manifest" "$name" "$intended_version" "$ref_name" "$ref_type" "${bookkeeping[@]}"
+    if ! commit_back "$manifest" "$name" "$intended_version" "$ref_name" "$ref_type" "${bookkeeping[@]}"; then
+      echo 'error: release preparation failed before either publisher started.' >&2
+      emit_json failure 1 "$intended_version" false "$first_publish" false "" 0
+      exit 1
+    fi
     emit_json success 0 "$intended_version" false "$first_publish" false "" 0
     return 0
   fi

@@ -36,7 +36,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Resolve the published review boundary on the first-parent history.
           fetch-depth: 0
@@ -45,7 +45,7 @@ jobs:
           # and GitHub cannot exempt GITHUB_TOKEN on a user-owned repository.
           ssh-key: ${{ secrets.STAMP_DEPLOY_KEY }}
 
-      - uses: tesslio/setup-tessl@v2
+      - uses: tesslio/setup-tessl@25ec223fc0da33b41b8044ff5ab2b85235f4f91e # v2
         with:
           token: ${{ secrets.TESSL_TOKEN }}
 
@@ -103,11 +103,15 @@ jobs:
       - name: Require prepared commit
         env:
           RELEASE_SHA: ${{ needs.release-checks.outputs.source-commit }}
-        run: '[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]'
-      - uses: actions/checkout@v7
+        run: |
+          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Missing or invalid source commit. Inspect Prepare release commit before retrying.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release-checks.outputs.source-commit }}
-      - uses: tesslio/setup-tessl@v2
+      - uses: tesslio/setup-tessl@25ec223fc0da33b41b8044ff5ab2b85235f4f91e # v2
         with:
           token: ${{ secrets.TESSL_TOKEN }}
       - name: Publish prepared version
@@ -123,7 +127,9 @@ jobs:
           phase: confirm
           baseline: ${{ needs.release-checks.outputs.tessl-baseline }}
           publish-outcome: ${{ steps.publish.outcome }}
-          credit-signature: ${{ steps.publish.outputs.landed-after-error == 'true' && steps.publish.outputs.credit-signature || 'false' }}
+          # As-is returns success for an exact, reconciled landing.
+          # A remaining failure must stay red even if another version landed.
+          credit-signature: 'false'
 
   acr:
     needs: release-checks
@@ -132,12 +138,16 @@ jobs:
       - name: Require prepared commit
         env:
           RELEASE_SHA: ${{ needs.release-checks.outputs.source-commit }}
-        run: '[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]'
-      - uses: actions/checkout@v7
+        run: |
+          if [[ ! "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Missing or invalid source commit. Inspect Prepare release commit before retrying.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.release-checks.outputs.source-commit }}
           fetch-depth: 0
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: jbaruch/agentic-context-registry
           # Review monthly and after ACR release-contract changes; re-pin in a dedicated dependency PR.

@@ -164,7 +164,11 @@ class PublishAcrTest(unittest.TestCase):
                                         "as-is", ".", "main", "branch"],
                                        cwd=self.repo, env=self.env, capture_output=True, text=True)
         self.assertEqual(failed_upload.returncode, 23, failed_upload.stderr)
-        self.assertTrue(json.loads(failed_upload.stdout)["credit_signature"])
+        failed = json.loads(failed_upload.stdout)
+        self.assertTrue(failed["credit_signature"])
+        self.assertFalse(failed["landed_after_error"])
+        self.assertIn("publish-outcome: ${{ steps.publish.outcome }}", tessl_job)
+        self.assertIn("credit-signature: 'false'", tessl_job)
 
         # A later merge must not change this run's ACR version or tag source.
         (self.repo / "agent-plugin.yaml").write_text("name: fixture/package\nversion: 9.9.9\n")
