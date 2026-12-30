@@ -28,8 +28,8 @@ description: |
     - For prepare mode, use the main branch with full history and tags
       (fetch-depth: 0), a Tessl manifest, agent-plugin.yaml and sync-acr-manifest: true.
       Pass the captured Tessl version in PREPARE_TESSL_BASELINE
-      (empty for a confirmed first release). Preparation commits the version and
-      changelog so both registry jobs can use the same source-commit.
+      (empty for a confirmed first release). Both registry jobs use the prepared source-commit.
+      Preparation includes CHANGELOG.md when stamp-changelog is true.
     - `jq` on PATH (preinstalled on GitHub-hosted runners) to parse the script's
       JSON result.
     - `python3` on PATH (preinstalled) — the script emits its JSON with it.
@@ -52,7 +52,7 @@ inputs:
     required: false
     default: 'false'
   stamp-changelog:
-    description: 'Stamp CHANGELOG.md before auto-bump publication and include it in the manifest commit-back (one push). Requires full Git history.'
+    description: 'Include the CHANGELOG.md stamp in the prepare or auto-bump bookkeeping commit (one push). Requires full Git history.'
     required: false
     default: 'false'
   sync-acr-manifest:

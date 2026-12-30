@@ -34,7 +34,7 @@ These co-shipped targets live under `skills/release/`:
 | Target | Input → successful output |
 | --- | --- |
 | `resolve-publish-run.sh` | owner, repository, source commit, workflow and optional ref → JSON `database_id` |
-| `confirm-tessl-landed.sh` | workspace, plugin, captured baseline and run id → landed version plus newline |
+| `confirm-tessl-landed.sh` | workspace, plugin, captured baseline and run id → observed registry maximum plus newline |
 | `verify-moderation-cleared.sh` | workspace, plugin and published version → JSON moderation verdict |
 | `fleet_publish_wait.py` | consumer repository, merged source SHA and optional central run id → JSON source-bound run selection after bounded enqueue waiting |
 | `fleet_publish_resolver.py` | consumer repository, merged source SHA and optional central run id → JSON source-bound central run selection |
@@ -72,7 +72,7 @@ link/substitution refusal coverage lives in `jbaruch/nanoclaw-admin`
 
 Applies to `skills/release/registry-baseline.sh` and
 `skills/release/confirm-tessl-landed.sh` when the wrapper's whole output is the
-version or verified `unpublished` baseline its caller passes to the next gate command.
+observed version or verified `unpublished` baseline.
 
 Preconditions (all required):
 

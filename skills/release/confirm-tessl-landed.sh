@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Print the version a Tessl publish landed, keeping "did not land" apart from
-# "cannot tell yet".
+# Confirm run success and registry advance. Print the observed registry maximum.
 #
 # Wraps verify-publish-landed.sh so the release flow has one command rather
 # than an rc dispatch for a caller to retype (rules/script-delegation.md
@@ -9,7 +8,7 @@
 # caller that collapses them reports an unreachable `gh` as a failed release.
 #
 # Usage: confirm-tessl-landed.sh <workspace> <plugin> <pre-baseline> <run-id>
-# Exit 0: the landed version on stdout.
+# Exit 0: the latest registry version on stdout, which may include a later upload.
 # Exit 1: the publish did not land; the helper's reason on stderr.
 # Exit 2: indeterminate — the run is not terminal, or a tool is unreachable.
 #         Never a landing: a caller that cannot tell must not claim one.

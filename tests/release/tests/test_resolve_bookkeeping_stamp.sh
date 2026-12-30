@@ -23,6 +23,7 @@ gh() (
   cd "$BOOKKEEPING_FIXTURE"
   local route=repos/$OWNER/$REPO/actions/runs/142
   case "$*" in
+    "run view 142 --json conclusion --jq .conclusion") jq -r '.conclusion' run.json ;;
     "api --hostname github.com $route --jq "*) jq -r "$6" run.json ;;
     "api --hostname github.com repos/$OWNER/$REPO/actions/jobs/573 --jq "*) jq '.jobs[0]' jobs-1.json | jq -r "$6" ;;
     "api --hostname github.com --paginate $route/attempts/"*"/jobs --jq "*)
@@ -38,6 +39,12 @@ gh() (
   esac
 )
 export -f gh
+
+tessl() {
+  [[ "$*" == 'api v1/tiles/sample/plugin/versions' ]] || return 1
+  echo '{"data":[{"attributes":{"version":"0.1.1"}},{"attributes":{"version":"0.1.2"}}]}'
+}
+export -f tessl
 
 setup() {
   export BOOKKEEPING_FIXTURE="$TEST_ROOT/$1"
@@ -121,7 +128,7 @@ expect_result() {
 
 expect_refusal() {
   local result rc=0
-  result=$(bash "$SCRIPT" "$OWNER" "$REPO" "$SOURCE" "$RUN" 2>../err) || rc=$?
+  result=$(bash "$SCRIPT" "$OWNER" "$REPO" "$SOURCE" "$RUN" "${@:2}" 2>../err) || rc=$?
   if [[ "$rc" != 1 || -n "$result" || "$(cat ../err)" != *"$1"* ]]; then
     echo "expected exit 1, no JSON and diagnostic containing '$1'; got exit $rc, stdout '$result'" >&2
     cat ../err >&2
@@ -129,7 +136,7 @@ expect_refusal() {
   fi
 }
 
-for scenario in independent independent_legacy_manifest independent_missing_manifest pushed lost_reply noop acr_retry publish_then_acr_retry unavailable_run unavailable_log wrong_run absent_job \
+for scenario in as_is_acr_retry fleet_upload reconciled_upload ambiguous_upload missing_upload failed_upload independent independent_legacy_manifest independent_missing_manifest pushed lost_reply noop acr_retry publish_then_acr_retry unavailable_run unavailable_log wrong_run absent_job \
   ambiguous_job wrong_attempt wrong_job_source unclear_earlier_attempt two_publish_attempts skipped_stamp \
   missing_marker outside_step_window ambiguous_stamps conflicting_noop wrong_ref wrong_parent unlanded fetch_failure \
   fleet_pushed fleet_changelog_stamp fleet_other_parent own_layout_changelog_parent \
@@ -140,6 +147,48 @@ for scenario in independent independent_legacy_manifest independent_missing_mani
     fi
     setup "$scenario"
     case "$scenario" in
+      as_is_acr_retry|reconciled_upload|ambiguous_upload|missing_upload|failed_upload)
+        # Direct smart-publish users choose their own workflow, job and step names.
+        edit_fixture run '.path = ".github/workflows/release.yaml" | .run_attempt = 2'
+        edit_fixture jobs-1 '.jobs[0] |= (.name = "Tessl upload" | .steps[1].name = "Ship plugin") |
+          .jobs[1].conclusion = "failure"'
+        jq '{jobs:[.jobs[1] | .id = 676 | .run_attempt = 2 | .conclusion = "success"]}' ../jobs-1.json > ../jobs-2.json
+        export LOG_JOB='Tessl upload'
+        later='smart-publish: published sample/plugin@0.1.2.'
+        log_line 'Run unit tests' "$later"
+        LOG_AT=2025-01-01T00:00:02.0000000Z log_line 'UNKNOWN STEP' "$later"
+        if [[ "$scenario" == reconciled_upload ]]; then
+          log_line 'Ship plugin' 'smart-publish: publish exited 1 (credit), but sample/plugin@0.1.1 IS on the registry — the artifact LANDED and the exit is post-publish. Failing line: out of credits'
+        elif [[ "$scenario" != missing_upload ]]; then
+          log_line 'Ship plugin' 'smart-publish: published sample/plugin@0.1.1.'
+        fi
+        git tag v0.1.1 "$SOURCE"
+        git tag v0.1.2 "$STAMP"
+        push_main
+        # The old instructions used the registry-advance gate's stdout for the tag.
+        # Both releases exist and the completed retry is green, but latest is N+1.
+        latest=$(bash "${SCRIPT%/*}/confirm-tessl-landed.sh" sample plugin 0.1.0 "$RUN")
+        [[ "$latest" == 0.1.2 && "$(git rev-list -1 "v$latest")" != "$SOURCE" ]]
+        args=(sample/plugin release.yaml 'Tessl upload' 'Ship plugin')
+        case "$scenario" in
+          ambiguous_upload) log_line 'Ship plugin' "$later"; expect_refusal 'no unique upload result' "${args[@]}" ;;
+          missing_upload) log_line 'Ship plugin' 'smart-publish: published sample/other@0.1.1.'; expect_refusal 'no unique upload result' "${args[@]}" ;;
+          failed_upload) edit_fixture jobs-1 '.jobs[0].conclusion = "failure"'; expect_refusal 'no successful upload' "${args[@]}" ;;
+          *)
+            result=$(bash "$SCRIPT" "$OWNER" "$REPO" "$SOURCE" "$RUN" "${args[@]}")
+            version=$(jq -er '.version' <<< "$result")
+            [[ "$version" == 0.1.1 && "$(git rev-list -1 "v$version")" == "$SOURCE" ]]
+            ;;
+        esac
+        ;;
+      fleet_upload)
+        fleet_layout
+        log_line 'UNKNOWN STEP' 'smart-publish: published sample/plugin@0.1.1.'
+        stamp_line "$STAMP"
+        push_main
+        result=$(bash "$SCRIPT" "$OWNER" "$REPO" "$SOURCE" "$RUN" sample/plugin)
+        jq -e --arg stamp "$STAMP" '. == {outcome:"pushed",source_commit:$stamp,version:"0.1.1"}' <<< "$result" >/dev/null
+        ;;
       independent|independent_legacy_manifest|independent_missing_manifest)
         edit_fixture jobs-1 '.jobs[0] |= (.name = "release-checks" | .steps[1].name = "Prepare release commit")'
         export LOG_JOB='release-checks' LOG_STEP='Prepare release commit'
