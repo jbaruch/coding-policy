@@ -25,8 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
-      group: acr-pr-${{ inputs.repo || github.repository }}-${{ inputs.pr || github.event.number }}
-      cancel-in-progress: false
+      group: acr-pr-${{ inputs.repo || github.event.repository.name }}
+      queue: max
     env:
       REPO: ${{ inputs.repo || github.event.repository.name }}
       PR: ${{ inputs.pr || github.event.number }}
@@ -60,9 +60,11 @@ jobs:
           context=acr/lint
           if [[ "$SCORE_LIMIT" != 0 ]]; then context=acr/skill-review; fi
           # A pending, interrupted attempt needs explicit recovery before spending again.
-          prior=$(gh api "$api/commits/$head/status" --jq '.statuses' |
-            jq -r --arg name "$context" --arg app "$APP_LOGIN" '.[] | select(.context == $name and .creator.login == $app) | .state')
-          if [[ "$prior" == success || ( -n "$prior" && "$GITHUB_RUN_ATTEMPT" == 1 ) ]]; then exit 0; fi
+          prior=$(gh api "$api/commits/$head/statuses?per_page=100" |
+            jq -er --arg name "$context" --arg app "$APP_LOGIN" '
+              first(.[] | select(.context == $name and .creator.login == $app) | .state) //
+              (if length == 100 then error("Incomplete status history; use a fresh PR head") else "unused" end)')
+          if [[ "$prior" == success || ( "$prior" != unused && "$GITHUB_RUN_ATTEMPT" == 1 ) ]]; then exit 0; fi
           {
             echo "head=$head"
             echo "base=$base"
@@ -76,6 +78,7 @@ jobs:
         if: steps.target.outputs.head
         with:
           repository: jbaruch/agentic-context-registry
+          # Check the release and model against the upstream rubric monthly.
           ref: 3fe1f93e3b0dd24ea95a3853009bee2dabaf7283 # v0.25.0, rubric v5
           path: acr-src
           persist-credentials: false
@@ -110,7 +113,7 @@ jobs:
           set -euo pipefail
           test -f candidate/agent-plugin.yaml
           if ! "$RUNNER_TEMP/acr" lint --project candidate --json > "$RUNNER_TEMP/lint.json"; then
-            jq -c '{code: .error.code, failed: [.result.skills[]? | select(.error) | .path]}' "$RUNNER_TEMP/lint.json" >&2
+            jq -c '{code: .error.code, failed_skills: ([.result.skills[]? | select(.error)] | length)}' "$RUNNER_TEMP/lint.json" >&2
             exit 1
           fi
           [[ "$SCORE_LIMIT" != 0 ]] || exit 0
@@ -122,16 +125,21 @@ jobs:
             echo '[]' > "$RUNNER_TEMP/previous"
             if [[ -f "$RUNNER_TEMP/before/agent-plugin.yaml" ]]; then
               # A broken base skill can still be listed by ACR and repaired on this PR.
-              "$RUNNER_TEMP/acr" lint --project "$RUNNER_TEMP/before" --json > "$RUNNER_TEMP/base.json" || :
+              if ! "$RUNNER_TEMP/acr" lint --project "$RUNNER_TEMP/before" --json > "$RUNNER_TEMP/base.json"; then
+                jq -e '.error.code == "skill_lint_failed"' "$RUNNER_TEMP/base.json" >/dev/null || {
+                  echo "::error::Cannot discover the base package skills; repair ACR discovery before scoring"; exit 1;
+                }
+              fi
               jq -e '.result.skills | map(.path)' "$RUNNER_TEMP/base.json" > "$RUNNER_TEMP/previous"
             fi
           fi
           count=0
           while IFS= read -r -d '' path; do
-            if git -C candidate --literal-pathspecs diff --quiet "$BASE...HEAD" -- "$(dirname -- "$path")"; then
-              if [[ ! -f "$RUNNER_TEMP/previous" ]] || jq -e --arg path "$path" 'index($path) != null' "$RUNNER_TEMP/previous" >/dev/null; then
-                continue
-              fi
+            directory=${path%SKILL.md}
+            if git -C candidate --literal-pathspecs diff --quiet "$ancestor" HEAD -- "${directory:-.}"; then
+              [[ -f "$RUNNER_TEMP/previous" ]] || continue
+              present=$(jq -r --arg path "$path" 'index($path) != null' "$RUNNER_TEMP/previous")
+              [[ "$present" == false ]] || continue
             else
               [[ $? == 1 ]] || exit 1
             fi
@@ -151,6 +159,7 @@ jobs:
         with:
           node-version: '26.15.1'
           package-manager-cache: false
+      # renovate: datasource=npm depName=@anthropic-ai/claude-code
       - name: Install the ACR review runner
         if: steps.lint.outputs.score
         run: npm install -g @anthropic-ai/claude-code@2.1.357
@@ -162,12 +171,24 @@ jobs:
           set -euo pipefail
           : "${CLAUDE_CODE_OAUTH_TOKEN:?Missing subscription credential}"
           while IFS= read -r -d '' path; do
-            "$RUNNER_TEMP/acr" review "./candidate/$path" --runner claude --model claude-opus-5-5 --json |
-              jq -e '.ok and (.result.rubric_version == "v5") and
-                (.result.dimensions | [.description, .structure, .concision, .clarity] |
-                 all(.score == 3 or .score == 4))' >/dev/null || {
-                   echo "::error::ACR did not return four passing scores"; exit 1;
-                 }
+            # Review the model and ACR pin together monthly against the upstream rubric.
+            result="$RUNNER_TEMP/score.json"
+            if ! "$RUNNER_TEMP/acr" review "./candidate/$path" --runner claude --model claude-opus-5-5 --json > "$result"; then
+              if ! code=$(jq -r '.error.code // empty | select(test("^[a-z_]{1,48}$"))' "$result"); then code=unreadable_result; fi
+              reason="Check runner and rerun (${code:-no diagnostic})"
+            elif ! jq -e '.ok and .result.rubric_version == "v5"' "$result" >/dev/null; then
+              reason="Check ACR version and JSON"
+            elif jq -e '.result.dimensions | [.description, .structure, .concision, .clarity] |
+                all(.score == 3 or .score == 4)' "$result" >/dev/null; then
+              continue
+            else
+              reason=$(jq -r '.result.dimensions as $d | ["description","structure","concision","clarity"] |
+                map(select($d[.].score != 3 and $d[.].score != 4)) | "Repair " + join(", ")' "$result")
+            fi
+            # The consuming repository owns this detail. Keep its skill paths out of central logs.
+            jq -nr --arg reason "$reason" --arg path "$path" '($reason + ": " + ($path|@json))[:140]' > "$RUNNER_TEMP/verdict-detail"
+            echo "::error::ACR review failed; see the commit status in the publishing repository"
+            exit 1
           done < "$RUNNER_TEMP/changed"
 
       - name: Post the verdict to the captured head
@@ -180,6 +201,8 @@ jobs:
         run: |
           state=failure
           if [[ "$RESULT" == success ]]; then state=success; fi
+          detail="ACR publishing check $state"
+          if [[ -s "$RUNNER_TEMP/verdict-detail" ]]; then detail=$(<"$RUNNER_TEMP/verdict-detail"); fi
           gh api "repos/$GITHUB_REPOSITORY_OWNER/$REPO/statuses/$HEAD_SHA" \
-            -f context="$CONTEXT" -f state="$state" \
+            -f context="$CONTEXT" -f state="$state" -f description="$detail" \
             -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --silent

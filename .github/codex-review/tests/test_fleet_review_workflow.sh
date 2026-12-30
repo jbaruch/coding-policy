@@ -267,7 +267,61 @@ t_event_inputs_stay_out_of_step_logs() {
   ok 'dispatch fields reach both lanes as arguments and rejected values stay out of step logs'
 }
 
-for t in t_poll_dispatches_instead_of_reviewing t_poll_failed_dispatch_fails_after_the_rest \
+# Run the production score step against native JSON envelopes. The runner only
+# supplies fixed scores so the test does not need a subscription.
+t_acr_dimension_threshold() {
+  local WORKFLOW="$HERE/../../workflows/acr-pr.yml" step work value expected rc
+  step=$(extract_run 'Require at least three on every dimension')
+  work=$(mktemp -d) || exit 2
+  printf '%s\0' 'skills/example/SKILL.md' > "$work/changed"
+  cat > "$work/acr" <<'MOCK'
+#!/bin/sh
+cat "$RUNNER_TEMP/answer"
+MOCK
+  chmod +x "$work/acr" || exit 2
+  for value in 3 2 null; do
+    expected=1
+    [[ "$value" == 3 ]] && expected=0
+    jq -n --argjson score "$value" '{ok:true,result:{rubric_version:"v5",dimensions:{
+      description:{score:4},structure:{score:4},concision:{score:4},clarity:{score:$score}}}}' > "$work/answer" || exit 2
+    rc=0
+    RUNNER_TEMP="$work" GITHUB_OUTPUT="$work/out" CLAUDE_CODE_OAUTH_TOKEN=fixture bash -c "$step" >/dev/null 2>&1 || rc=$?
+    if [[ "$rc" != "$expected" ]]; then
+      bad "ACR clarity score $value returned $rc, expected $expected"; rmwarn "$work"; return
+    fi
+  done
+  rmwarn "$work"
+  ok 'all four dimensions must pass, including a score exactly at the threshold'
+}
+
+t_acr_existing_verdict() {
+  local WORKFLOW="$HERE/../../workflows/acr-pr.yml" step work state
+  step=$(extract_run 'Capture the open PR and check for an existing verdict')
+  work=$(mktemp -d) || exit 2
+  cat > "$work/gh" <<'MOCK'
+#!/usr/bin/env bash
+case "$2" in
+  repos/example/plugin/pulls/1)
+    printf '%s\n' '{"state":"open","base":{"ref":"main","sha":"base"},"head":{"sha":"head"}}' ;;
+  'repos/example/plugin/commits/head/statuses?per_page=100')
+    jq -n --arg state "$STATE" '[{context:"acr/lint",state:"success",creator:{login:"other"}},
+      {context:"acr/skill-review",state:$state,creator:{login:"app[bot]"}}]' ;;
+  *) exit 2 ;;
+esac
+MOCK
+  chmod +x "$work/gh" || exit 2
+  for state in pending failure success; do
+    if ! PATH="$work:$PATH" STATE="$state" REPO=plugin PR=1 GITHUB_REPOSITORY_OWNER=example \
+        SCORE_LIMIT=2 APP_LOGIN='app[bot]' GITHUB_RUN_ATTEMPT=1 GITHUB_OUTPUT="$work/out" \
+        bash -c "$step" || [[ -s "$work/out" ]]; then
+      bad "existing $state verdict allowed new work"; rmwarn "$work"; return
+    fi
+  done
+  rmwarn "$work"
+  ok 'duplicate dispatches leave pending and terminal App verdicts alone'
+}
+
+for t in t_acr_existing_verdict t_acr_dimension_threshold t_poll_dispatches_instead_of_reviewing t_poll_failed_dispatch_fails_after_the_rest \
   t_poll_empty_worklist_dispatches_nothing t_poll_malformed_worklist_fails \
   t_push_and_poll_share_the_per_pr_group t_polls_never_overlap t_poll_app_token_is_read_only \
   t_manual_run_starts_only_the_selected_lane t_event_inputs_stay_out_of_step_logs; do
