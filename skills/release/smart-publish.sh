@@ -59,6 +59,8 @@
 #                 otherwise -> registry latest + one patch), write it into the
 #                 manifest, publish it, and commit the manifest back; as-is =
 #                 publish the manifest version verbatim, no bump, no commit-back.
+#                 prepare = reserve and commit the dual release before either publisher
+#                 using PREPARE_TESSL_BASELINE from the successful baseline check.
 #   <plugin-path> directory to publish (usually '.'); the manifest is
 #                 auto-detected under it (.tessl-plugin/plugin.json, then
 #                 tile.json).
@@ -93,7 +95,8 @@
 #       reconciled exit and is 0 on that path. The publish command's own output and
 #       all diagnostics go to stderr (so the CI log still shows the publish),
 #       keeping stdout a clean JSON line.
-# Exit: 0 when the artifact is on the registry — a clean publish, OR a non-zero
+# Exit: In prepare mode, 0 confirms the release bookkeeping before any upload.
+#       In upload modes, 0 when the artifact is on the registry — a clean publish, OR a non-zero
 #       publish exit whose exact version the registry confirms landed (the
 #       landed-after-error path above); the publish command's real exit code
 #       when nothing landed or the check was indeterminate; 1 when the publish
@@ -325,7 +328,7 @@ commit_back() {
       SP_SOURCE_COMMIT="$stamp"
       echo "smart-publish: verified bookkeeping commit ${stamp} on ${ref_name} after the push error." >&2
     fi
-    echo "error: published ${name}@${version} but git push reported failure. Check ${stamp} against the remote ${ref_name} history before retrying publication." >&2
+    echo "error: git push reported failure for the ${name}@${version} bookkeeping commit. Check ${stamp} against the remote ${ref_name} history before retrying publication." >&2
     return 1
   fi
   SP_SOURCE_COMMIT="$stamp"
@@ -371,8 +374,8 @@ main() {
   local stamp_changelog="${6:-false}" sync_acr_manifest="${7-true}"
 
   case "$mode" in
-    auto-bump|as-is) ;;
-    *) echo "error: mode must be 'auto-bump' or 'as-is', got '${mode}'" >&2; exit 2 ;;
+    auto-bump|as-is|prepare) ;;
+    *) echo "error: mode must be 'auto-bump', 'prepare' or 'as-is', got '${mode}'" >&2; exit 2 ;;
   esac
   case "$skip_evals" in
     true|false) ;;
@@ -386,8 +389,12 @@ main() {
     true|false) ;;
     *) echo "error: sync-acr-manifest must be 'true' or 'false', got '${sync_acr_manifest}'" >&2; exit 2 ;;
   esac
-  if [[ "$stamp_changelog" == "true" && ( "$mode" != "auto-bump" || "$ref_type" != "branch" ) ]]; then
-    echo 'error: combined CHANGELOG stamp requires auto-bump on a branch ref; use the standalone stamp action otherwise.' >&2
+  if [[ "$mode" == "prepare" && ( "$ref_type" != "branch" || "$ref_name" != "main" || ! -f "$path/agent-plugin.yaml" || "$sync_acr_manifest" != "true" ) ]]; then
+    echo 'error: prepare requires main and both synchronized release manifests.' >&2
+    exit 2
+  fi
+  if [[ "$stamp_changelog" == "true" && ( "$mode" == "as-is" || "$ref_type" != "branch" ) ]]; then
+    echo 'error: combined CHANGELOG stamp requires auto-bump on a branch or prepare on main; use the standalone stamp action otherwise.' >&2
     exit 2
   fi
 
@@ -447,24 +454,37 @@ main() {
   # Bash 3.2 with nounset needs a guarded expansion when there are no extra paths.
   local -a bookkeeping=()
   local first_publish=false
-  if [[ "$mode" == "auto-bump" ]]; then
+  if [[ "$mode" != "as-is" ]]; then
     local reg_json reg="" rc_reg=0
-    reg_json="$(bash "${_sp_dir}/registry-version.sh" "$workspace" "$plugin_slug")" || rc_reg=$?
-    if [[ $rc_reg -ne 0 ]]; then
-      echo "error: could not read the registry latest for '${name}' (registry-version.sh exit ${rc_reg}) — a pre-publish auth/network failure; nothing was published. Fix the cause and re-run." >&2
-      emit_json failure 1 "" false false false "" 0
-      exit 1
+    if [[ "$mode" == "prepare" ]]; then
+      # Every prepared version, even one whose publishers both failed, belongs
+      # to its original SHA. Preserve explicit minor/major version intent.
+      local reservations tags
+      reservations="$(git log --first-parent --author='^github-actions\[bot\] <github-actions\[bot\]@users\.noreply\.github\.com>$' --format=%s HEAD)"
+      tags="$(git tag --list 'v*')"
+      reg="$({
+        printf '%s\n' "${PREPARE_TESSL_BASELINE?capture the existing Tessl release before preparing a dual release}"
+        awk -v name="$name" 'NF == 4 && $1 == "Bump" && $2 == name && $3 == "to" {print $4}' <<< "$reservations"
+        awk '{print substr($0, 2)}' <<< "$tags"
+      } | awk '/^[0-9]+\.[0-9]+\.[0-9]+$/' | sort -V | tail -n 1)"
+    else
+      reg_json="$(bash "${_sp_dir}/registry-version.sh" "$workspace" "$plugin_slug")" || rc_reg=$?
+      if [[ $rc_reg -ne 0 ]]; then
+        echo "error: could not read the registry latest for '${name}' (registry-version.sh exit ${rc_reg}) — a pre-publish auth/network failure; nothing was published. Fix the cause and re-run." >&2
+        emit_json failure 1 "" false false false "" 0
+        exit 1
+      fi
+      # registry-version.sh guarantees a well-formed {"version":...} on exit 0, so
+      # this parse should never fail; handle it explicitly anyway (fail CLOSED with
+      # a diagnosed JSON result, like the two neighbouring pre-publish failures)
+      # rather than leaning on set -e to abort with no result — a bad parse must
+      # never fall through to an empty reg and a wrong first-publish.
+      reg="$(printf '%s' "$reg_json" | python3 -c 'import json,sys;v=json.load(sys.stdin).get("version");print(v if v else "")')" || {
+        echo "error: registry-version.sh returned unparseable JSON for '${name}' (${reg_json}) — a pre-publish tool failure; nothing was published. Inspect the registry read and re-run." >&2
+        emit_json failure 1 "" false false false "" 0
+        exit 1
+      }
     fi
-    # registry-version.sh guarantees a well-formed {"version":...} on exit 0, so
-    # this parse should never fail; handle it explicitly anyway (fail CLOSED with
-    # a diagnosed JSON result, like the two neighbouring pre-publish failures)
-    # rather than leaning on set -e to abort with no result — a bad parse must
-    # never fall through to an empty reg and a wrong first-publish.
-    reg="$(printf '%s' "$reg_json" | python3 -c 'import json,sys;v=json.load(sys.stdin).get("version");print(v if v else "")')" || {
-      echo "error: registry-version.sh returned unparseable JSON for '${name}' (${reg_json}) — a pre-publish tool failure; nothing was published. Inspect the registry read and re-run." >&2
-      emit_json failure 1 "" false false false "" 0
-      exit 1
-    }
     [[ -z "$reg" ]] && first_publish=true
     local target rc_t=0
     target="$(compute_target_version "$reg" "$manifest_version")" || rc_t=$?
@@ -498,6 +518,15 @@ main() {
       fi
       bookkeeping+=("${path}/CHANGELOG.md")
     fi
+  fi
+  if [[ "$mode" == "prepare" ]]; then
+    if ! commit_back "$manifest" "$name" "$intended_version" "$ref_name" "$ref_type" "${bookkeeping[@]}"; then
+      echo 'error: release preparation failed before either publisher started.' >&2
+      emit_json failure 1 "$intended_version" false "$first_publish" false "" 0
+      exit 1
+    fi
+    emit_json success 0 "$intended_version" false "$first_publish" false "" 0
+    return 0
   fi
   pub_args=(plugin publish)
   if [[ "$skip_evals" == "true" ]]; then

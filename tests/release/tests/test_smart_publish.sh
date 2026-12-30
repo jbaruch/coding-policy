@@ -522,6 +522,16 @@ t_push_blocked_reds_the_run() {
   fi
 }
 
+t_prepare_reserves_unpublished_version() {
+  local root first second
+  root="$(_sandbox 0.1.0)"
+  first="$(PREPARE_TESSL_BASELINE=0.1.0 _run "$root" 0.1.0 ok prepare . main branch)" || return 1
+  second="$(PREPARE_TESSL_BASELINE=0.1.0 _run "$root" 0.1.0 ok prepare . main branch)" || return 1
+  [[ ! -e "$root/publish-invocation" ]] &&
+    jq -e '.version == "0.1.1"' <<< "$first" >/dev/null &&
+    jq -e '.version == "0.1.2"' <<< "$second" >/dev/null
+}
+
 t_accepted_push_with_lost_reply_returns_stamp_but_stays_red() {
   local root real_git out rc=0 stamp
   root="$(_sandbox 0.1.0)"
@@ -536,7 +546,7 @@ fi
 exec "$REAL_GIT" "$@"
 STUB
   chmod +x "$root/bin/git"
-  out="$(PATH="$root/bin:$PATH" REAL_GIT="$real_git" _run "$root" 0.1.0 ok auto-bump . main branch)" || rc=$?
+  out="$(PATH="$root/bin:$PATH" REAL_GIT="$real_git" PREPARE_TESSL_BASELINE=0.1.0 _run "$root" 0.1.0 ok "${1:-auto-bump}" . main branch)" || rc=$?
   stamp="$(git -C "$root/remote.git" rev-parse main)"
   [[ "$rc" == 1 && "$(_remote_version "$root")" == 0.1.1 ]] || return 1
   jq -e --arg stamp "$stamp" '.outcome == "failure" and .source_commit == $stamp and .credit_signature == false' <<< "$out" >/dev/null
@@ -798,6 +808,8 @@ main() {
   run "invalid ACR version stops before publishing" t_invalid_acr_version_stops_before_publish
   run "failed commit cannot report the old source as published" t_commit_failure_stays_red_without_publishing_old_source
   run "lost push reply emits the verified stamp and preserves failure" t_accepted_push_with_lost_reply_returns_stamp_but_stays_red
+  run "lost prepare reply preserves the verified stamp and failure" t_accepted_push_with_lost_reply_returns_stamp_but_stays_red prepare
+  run "unpublished preparation reserves its version" t_prepare_reserves_unpublished_version
   run "credit landing plus rejected push cannot pass confirm" t_credit_landed_but_blocked_push_cannot_pass_confirm_gate
   run "auto-bump success commits + pushes the bump without a CI-skip marker"    t_autobump_success_commits_and_pushes_bump
   run "stale manifest bumps from the registry (no collision)"    t_stale_manifest_bumps_from_registry_no_collision

@@ -221,13 +221,19 @@ run_reviews() {
 # clone) so the caller can tell "no marker" from "tool failure".
 _marker_log() {
   local out rc grc errfile sha subject
+  local pattern="$PUBLISH_MARKER_PATTERN"
+  # Independent publishers stamp before uploading. Only the version confirmed
+  # by the registry can close the review window. An empty baseline reviews all.
+  if [[ ${PUBLISHED_TESSL_VERSION+x} ]]; then
+    pattern="^Bump .+ to ${PUBLISHED_TESSL_VERSION//./[.]}( \[skip ci\])?$"
+  fi
 
   # Validate the ERE once up front (against empty input) so an invalid pattern
   # is a loud error even when no candidate commit exists — never a silent
   # narrow. The 2>/dev/null is paired with an explicit exit-2 handler here, not
   # a stand-in for one (grep: 0 match, 1 no-match, 2 bad regex).
   grc=0
-  grep -qE "$PUBLISH_MARKER_PATTERN" </dev/null 2>/dev/null || grc=$?
+  grep -qE "$pattern" </dev/null 2>/dev/null || grc=$?
   if [ "$grc" -eq 2 ]; then
     echo "::error::resolve_publish_marker: invalid PUBLISH_MARKER_PATTERN='${PUBLISH_MARKER_PATTERN}' (not a valid extended regexp)." >&2
     return 1
@@ -247,7 +253,7 @@ _marker_log() {
   # First commit whose SUBJECT matches (pattern already validated above).
   while IFS=$'\t' read -r sha subject; do
     [ -z "$sha" ] && continue
-    if printf '%s' "$subject" | grep -E "$PUBLISH_MARKER_PATTERN" >/dev/null; then
+    if printf '%s' "$subject" | grep -E "$pattern" >/dev/null; then
       printf '%s' "$sha"
       return 0
     fi

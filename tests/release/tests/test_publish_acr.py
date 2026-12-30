@@ -91,7 +91,7 @@ class PublishAcrTest(unittest.TestCase):
 
     def test_publish_workflow_rejects_non_exact_main_before_credentialed_checkout(self):
         workflow = (SOURCE.parents[2] / ".github/workflows/publish.yml").read_text()
-        tessl_job = workflow.split("  publish:\n", 1)[1].split("  acr:\n", 1)[0]
+        tessl_job = workflow.split("  release-checks:\n", 1)[1].split("  acr:\n", 1)[0]
         guard, following = tessl_job.split("    steps:\n", 1)[1].split("\n      - ", 1)
         header, run = guard.split("        run: |\n", 1)
         self.assertEqual(header, "      - name: Require exact main ref\n        shell: bash\n")
@@ -113,17 +113,18 @@ class PublishAcrTest(unittest.TestCase):
     def test_publish_workflow_tags_the_commit_back_version_even_after_main_advances(self):
         root = SOURCE.parents[2]
         workflow = (root / ".github/workflows/publish.yml").read_text()
-        tessl_job, acr_job = workflow.split("  acr:\n", 1)
-        self.assertIn("source-commit: ${{ steps.publish_autobump.outputs.source-commit }}", tessl_job)
-        self.assertIn("ssh-key: ${{ secrets.STAMP_DEPLOY_KEY }}", tessl_job)
-        self.assertIn("mode: auto-bump\n          stamp-changelog: 'true'", tessl_job)
-        self.assertIn("uses: ./.github/actions/publish-landed-gate", tessl_job)
-        self.assertIn("publish-outcome: ${{ steps.publish_autobump.outputs.source-commit != '' && steps.publish_autobump.outcome || 'failure' }}", tessl_job)
-        self.assertIn("credit-signature: ${{ steps.publish_autobump.outputs.source-commit != '' && steps.publish_autobump.outputs.credit-signature || 'false' }}", tessl_job)
-        self.assertIn("    needs: publish\n", acr_job)
-        self.assertIn("ref: ${{ needs.publish.outputs.source-commit }}", acr_job)
-        self.assertIn("source-commit: ${{ needs.publish.outputs.source-commit }}", acr_job)
-        self.assertNotIn("${{ github.sha }}", acr_job)
+        checks, publishers = workflow.split("  tessl:\n", 1)
+        tessl_job, acr_job = publishers.split("  acr:\n", 1)
+        self.assertIn("ssh-key: ${{ secrets.STAMP_DEPLOY_KEY }}", checks)
+        self.assertIn("source-commit: ${{ steps.prepare.outputs.source-commit }}", checks)
+        self.assertIn("mode: prepare\n          stamp-changelog: 'true'", checks)
+        self.assertIn("PUBLISHED_TESSL_VERSION: ${{ steps.baseline.outputs.baseline }}", checks)
+        self.assertIn("mode: as-is", tessl_job)
+        self.assertIn("phase: confirm", tessl_job)
+        for job in (tessl_job, acr_job):
+            self.assertIn("    needs: release-checks\n", job)
+            self.assertIn("ref: ${{ needs.release-checks.outputs.source-commit }}", job)
+        self.assertIn("source-commit: ${{ needs.release-checks.outputs.source-commit }}", acr_job)
 
         (self.repo / "agent-plugin.yaml").write_text("name: fixture/package\nversion: 0.4.0\n")
         (self.repo / ".tessl-plugin").mkdir()
@@ -134,17 +135,10 @@ class PublishAcrTest(unittest.TestCase):
         self.git("push", "-q", "origin", "main")
         merged = self.git("rev-parse", "HEAD").strip()
         tessl = self.bin / "tessl"
-        tessl.write_text(textwrap.dedent('''\
-            #!/usr/bin/env python3
-            import json, sys
-            if sys.argv[1] == 'api':
-                if '/versions/' in sys.argv[2]:
-                    print(json.dumps({'error': {'status': 404, 'title': 'Not Found', 'message': 'Not Found'}}))
-                    sys.exit(1)
-                print(json.dumps({'data': [{'attributes': {'version': '0.4.0'}}]}))
-            else:
-                print('Published')
-            '''))
+        # A failed Tessl publish cannot prevent preparation or this ACR release.
+        tessl.write_text("#!/bin/sh\necho 'Out of credits' >&2\nexit 23\n")
+        self.git("tag", "v0.4.0")
+        self.git("push", "origin", "v0.4.0")
         tessl.chmod(0o755)
         action = root / ".github/actions/smart-publish/action.yml"
         action_text = action.read_text()
@@ -152,7 +146,7 @@ class PublishAcrTest(unittest.TestCase):
         run = textwrap.dedent(action_text.split("      run: |\n", 1)[1])
         run = run.replace("${{ inputs.skip-evals }}", "false")
         output = self.root / "outputs"
-        environment = dict(self.env, MODE="auto-bump", PLUGIN_PATH=".", STAMP_CHANGELOG="true",
+        environment = dict(self.env, MODE="prepare", PREPARE_TESSL_BASELINE="0.3.9", PLUGIN_PATH=".", STAMP_CHANGELOG="true",
                            SYNC_ACR_MANIFEST="true",
                            GITHUB_ACTION_PATH=str(action.parent), GITHUB_REF_NAME="main",
                            GITHUB_REF_TYPE="branch", GITHUB_OUTPUT=str(output))
@@ -165,6 +159,16 @@ class PublishAcrTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "origin/main").strip(), source)
         self.assertEqual(json.loads(self.git("show", source + ":.tessl-plugin/plugin.json"))["version"], "0.4.1")
         self.assertIn("version: 0.4.1\n", self.git("show", source + ":agent-plugin.yaml"))
+
+        failed_upload = subprocess.run(["bash", str(root / "skills/release/smart-publish.sh"),
+                                        "as-is", ".", "main", "branch"],
+                                       cwd=self.repo, env=self.env, capture_output=True, text=True)
+        self.assertEqual(failed_upload.returncode, 23, failed_upload.stderr)
+        failed = json.loads(failed_upload.stdout)
+        self.assertTrue(failed["credit_signature"])
+        self.assertFalse(failed["landed_after_error"])
+        self.assertIn("publish-outcome: ${{ steps.publish.outcome }}", tessl_job)
+        self.assertIn("credit-signature: 'false'", tessl_job)
 
         # A later merge must not change this run's ACR version or tag source.
         (self.repo / "agent-plugin.yaml").write_text("name: fixture/package\nversion: 9.9.9\n")
@@ -186,7 +190,7 @@ class PublishAcrTest(unittest.TestCase):
         result = self.publish(source)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.git("rev-parse", "v0.4.1").strip(), source)
-        self.assertEqual(self.git("tag").strip(), "v0.4.1")
+        self.assertEqual(self.git("tag").splitlines(), ["v0.4.0", "v0.4.1"])
         retry = self.publish(source)
         self.assertEqual(retry.returncode, 0, retry.stderr)
         self.assertEqual(self.git("rev-parse", "v0.4.1").strip(), source)

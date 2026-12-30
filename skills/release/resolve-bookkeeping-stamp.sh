@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Usage: resolve-bookkeeping-stamp.sh <owner> <repo> <source-sha> <bound-publish-run-id>
+#        [<workspace/plugin> [<workflow-file> <upload-job-name> <upload-step-name>]]
 # Run in a Git checkout. Accepts a bound <owner>/<repo>
 # .github/workflows/publish.yml run for main (push or workflow_dispatch).
-# Recognizes two publisher layouts by job and step name:
-#   - coding-policy's own publish.yml: job `publish`,
+# Recognizes publisher layouts by job and step name:
+#   - independent publishers: job `release-checks`, step `Prepare release commit`
+#   - earlier coding-policy publish.yml: job `publish`,
 #     step `Stamp CHANGELOG and publish next patch`
 #   - a consumer calling the fleet publish-plugin.yml from job `publish`:
 #     job `publish / publish`, step `Publish`
@@ -12,6 +14,12 @@
 # step's reported time window count. It does not confirm the publisher or
 # watch Tests.
 # Exit 0 emits {"outcome":"pushed"|"noop","source_commit":"<sha>"}.
+# The independent layout also returns "version" from that commit’s plugin manifest.
+# With workspace/plugin, an auto-bump layout also returns the version in its
+# upload result. With workflow filename and exact job/step display names, return
+# only {"version":"x.y.z"} from the successful smart-publish upload on main.
+# Both upload forms read the original attempt, including a reconciled landing.
+# Omit the optional arguments when reconciling an uncertain bookkeeping push.
 # Pushed means the logged commit is a single-parent child of the source and on
 # fetched main, even if the push command reported failure. In the fleet layout
 # its sole parent may instead be the fleet CHANGELOG stamp: a single-parent
@@ -23,7 +31,7 @@
 # Exit 2 means invalid arguments. Non-zero exits produce no JSON.
 set -euo pipefail
 
-LAYOUTS='{"publish":"Stamp CHANGELOG and publish next patch","publish / publish":"Publish"}'
+LAYOUTS='{"release-checks":"Prepare release commit","publish":"Stamp CHANGELOG and publish next patch","publish / publish":"Publish"}'
 FLEET_JOB='publish / publish'
 FLEET_CHANGELOG_STEP='Stamp CHANGELOG with the version being published'
 STEP_TIME='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
@@ -97,35 +105,58 @@ fleet_changelog_stamp() {
   echo "${BASH_REMATCH[1]}"
 }
 
+# Read smart-publish's success or exact-version reconciliation diagnostic.
+uploaded_version() {
+  local plugin="$1" result="$2" package version
+  local published='^smart-publish: published ([^ @]+)@([0-9]+\.[0-9]+\.[0-9]+)\.$'
+  local reconciled='^smart-publish: publish exited [1-9][0-9]* \((credit|timeout)\), but ([^ @]+)@([0-9]+\.[0-9]+\.[0-9]+) IS on the registry — the artifact LANDED and the exit is post-publish\. Failing line: '
+  if [[ "$result" != *$'\n'* ]]; then
+    if [[ "$result" =~ $published ]]; then
+      package=${BASH_REMATCH[1]} version=${BASH_REMATCH[2]}
+    elif [[ "$result" =~ $reconciled ]]; then
+      package=${BASH_REMATCH[2]} version=${BASH_REMATCH[3]}
+    fi
+  fi
+  [[ "${package:-}" == "$plugin" ]] || fail "no unique upload result for $plugin; inspect the bound smart-publish step log"
+  echo "$version"
+}
+
 main() {
-  if [[ $# != 4 || ! "$1" =~ ^[A-Za-z0-9_.-]+$ || ! "$2" =~ ^[A-Za-z0-9_.-]+$ ||
-    ! "$3" =~ ^[0-9a-f]{40}$ || ! "$4" =~ ^[1-9][0-9]*$ ]]; then
-    echo "usage: $0 <owner> <repo> <full-source-sha> <bound-publish-run-id>" >&2
+  if [[ ( $# != 4 && $# != 5 && $# != 8 ) || ! "$1" =~ ^[A-Za-z0-9_.-]+$ || ! "$2" =~ ^[A-Za-z0-9_.-]+$ ||
+    ! "$3" =~ ^[0-9a-f]{40}$ || ! "$4" =~ ^[1-9][0-9]*$ ||
+    ( $# -gt 4 && ! "${5:-}" =~ ^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$ ) ||
+    ( $# == 8 && ( ! "${6:-}" =~ ^[A-Za-z0-9_.-]+\.ya?ml$ || -z "${7:-}" || -z "${8:-}" ) ) ]]; then
+    echo "usage: $0 <owner> <repo> <full-source-sha> <bound-publish-run-id> [<workspace/plugin> [<workflow-file> <upload-job-name> <upload-step-name>]]" >&2
     return 2
   fi
   local repo="$1/$2" source_sha="$3" run_id="$4"
+  local plugin="${5:-}" workflow="${6:-publish.yml}" layouts="$LAYOUTS" upload_only=false version
+  if [[ $# == 8 ]]; then
+    upload_only=true
+    layouts=$(jq -cn --arg job "$7" --arg step "$8" '{($job):$step}')
+  fi
   local run_path="repos/$repo/actions/runs/$run_id" run latest_attempt
-  local binding="$run_id"$'\t.github/workflows/publish.yml\tmain\t'"$source_sha"$'\t'
+  local binding="$run_id"$'\t'".github/workflows/$workflow"$'\tmain\t'"$source_sha"$'\t'
   run=$(gh api --hostname github.com "$run_path" --jq '[.id,.path,.head_branch,.head_sha,.event,.run_attempt] | @tsv') ||
     fail "cannot read run $run_id; restore Actions read access and retry the bound run"
   latest_attempt=${run##*$'\t'}
   if [[ ! "$latest_attempt" =~ ^[1-9][0-9]*$ ||
     ( "$run" != "${binding}push"$'\t'"$latest_attempt" && "$run" != "${binding}workflow_dispatch"$'\t'"$latest_attempt" ) ]]; then
-    fail "run $run_id does not match publish.yml on main at $source_sha with a valid attempt; check the bound publisher run"
+    fail "run $run_id does not match $workflow on main at $source_sha with a valid attempt; check the bound publisher run"
   fi
 
-  local attempt job id job_binding name conclusion started completed
+  local attempt job id job_binding name job_conclusion conclusion started completed
   local job_id="" job_name="" step="" from="" to="" publish_attempt="" log
   for ((attempt = 1; attempt <= latest_attempt; attempt++)); do
     # The attempt-scoped endpoint binds jobs even if run_attempt is absent.
     # Missing or incomplete stamp metadata becomes "-" so no TSV field is empty.
     job=$(gh api --hostname github.com --paginate "$run_path/attempts/$attempt/jobs" --jq "
-      $LAYOUTS as \$layouts
+      $layouts as \$layouts
       | .jobs | if length == 0 then error(\"empty attempt job list\") else .[] end
       | select(\$layouts[.name] != null)
       | \$layouts[.name] as \$step
       | [.steps[]? | select(.name == \$step)] as \$stamp
-      | [.id,.run_id,.head_sha,(if has(\"run_attempt\") then .run_attempt else $attempt end),.status,.name]
+      | [.id,.run_id,.head_sha,(if has(\"run_attempt\") then .run_attempt else $attempt end),.status,.name,(.conclusion // \"-\")]
         + ((if (\$stamp | length) == 1 and \$stamp[0].status == \"completed\"
             then [\$stamp[0].conclusion, \$stamp[0].started_at, \$stamp[0].completed_at] else [] end
             | map(. // \"-\")) + [\"-\",\"-\",\"-\"] | .[0:3])
@@ -140,7 +171,14 @@ main() {
     if [[ ! "$id" =~ ^[1-9][0-9]*$ || "$job" != "$job_binding"* || "$job" == *$'\n'* ]]; then
       fail "run $run_id attempt $attempt has no unique source-bound completed publish job; inspect that attempt's job list"
     fi
-    IFS=$'\t' read -r name conclusion started completed <<< "${job#"$job_binding"}"
+    IFS=$'\t' read -r name job_conclusion conclusion started completed <<< "${job#"$job_binding"}"
+    if [[ -n "$plugin" && ( "$upload_only" == true || "$name" != release-checks ) ]]; then
+      case "$job_conclusion/$conclusion" in
+        success/success) ;;
+        failure/*|cancelled/*|skipped/*|success/skipped) continue ;;
+        *) fail "run $run_id attempt $attempt job $id has unclear upload metadata; inspect the bound job and step" ;;
+      esac
+    fi
     case "$conclusion" in
       skipped) continue ;;
       success|failure|cancelled) ;;
@@ -154,12 +192,15 @@ main() {
     fi
     job_id=$id
     job_name=$name
-    step=$(jq -nr --arg name "$name" "${LAYOUTS}[\$name]")
+    step=$(jq -nr --arg name "$name" "${layouts}[\$name]")
     from=${started%Z}
     to=${completed%Z}
     publish_attempt=$attempt
   done
   if [[ -z "$job_id" ]]; then
+    if [[ -n "$plugin" ]]; then
+      fail "run $run_id has no successful upload job and step; inspect the bound workflow attempts"
+    fi
     fail "run $run_id has no publish job that ran the stamp step; inspect the bound run before retrying"
   fi
 
@@ -170,6 +211,15 @@ main() {
   local raw
   if ! raw=$(gh run view --repo "github.com/$repo" --attempt "$publish_attempt" --job "$job_id" --log); then
     fail "cannot read the log for run $run_id attempt $publish_attempt job $job_id; restore access to that archive before retrying"
+  fi
+  if [[ -n "$plugin" && ( "$upload_only" == true || "$job_name" != release-checks ) ]]; then
+    local upload
+    upload=$(step_lines "$job_name" "$step" "$from" "$to" '^smart-publish: (published |publish exited .* IS on the registry — the artifact LANDED )' <<< "$raw")
+    version=$(uploaded_version "$plugin" "$upload")
+    if [[ "$upload_only" == true ]]; then
+      printf '{"version":"%s"}\n' "$version"
+      return 0
+    fi
   fi
   log=$(step_lines "$job_name" "$step" "$from" "$to" '^smart-publish: (pushing bookkeeping commit |manifest already at )' <<< "$raw")
 
@@ -208,7 +258,23 @@ main() {
     fail "commit $commit is not proven on fetched $repo main; inspect the remote history before retrying"
   fi
 
-  printf '{"outcome":"%s","source_commit":"%s"}\n' "$outcome" "$commit"
+  if [[ "$job_name" == release-checks ]]; then
+    # Match smart-publish's manifest precedence, at the verified release commit.
+    local manifest
+    manifest=$(git --no-replace-objects ls-tree --full-tree --name-only "$commit" -- .tessl-plugin/plugin.json tile.json) ||
+      fail "cannot inspect manifests at $commit; restore the fetched release commit and retry"
+    manifest=${manifest%%$'\n'*}
+    if [[ -z "$manifest" ]] || ! version=$(git --no-replace-objects show "$commit:$manifest" | jq -er '.version | strings'); then
+      fail "cannot read the prepared version at $commit; inspect its plugin manifest"
+    fi
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+      fail "invalid prepared version at $commit; inspect its plugin manifest"
+  fi
+  if [[ -n "${version:-}" ]]; then
+    printf '{"outcome":"%s","source_commit":"%s","version":"%s"}\n' "$outcome" "$commit" "$version"
+  else
+    printf '{"outcome":"%s","source_commit":"%s"}\n' "$outcome" "$commit"
+  fi
 }
 
 [[ "${BASH_SOURCE[0]}" == "${0}" ]] && main "$@"
