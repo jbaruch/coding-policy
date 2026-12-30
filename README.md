@@ -128,7 +128,7 @@ Coding Policy runs `acr lint --project . --json` in its required `acr-manifest` 
 
 1. Enroll the publisher in [fleet review](skills/onboard-repo/SKILL.md). Install the fleet policy and quality Apps on the repository. The owner must grant **Commit statuses: Read and write** to the fleet policy App and approve the updated installation permissions.
 2. Add the bare repository name to the JSON array in Coding Policy’s `ACR_LINT_REPOS` Actions variable. The existing fleet quality dispatch also runs ACR lint on each captured PR head targeting `main`.
-3. Open a same-repository PR to `main`. Verify that the fleet policy App posts `acr/lint` on its head. To recover a missed run, dispatch `fleet-review.yml` on Coding Policy’s `main` with the repository name, PR number, base `main` and reviewer `quality`.
+3. Open a same-repository PR to `main`. Verify that the fleet policy App posts `acr/lint` on its head. After a transient lint error, rerun the failed `acr` job in its existing run. If no run exists, dispatch `fleet-review.yml` on Coding Policy’s `main` with the repository name, PR number, base `main` and reviewer `quality`. That dispatch also requests the quality review if the head still needs one.
 4. In the publisher’s active `main` ruleset, require `acr/lint` from the fleet policy App, require branches to be up to date, and retain the policy and quality review requirements. Publish only from the protected branch. A lint failure gives the command to reproduce it locally.
 
 ### Historical central fleet publication

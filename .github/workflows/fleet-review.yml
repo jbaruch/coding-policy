@@ -129,8 +129,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
-      group: acr-lint-${{ inputs.repo }}-${{ inputs.pr }}
-      cancel-in-progress: false
+      # Two PRs in one repository can share the same commit status.
+      group: acr-lint-${{ github.event.inputs.repo }}
+      queue: max
     steps:
       - name: Prepare the enrolled repository
         run: |
@@ -164,8 +165,14 @@ jobs:
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY_OWNER/$REPO"
           pr=$(gh api "$api/pulls/$PR")
-          jq -e '.state == "open" and .base.ref == "main"' <<<"$pr" >/dev/null || exit 0
-          head=$(jq -er '.head.sha' <<<"$pr")
+          eligible=$(jq -er 'select(.state == "open" or .state == "closed") |
+            select(.base.ref | strings | length > 0) | (.state == "open" and .base.ref == "main") | tostring' <<<"$pr") || {
+            echo "::error::Cannot read PR state or base branch; check App access and rerun the ACR job"; exit 1;
+          }
+          [[ "$eligible" == true ]] || exit 0
+          head=$(jq -er '.head.sha | strings | select(length > 0)' <<<"$pr") || {
+            echo "::error::Cannot read the PR head; check PR availability and rerun the ACR job"; exit 1;
+          }
           # Reuse completed source verdicts from the App required by branch protection.
           prior=$(gh api "$api/commits/$head/statuses?per_page=100" |
             jq -r --arg app "$APP_LOGIN" 'first(.[] | select(.context == "acr/lint" and .creator.login == $app) | .state) // "unused"')
