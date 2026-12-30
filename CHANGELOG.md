@@ -1,3 +1,49 @@
+## 0.10.145 — 2026-12-30
+
+- fix(release): delete the PR watcher's event subscription when it ends (#1022)
+
+## 0.10.144 — 2026-12-29
+
+- fix(release): print a runnable command for detached worktrees (#1016)
+
+## 0.10.143 — 2026-12-29
+
+- feat(ci): run each review lane on the newest model of its line (#1019)
+
+## 0.10.142 — 2026-12-29
+
+- fix(release): wake the PR watcher on GitHub events, not a timer (#1018)
+
+## 0.10.141 — 2026-12-29
+
+- fix(ci): pin the Codex policy reviewer to gpt-6.2-sol (#1017)
+
+## 0.10.140 — 2026-12-27
+
+- fix(release): let an owner override cover its finding across heads (#1015)
+
+## 0.10.139 — 2026-12-27
+
+- fix(release): ignore same-commit runs of other head refs in the poller (#1014)
+
+## 0.10.138 — 2026-12-27
+
+- feat(testing-standards): require parallel suites sized to the runner (#1012)
+
+## 0.10.137 — 2026-12-27
+
+- feat(tests): run suites in parallel at the granted CPU count (#1013)
+
+## 0.10.136 — 2026-12-27
+
+- feat(release): Let an owner decision merge over a policy-only block (#1010)
+
+## 0.10.135 — 2026-12-27
+
+- fix(release): watch runs with gh run watch --interval 30 (#1006)
+- fix(release): Ignore merge text inside multi-line hook arguments (#1009)
+- fix(coding-contracts): Spell out the exception check step (#1011)
+
 ## 0.10.134 — 2026-12-24
 
 - feat(jev): allow an owner-ruled gateway upgrade test (#1004)

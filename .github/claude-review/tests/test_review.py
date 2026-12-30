@@ -38,6 +38,7 @@ class ReviewTest(unittest.TestCase):
         self.review_pages = [[]]
         self.lookup_fails = False
         self.output = {"type": "result", "subtype": "success", "is_error": False,
+                       "modelUsage": {"claude-sonnet-5-5": {}},
                        "structured_output": {"summary": "One concrete defect.", "findings": [
                            {"path": "app.py", "line": 2, "severity": "blocking", "message": "Empty input divides by zero."}]}}
         self.runner = patch.object(reviewer, "run", self.run_command)
@@ -101,6 +102,13 @@ class ReviewTest(unittest.TestCase):
         self.assertTrue(self.posts[0]["body"].startswith(MARKER + "\n"))
         self.assertIn("app.py:2", self.posts[0]["body"])
 
+    def test_review_without_a_reported_model_is_not_posted(self):
+        for usage in (None, {}, {"claude-haiku-5-5": {}}):
+            self.output["modelUsage"] = usage
+            with self.subTest(usage=usage), self.assertRaisesRegex(reviewer.ReviewError, "did not report a sonnet model"):
+                self.review()
+        self.assertEqual(self.posts, [])
+
     def test_no_findings_is_still_a_posted_review(self):
         self.output["structured_output"] = {"summary": "No defects found.", "findings": []}
         self.assertEqual(self.review()["findings"], 0)
@@ -108,7 +116,7 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(
             self.posts[0]["body"],
             f"{MARKER}\n## Claude code review\n\nReviewed commit: {HEAD}. Code quality and bugs only.\n"
-            "\n> No defects found.\n",
+            "\n> No defects found.\n\nReviewer model: claude-sonnet-5-5\n",
         )
 
     def test_advisory_approval_clears_old_blocks_and_mixed_findings_request_changes(self):
@@ -220,7 +228,7 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(self.posts[0]["event"], "REQUEST_CHANGES")
         self.assertEqual(self.posts[0]["body"],
                          f"{MARKER}\n## Claude code review\n\n{record}\n\n"
-                         f"> Log excerpt:\n>\n> ```text\n> {record}\n\n## Blocking findings\n"
+                         f"> Log excerpt:\n>\n> ```text\n> {record}\n\nReviewer model: claude-sonnet-5-5\n\n## Blocking findings\n"
                          "\n- ` app.py:2 `\n\n  > First finding.\n  >\n  > - The tool emitted\n"
                          f"  >   {record}\n  > - Keep this detail.\n\n- ` other.py:3 `\n\n"
                          f"  > Code sample:\n  >\n  > ```text\n  > {record}\n"

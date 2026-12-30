@@ -10,10 +10,16 @@
 # rc 1: pending_at_budget (inspect the unresolved gate and retry after recovery).
 # rc 2: setup/poll failure, stderr diagnostic. Script-owned interval and budget
 # are overridable for tests; never wrap a watch in an invented timeout.
+# Snapshots follow `gh event listen` PR events, not a timer. INTERVAL_SEC is the
+# longest quiet gap between snapshots: it covers a lost event, and is the whole
+# wait when the listener cannot attach (gh too old, no free subscription).
+# GitHub keeps an event subscription for 24 hours and caps them per account, so
+# the watch deletes its own on exit. At the cap it first deletes this script's
+# subscriptions for merged pull requests.
 
 set -euo pipefail
 
-INTERVAL_SEC="${WATCH_PR_REVIEWS_INTERVAL_SEC:-15}"
+INTERVAL_SEC="${WATCH_PR_REVIEWS_INTERVAL_SEC:-300}"
 BUDGET_SEC="${WATCH_PR_REVIEWS_BUDGET_SEC:-900}"
 
 # Command substitution strips every trailing newline, so the script directory
@@ -52,6 +58,166 @@ fetch_snapshot() {
   bash "$POLL_CMD" "$owner" "$repo" "$pr"
 }
 
+LISTENER_PID=""
+LISTENER_DIR=""
+LISTENER_URL=""
+SUBSCRIPTION=""
+REATTACHED=0
+EVENTS_SEEN=0
+EVENT_TYPES="com.github.pull_request.check_suite.status.changed.v1,com.github.pull_request.head.changed.v1,com.github.pull_request.merge_conflict.v1,com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1"
+
+# A failure leaves gh's diagnostic in the status file for the caller to report.
+create_subscription() {
+  local id
+  id=$(gh event subscription create --resource "$LISTENER_URL" --event "$EVENT_TYPES" 2>"$LISTENER_DIR/status") || return 1
+  SUBSCRIPTION="$id"
+}
+
+subscribe() {
+  if create_subscription; then
+    return 0
+  fi
+  at_subscription_limit || return 1
+  if ! delete_merged_subscriptions; then
+    echo "warning: the account is at its event subscription limit, and clearing those of merged pull requests failed" >&2
+    return 1
+  fi
+  create_subscription
+}
+
+# GitHub gives watches of one pull request the same subscription. The first to
+# end deletes it, the others re-attach (listener_lost), and not found is fine.
+delete_subscription() {
+  local err
+  if ! err=$(gh event subscription delete "$1" 2>&1 >/dev/null) && [[ "$err" != *"was not found"* ]]; then
+    echo "warning: could not delete event subscription $1; it holds one of the account's places for up to 24 hours, free it with 'gh event subscription delete $1': ${err}" >&2
+    printf '%s\n' "$err" > "$LISTENER_DIR/status"
+    return 1
+  fi
+}
+
+# Free places held by watches that ended without cleaning up. A merged
+# pull request cannot reopen, so nothing waits on it. The first error, such as API
+# throttling, ends the cleanup and stays in the status file.
+delete_merged_subscriptions() {
+  local subs query states ids id
+  subs=$(gh event subscription list --limit 1000 --json id,resourceUrl,eventTypes 2>"$LISTENER_DIR/status" \
+    | jq -c --arg types "$EVENT_TYPES" 'map(select((.eventTypes | sort | join(",")) == $types))') || return 1
+  [[ "$subs" != "[]" ]] || return 0
+  query=$(jq -r '[.[].resourceUrl] | unique | "query {" + (to_entries
+    | map("p\(.key): resource(url: \(.value | @json)) { ... on PullRequest { url state } }") | join(" ")) + "}"' <<<"$subs") || return 1
+  states=$(gh api graphql -f query="$query" 2>"$LISTENER_DIR/status") || return 1
+  ids=$(jq -r --argjson subs "$subs" '[.data[] | select(.state == "MERGED") | .url] as $done
+    | $subs[] | select(.resourceUrl | IN($done[])) | .id' <<<"$states") || return 1
+  while IFS= read -r id; do
+    [[ -z "$id" ]] || delete_subscription "$id" || return 1
+  done <<<"$ids"
+}
+
+stop_listener() {
+  if [[ -n "$LISTENER_PID" ]] && kill -0 "$LISTENER_PID" 2>/dev/null; then
+    kill "$LISTENER_PID" 2>/dev/null || echo "warning: could not stop the gh event listener (pid ${LISTENER_PID}); it exits at its own timeout" >&2
+  fi
+  if [[ -n "$SUBSCRIPTION" ]] && ! delete_subscription "$SUBSCRIPTION"; then
+    echo "warning: the watch's result is unaffected" >&2
+  fi
+  if [[ -n "$LISTENER_DIR" ]] && ! rm -rf "$LISTENER_DIR"; then
+    echo "warning: could not remove ${LISTENER_DIR}; delete it by hand" >&2
+  fi
+  return 0
+}
+
+at_subscription_limit() {
+  [[ "$(cat "$LISTENER_DIR/status")" == *"ubscription limit exceeded"* ]]
+}
+
+# Say once that events stopped, and why; the interval re-read carries on.
+# API throttling ends the watch: every further read would fail and spend quota.
+report_listener_failure() {
+  if [[ "$(cat "$LISTENER_DIR/status")" == *"rate limit"* ]]; then
+    echo "error: the GitHub API is throttling this account; see 'gh api rate_limit' for the reset time and re-run the watch after it: $(cat "$LISTENER_DIR/status")" >&2
+    exit 2
+  fi
+  local advice="run 'gh event listen --help' (needs gh 2.107 or newer) to check it"
+  if at_subscription_limit; then
+    advice="the account is at its event subscription limit, see 'gh event subscription list --limit 1000' and delete those no longer needed"
+  fi
+  echo "warning: gh event listen $1; reading the PR every ${INTERVAL_SEC}s instead — ${advice}: $(cat "$LISTENER_DIR/status")" >&2
+  [[ -z "$LISTENER_PID" ]] || kill -0 "$LISTENER_PID" 2>/dev/null || LISTENER_PID=""
+}
+
+# Another watch ended and deleted the shared subscription: attach again, each time
+# it happens, but at most five times in a row without attaching. Anything else
+# leaves the interval re-read.
+listener_lost() {
+  local status
+  status=$(cat "$LISTENER_DIR/status")
+  if [[ "$REATTACHED" -lt 5 && ( "$status" == *"was deleted"* || "$status" == *"was not found"* ) ]]; then
+    REATTACHED=$(( REATTACHED + 1 ))
+    attach_listener
+  else
+    report_listener_failure "$1"
+  fi
+}
+
+# Attach before the first snapshot: earlier events are never replayed.
+start_listener() {
+  LISTENER_URL="https://github.com/$1/$2/pull/$3"
+  if ! LISTENER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/watch-pr-reviews.XXXXXX")"; then
+    echo "error: mktemp -d failed; check TMPDIR and re-run" >&2
+    exit 2
+  fi
+  trap stop_listener EXIT
+  attach_listener
+}
+
+attach_listener() {
+  local tries
+  LISTENER_PID=""
+  SUBSCRIPTION=""
+  EVENTS_SEEN=0
+  # The background shell may not have opened these before the first read.
+  : > "$LISTENER_DIR/events"
+  : > "$LISTENER_DIR/status"
+  if ! subscribe; then
+    report_listener_failure "did not attach"
+    return 0
+  fi
+  gh event listen --follow --timeout "$(( BUDGET_SEC + 60 ))s" --subscription "$SUBSCRIPTION" \
+    >"$LISTENER_DIR/events" 2>"$LISTENER_DIR/status" &
+  LISTENER_PID=$!
+  for (( tries = 0; tries < 30; tries++ )); do
+    if grep -q '^Listening for events' "$LISTENER_DIR/status"; then
+      REATTACHED=0
+      return 0
+    fi
+    kill -0 "$LISTENER_PID" 2>/dev/null || break
+    sleep 1
+  done
+  listener_lost "did not attach"
+}
+
+# Wait up to $1 seconds for a new event, checking the local event file only.
+# Sets WAITED to the seconds spent, at least 1 so the budget always advances.
+wait_for_event() {
+  local limit="$1" count
+  WAITED=0
+  while (( WAITED < limit )); do
+    sleep 1
+    WAITED=$(( WAITED + 1 ))
+    count=$(wc -l < "$LISTENER_DIR/events")
+    if (( count > EVENTS_SEEN )); then
+      EVENTS_SEEN=$count
+      return 0
+    fi
+    if [[ -n "$LISTENER_PID" ]] && ! kill -0 "$LISTENER_PID" 2>/dev/null; then
+      listener_lost "stopped"
+      # Events between the two listeners are lost, so read the state now.
+      [[ -z "$LISTENER_PID" ]] || return 0
+    fi
+  done
+}
+
 emit_and_exit() {
   local result="$1" attempts="$2" elapsed="$3" snapshot="$4" rc="$5"
   printf '%s' "$snapshot" | jq \
@@ -76,6 +242,7 @@ main() {
 
   local owner="$1" repo="$2" pr="$3"
   local elapsed=0 attempts=0 snapshot=""
+  start_listener "$owner" "$repo" "$pr"
 
   # Loop bound is `<= BUDGET_SEC` (not strictly less) so a signal that lands
   # exactly at the budget boundary is still caught by the final poll.
@@ -121,14 +288,16 @@ main() {
       emit_and_exit "ready" "$attempts" "$elapsed" "$snapshot" 0
     fi
 
-    # Skip the trailing sleep on the boundary iteration; otherwise cap the
-    # sleep at remaining budget so total sleep tracks BUDGET_SEC.
+    # Skip the trailing wait on the boundary iteration; otherwise cap the
+    # wait at remaining budget so total waiting tracks BUDGET_SEC.
     (( elapsed == BUDGET_SEC )) && break
     local remaining=$(( BUDGET_SEC - elapsed ))
-    local sleep_for=$INTERVAL_SEC
-    (( sleep_for > remaining )) && sleep_for=$remaining
-    sleep "$sleep_for"
-    elapsed=$(( elapsed + sleep_for ))
+    local wait_for=$INTERVAL_SEC
+    # GitHub sends no event when it finishes computing mergeability.
+    [[ "$mergeable" == "UNKNOWN" ]] && (( wait_for > 15 )) && wait_for=15
+    (( wait_for > remaining )) && wait_for=$remaining
+    wait_for_event "$wait_for"
+    elapsed=$(( elapsed + WAITED ))
   done
 
   emit_and_exit "pending_at_budget" "$attempts" "$elapsed" "$snapshot" 1

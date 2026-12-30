@@ -25,6 +25,11 @@ description: |
   Requirements (consumer must arrange):
     - `tessl` CLI set up and authenticated earlier in the job
       (`tesslio/setup-tessl@v2`).
+    - For prepare mode, use the main branch with full history and tags
+      (fetch-depth: 0), a Tessl manifest, agent-plugin.yaml and sync-acr-manifest: true.
+      Pass the captured Tessl version in PREPARE_TESSL_BASELINE
+      (empty for a confirmed first release). Both registry jobs use the prepared source-commit.
+      Preparation includes CHANGELOG.md when stamp-changelog is true.
     - `jq` on PATH (preinstalled on GitHub-hosted runners) to parse the script's
       JSON result.
     - `python3` on PATH (preinstalled) — the script emits its JSON with it.
@@ -36,7 +41,7 @@ description: |
 
 inputs:
   mode:
-    description: "'auto-bump' (publish --bump patch from the registry, commit the resolved version back) or 'as-is' (publish the manifest version verbatim, no bump, no commit-back)."
+    description: "'prepare' (commit a dual release for independent publication), 'auto-bump' (publish --bump patch from the registry, commit the resolved version back) or 'as-is' (publish the manifest version verbatim, no bump, no commit-back)."
     required: true
   path:
     description: 'Plugin directory to publish; the manifest is auto-detected under it.'
@@ -47,7 +52,7 @@ inputs:
     required: false
     default: 'false'
   stamp-changelog:
-    description: 'Stamp CHANGELOG.md before auto-bump publication and include it in the manifest commit-back (one push). Requires full Git history.'
+    description: 'Include the CHANGELOG.md stamp in the prepare or auto-bump bookkeeping commit (one push). Requires full Git history.'
     required: false
     default: 'false'
   sync-acr-manifest:
@@ -57,7 +62,7 @@ inputs:
 
 outputs:
   source-commit:
-    description: 'Auto-bump source SHA, including a verified remote stamp after a push error or the checked-out SHA when no commit was needed.'
+    description: 'Prepared or auto-bump source SHA, including a verified remote stamp after a push error or the checked-out SHA when no commit was needed.'
     value: ${{ steps.publish.outputs.source-commit }}
   credit-signature:
     description: |
@@ -67,9 +72,9 @@ outputs:
     value: ${{ steps.publish.outputs.credit-signature }}
   version:
     description: |
-      The published version — including on the landed-after-error path, where
-      the publish command exited non-zero but the registry confirmed that exact
-      version landed. Empty only when nothing landed.
+      In prepare mode, the selected version, including when the bookkeeping
+      push fails. In upload modes, the published version when landing succeeds
+      or is reconciled. See the step outcome for failures.
     value: ${{ steps.publish.outputs.version }}
   landed-after-error:
     description: |

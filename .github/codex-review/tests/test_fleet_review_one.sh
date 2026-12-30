@@ -203,6 +203,10 @@ set -euo pipefail
 # Record argv one arg per line (so the test can assert the model pin), then
 # write the canned structured result to the --output-last-message path.
 [[ -z "${GH_TOKEN+x}" && -z "${TESSL_TOKEN+x}" && ! -e .git && ! -e .codex && ! -e AGENTS.md ]]
+if [[ "${1:-} ${2:-}" == "debug models" ]]; then
+  echo '{"models":[{"slug":"gpt-6.2-sol","visibility":"list"},{"slug":"gpt-6.10-sol","visibility":"list"},{"slug":"gpt-7-astra","visibility":"list"},{"slug":"gpt-8-sol","visibility":"hide"}]}'
+  exit 0
+fi
 if [ -n "${CODEX_ARGV_LOG:-}" ]; then printf '%s\n' "$@" > "$CODEX_ARGV_LOG"; fi
 if [ -n "${CODEX_PROMPT_LOG:-}" ]; then cat > "$CODEX_PROMPT_LOG"; else cat >/dev/null; fi
 if [[ -n "${CHECK_PROVIDER_PATHS:-}" ]]; then
@@ -237,7 +241,7 @@ EOF
   cp "$(dirname "$SCRIPT")/../../skills/release/review-lanes.sh" "$central/skills/release/"
   cp "$(dirname "$SCRIPT")/../reviewer_failure.py" "$central/.github/reviewer_failure.py"
   cp "$(dirname "$SCRIPT")/fleet-acr.py" "$(dirname "$SCRIPT")/fleet-manifests.py" "$(dirname "$SCRIPT")/post-review.sh" \
-    "$(dirname "$SCRIPT")/assert-no-secret-leak.sh" "$central/.github/codex-review/"
+    "$(dirname "$SCRIPT")/assert-no-secret-leak.sh" "$(dirname "$SCRIPT")/latest-sol-model.sh" "$central/.github/codex-review/"
   printf '%s\n' 'schemaVersion: 3' 'name: jbaruch/coding-policy' 'version: 1.0.0' > "$central/agent-plugin.yaml"
   echo '{}'     > "$central/.github/codex-review/fleet-schema.json"
   echo 'prompt' > "$central/.github/codex-review/fleet-prompt.md"
@@ -286,9 +290,8 @@ t_happy() {
   ok "head advance during analysis retains the original reviewed source"
 }
 
-# The reviewer's model pin. Renewing the pin in fleet-review-one.sh means
-# renewing it here too — a dropped or misspelled flag must fail this suite.
-PIN_MODEL="gpt-5.6-sol"
+# The newest listed Sol in the codex stub's catalog.
+PIN_MODEL="gpt-6.10-sol"
 PIN_EFFORT='model_reasoning_effort="high"'
 
 # has_pair <argv-log> <flag> <value>: true when <flag> is immediately followed
@@ -302,7 +305,7 @@ has_pair() {
   return 1
 }
 
-# --- codex runs on the pinned model at the pinned effort ---
+# --- codex runs on the newest Sol at the pinned effort ---
 t_model_pin() {
   local env_line; env_line=$(make_env) || exit 2   # propagate make_env setup failure (aggregate carve-out)
   read -r BIN CENTRAL CODEXH <<< "$env_line"

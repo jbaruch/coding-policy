@@ -72,6 +72,13 @@
 - Preconditions are binding: read `skills/onboard-repo/references/dependency-carve-outs.md` Gateway-Managed Model Carve-Out before relying on it
 - Every other model name still pins with a stated renewal cadence per Freshness
 
+## Reviewer Model Carve-Out
+
+- Narrow exception for the model a CI review lane runs
+- Applies when the lane picks the newest model of one named line, such as Sol or Sonnet, at run time
+- Preconditions are binding: read `skills/onboard-repo/references/dependency-carve-outs.md` Reviewer Model Carve-Out before relying on it
+- Every other model name still pins with a stated renewal cadence per Freshness
+
 ## No Vendoring
 
 - Don't copy library source code into the repo

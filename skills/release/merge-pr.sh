@@ -7,10 +7,16 @@
 # the same head and the same review bodies and inline comments as the Step 5
 # snapshot the caller read. Merges with --match-head-commit on that head.
 #
-# Usage: merge-pr.sh OWNER REPO PR SNAPSHOT_FILE [--delete-branch]
-#   SNAPSHOT_FILE  the saved stdout of the Step 5 watch whose feedback was read.
+# Usage: merge-pr.sh OWNER REPO PR SNAPSHOT_FILE [--delete-branch] [--owner-override]
+#   SNAPSHOT_FILE     the saved stdout of the Step 5 watch whose feedback was read.
+#   --owner-override  also merge when only the policy review requests changes,
+#                     under the ci-safety Owner Override Carve-Out. CI must pass,
+#                     the quality review must approve or comment, and a PR
+#                     comment must carry `<!-- owner-override HEAD_SHA -->`.
+#                     The comment is the agent's record of the owner's decision,
+#                     not an authorization; only that decision authorizes the flag.
 # stdout: {"merged": true, "pr": N, "head_sha": "..."} or
-#         {"merged": false, "pr": N, "gate": "closing_issues|reviews|head|feedback", "result": "..."}
+#         {"merged": false, "pr": N, "gate": "closing_issues|reviews|override|head|feedback", "result": "..."}
 # Exit: 0 merged; 1 refused by a gate (stderr names it and the remedy);
 #       2 usage, setup or tool failure.
 # Env: MERGE_PR_GH, MERGE_PR_CLOSING_CMD, MERGE_PR_WATCH_CMD each name one
@@ -45,14 +51,35 @@ refuse() {
   exit 1
 }
 
+# Refuses unless only the policy review blocks and the override is recorded.
+check_override() {
+  local owner="$1" repo="$2" pr="$3" sha="$4" snapshot="$5" lanes comments
+  lanes=$(jq -r '[.ci.status, .merge_state.mergeable, .reviews.codex.state,
+    (.reviews.claude.state // "none")] | join(" ")' <<<"$snapshot")
+  [[ "$lanes" =~ ^success\ MERGEABLE\ CHANGES_REQUESTED\ (APPROVED|COMMENTED)$ ]] \
+    || refuse "$pr" override "not policy-only (ci, mergeable, policy, quality: ${lanes})" \
+      "An owner override covers only the policy review's blockers. Wait for CI and the quality review, fix anything else, then re-run."
+  comments=$("$GH" api --paginate "repos/${owner}/${repo}/issues/${pr}/comments" --jq '.[].body') \
+    || { echo "error: cannot read the comments on ${owner}/${repo}#${pr}; check gh auth and re-run" >&2; exit 2; }
+  [[ "$comments" == *"<!-- owner-override ${sha} -->"* ]] \
+    || refuse "$pr" override "unrecorded on ${sha}" \
+      "Post the override comment for this head (release Step 7, Owner Override) before merging."
+}
+
 main() {
-  local delete_branch=()
-  if [[ $# -eq 5 && "$5" == --delete-branch ]]; then
-    delete_branch=(--delete-branch)
-  elif [[ $# -ne 4 ]]; then
-    echo "usage: $0 <owner> <repo> <pr-number> <step-5-snapshot-file> [--delete-branch]" >&2
+  local delete_branch=() override=false
+  if (( $# < 4 )); then
+    echo "usage: $0 <owner> <repo> <pr-number> <step-5-snapshot-file> [--delete-branch] [--owner-override]" >&2
     exit 2
   fi
+  local arg
+  for arg in "${@:5}"; do
+    case "$arg" in
+      --delete-branch) delete_branch=(--delete-branch) ;;
+      --owner-override) override=true ;;
+      *) echo "usage: $0 <owner> <repo> <pr-number> <step-5-snapshot-file> [--delete-branch] [--owner-override]" >&2; exit 2 ;;
+    esac
+  done
   local owner="$1" repo="$2" pr="$3" read_file="$4" sha read_feedback
   [[ "$pr" =~ ^[1-9][0-9]*$ ]] || { echo "error: pr-number must be a positive integer, got '${pr}'" >&2; exit 2; }
   command -v jq >/dev/null 2>&1 || { echo "error: jq is not installed; install it and re-run" >&2; exit 2; }
@@ -79,10 +106,14 @@ main() {
   esac
   result=$(jq -r '.watch.result' <<<"$snapshot")
   head=$(jq -r '.head_sha' <<<"$snapshot")
-  [[ "$result" == ready ]] || refuse "$pr" reviews "$result" \
-    "Return to release Step 5 or 6, read every review body and inline comment, address blockers, and re-run once the watch is ready."
   [[ "$head" == "$sha" ]] || refuse "$pr" head "moved to ${head}" \
     "The head changed after your Step 5 read. Read the reviews on the new head, then pass that snapshot."
+  if [[ "$override" == true && "$result" == changes_requested ]]; then
+    check_override "$owner" "$repo" "$pr" "$sha" "$snapshot"
+  else
+    [[ "$result" == ready ]] || refuse "$pr" reviews "$result" \
+      "Return to release Step 5 or 6, read every review body and inline comment, address blockers, and re-run once the watch is ready."
+  fi
   [[ "$(jq -cS "$FEEDBACK" <<<"$snapshot")" == "$read_feedback" ]] || refuse "$pr" feedback "changed since the read" \
     "A review body or inline comment was added or edited after your Step 5 read. Read the new snapshot in full, then pass it."
 

@@ -8,7 +8,7 @@
 # Approach: source the script (its main() guard prevents auto-run when
 # sourced) and override `gh` with a shell function that returns
 # fixture JSON for the two surfaces poll-pr-reviews.sh calls —
-# `gh pr checks` and `gh pr view --json mergeStateStatus,mergeable` —
+# `gh pr checks` and `gh pr view --json` (merge state, head SHA and head ref) —
 # plus the two `gh api` surfaces for reviews/comments. jq runs locally
 # so the script's filter logic is exercised, not duplicated in the test.
 #
@@ -71,7 +71,7 @@ gh() {
       shift 2
       case "$subcmd" in
         view)
-          # Contract: `gh pr view <N> --repo <o/r> --json mergeStateStatus,mergeable`.
+          # Contract: `gh pr view <N> --repo <o/r> --json mergeStateStatus,mergeable,headRefOid,headRefName,headRepository,headRepositoryOwner`.
           # Validate the --json args explicitly so a regression that drops --json
           # or asks for the wrong fields surfaces as a loud mock failure rather
           # than passing silently against a permissive stub.
@@ -82,8 +82,8 @@ gh() {
               *)      shift ;;
             esac
           done
-          [[ $saw_json -eq 1 ]] || { echo "mock gh pr view: missing --json flag (contract: --json mergeStateStatus,mergeable,headRefOid)" >&2; return 99; }
-          [[ "$json_args" == "mergeStateStatus,mergeable,headRefOid" ]] || { echo "mock gh pr view: wrong --json args: '${json_args}' (expected 'mergeStateStatus,mergeable,headRefOid')" >&2; return 99; }
+          [[ $saw_json -eq 1 ]] || { echo "mock gh pr view: missing --json flag (contract: --json mergeStateStatus,mergeable,headRefOid,headRefName,headRepository,headRepositoryOwner)" >&2; return 99; }
+          [[ "$json_args" == "mergeStateStatus,mergeable,headRefOid,headRefName,headRepository,headRepositoryOwner" ]] || { echo "mock gh pr view: wrong --json args: '${json_args}' (expected 'mergeStateStatus,mergeable,headRefOid,headRefName,headRepository,headRepositoryOwner')" >&2; return 99; }
           # headRefOid is the head SHA review verdicts are bound to. Tests that
           # exercise verdict resolution set review fixtures' commit_id to
           # HEAD_SHA (fresh) or something else (stale) — see HEAD_SHA below.

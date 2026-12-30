@@ -638,6 +638,8 @@ fi
   git add -A; git commit -q -m "add epsilon skill"
 ) || { echo "fatal: could not extend marker fixture" >&2; exit 2; }
 new_bump_sha=$( cd "$MARKERREPO" && git rev-parse HEAD~1 )
+assert_eq "$(PUBLISHED_TESSL_VERSION=1.0.0 resolve_marker_in "$MARKERREPO")" "$bot_bump_sha" \
+  "review window stays open across a prepared but unpublished version"
 assert_eq "$(resolve_marker_in "$MARKERREPO")" "$new_bump_sha" \
   "resolve_publish_marker: recognizes a bump without a CI-skip suffix"
 got=$(capture_identify "$MARKERREPO" "skills" "" "push" "$delta_sha")

@@ -27,6 +27,11 @@ MERGE = re.compile(
     r"|api\b[^;&|\n]*?pulls/(?P<api_pr>\d+)/merge\b)",
     re.MULTILINE,
 )
+# A here-document body: from the line after `<<TAG` to the line holding TAG.
+HEREDOC = re.compile(
+    r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n.*?^\s*\2\s*$",
+    re.MULTILINE | re.DOTALL,
+)
 # Tools whose `command` field carries a patch or file text, not a shell command.
 NON_SHELL_TOOLS = {"apply_patch"}
 
@@ -42,9 +47,64 @@ def commands(payload):
             if isinstance(v, str) and "command" in k.lower()]
 
 
+def expanded_heredocs(text):
+    """Unquoted here-document bodies that hold a command substitution.
+
+    The shell runs those, and parsing them is not worth it, so the guard
+    checks them unchanged, as it did before blanking (conservative).
+    """
+    return [m.group(0) for m in HEREDOC.finditer(text)
+            if not m.group(1) and ("$(" in m.group(0) or "`" in m.group(0))]
+
+
+def code_only(text):
+    """`text` without data: here-document text, quoted text and comments are blanked.
+
+    A multi-line argument such as an issue body otherwise puts its lines at a
+    line start. Command substitutions in double quotes still run, so they stay.
+    """
+    text = HEREDOC.sub(lambda m: m.group(0).split("\n", 1)[0], text)
+    out, quote, i = [], "", 0
+    while i < len(text):
+        char = text[i]
+        if quote == "'":
+            if char == "'":
+                quote = ""
+                out.append(char)
+            else:
+                out.append(" ")
+        elif quote == '"':
+            if char == "\\" and i + 1 < len(text):
+                out.append("  ")
+                i += 1
+            else:
+                if char == '"':
+                    quote = ""
+                out.append(" " if char == "\n" else char)
+        elif char == "\\":
+            out.append("  ")
+            i += 1
+        elif char == "#" and (i == 0 or text[i - 1] in " \t\n;&|("):
+            end = text.find("\n", i)
+            end = len(text) if end < 0 else end
+            out.append(" " * (end - i))
+            i = end
+            continue
+        else:
+            if char in "'\"":
+                quote = char
+            out.append(char)
+        i += 1
+    return "".join(out)
+
+
 def merge_target(text):
     """The PR number or '' for a raw merge in `text`; None when there is none."""
-    match = MERGE.search(text)
+    match = None
+    for part in (code_only(text), *expanded_heredocs(text)):
+        match = MERGE.search(part)
+        if match:
+            break
     if not match:
         return None
     if match.group("api_pr"):

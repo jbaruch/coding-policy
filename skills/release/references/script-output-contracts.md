@@ -34,7 +34,7 @@ These co-shipped targets live under `skills/release/`:
 | Target | Input → successful output |
 | --- | --- |
 | `resolve-publish-run.sh` | owner, repository, source commit, workflow and optional ref → JSON `database_id` |
-| `confirm-tessl-landed.sh` | workspace, plugin, captured baseline and run id → landed version plus newline |
+| `confirm-tessl-landed.sh` | workspace, plugin, captured baseline and run id → observed registry maximum plus newline |
 | `verify-moderation-cleared.sh` | workspace, plugin and published version → JSON moderation verdict |
 | `fleet_publish_wait.py` | consumer repository, merged source SHA and optional central run id → JSON source-bound run selection after bounded enqueue waiting |
 | `fleet_publish_resolver.py` | consumer repository, merged source SHA and optional central run id → JSON source-bound central run selection |
@@ -48,10 +48,12 @@ must be a regular contained file under that same provider. Refuse linked
 target components, missing files and provider/target substitution before
 execution. Retain the verified provider identity across the readback sequence.
 
-The helpers retain their own watch budgets and publication gates. Their input,
-output, exit-code and recovery contracts are canonical in
-`skills/release/references/PUBLICATION.md`; the confirmation helper's successful
-version stdout also follows Version Stdout below.
+`skills/release/references/PUBLICATION.md` documents run resolution,
+moderation and the JSON registry gate used by the release sequence.
+The header of `skills/release/confirm-tessl-landed.sh` defines the wrapper's
+arguments, output and exit codes. On exit 1, inspect the reported publication
+failure. On exit 2, address the diagnostic and retry. Both failures leave
+stdout empty. Successful version output follows Version Stdout below.
 A successful lookup never substitutes for successful source-bound publication,
 registry advance or moderation. Readback grants no approval of changed bytes.
 

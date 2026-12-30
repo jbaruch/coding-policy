@@ -10,6 +10,7 @@ Moved from `rules/ci-safety.md` (#642) to keep the always-loaded rules under the
 - Identity and provenance follow skills/release/references/REVIEW_DETAILS.md, “Claude — independent code-quality review”; legacy unmarked policy-bot reviews remain policy
 - A current-head posted verdict is required for each lane; a failed or missing quality review is never inferred clean from workflow success
 - Both reviewers classify findings as blocking or advisory; either CHANGES_REQUESTED gates, advisory findings do not
+- Only the ci-safety Owner Override Carve-Out merges over a policy-only CHANGES_REQUESTED, through Step 6 and Step 7
 - The gating reviewer's bot login varies by repository — resolved inside poll-pr-reviews.sh
 - A non-gating check that reds and surfaces as the watcher's `ci_failure` result is not a reason to hand-roll
 - On a `ci_failure` result, read the returned snapshot and act on the check that actually failed
@@ -19,7 +20,7 @@ Moved from `rules/ci-safety.md` (#642) to keep the always-loaded rules under the
 - The canonical snapshot also reads Actions runs for the current PR head and `pull_request` event. It requires complete paginated inventory and exact repository, PR URL, head, workflow ID/path and event association. For each associated workflow, the highest native `run_number` supplies its current `run_attempt` and outcome. Pending or cancelled outcomes hold; failed outcomes veto readiness. This never overrides a failed or pending visible check.
 - Private-repository callers need existing authenticated Actions: read access in addition to the snapshot's PR/check permissions. The helper mints no token and changes no grants. A permission, API, truncation or association failure stops the snapshot; it never becomes `none`. Genuine no-CI remains supported after authoritative discovery succeeds.
 - This is a coverage veto for observed associated runs, not proof that every expected workflow has started. Unrelated same-head runs and manual dispatches supply no success proof. Keep the explicit gating-run conclusion obligation above, including an explicitly selected older-run retry.
-- Missing native PR association intentionally stops the snapshot, including fork runs with an empty association array; those runs are never ignored as no CI. See `poll-pr-reviews.sh` — Association refusal. Use the existing authorized `skills/adopt-fork-pr/SKILL.md` workflow when appropriate, then recheck actual native association. Adoption alone is not coverage proof; unresolved binding remains held.
+- Missing native PR association intentionally stops the snapshot, including fork runs with an empty association array; those runs are never ignored as no CI. Same-commit runs naming another head branch or repository than the PR's are excluded; they never cover this PR. See `poll-pr-reviews.sh` — Association refusal. Use the existing authorized `skills/adopt-fork-pr/SKILL.md` workflow when appropriate, then recheck actual native association. Adoption alone is not coverage proof; unresolved binding remains held.
 - A failed PR check that no event re-triggers stays red until an explicit `gh run rerun --failed` once its cause is fixed
 
 ## Publication Confirmation
