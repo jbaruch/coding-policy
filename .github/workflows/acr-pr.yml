@@ -162,10 +162,14 @@ jobs:
             ((count+=1))
           done < "$RUNNER_TEMP/skills"
           [[ "$SCORE_LIMIT" =~ ^[1-9][0-9]*$ && "$count" -le "$SCORE_LIMIT" ]] || {
+            echo "Check ACR_SCORE_LIMITS: $count changed skills exceed the allocated batch" > "$RUNNER_TEMP/verdict-detail"
             echo "::error::Changed skills exceed the allocated score budget"; exit 1;
           }
           if (( count )); then
-            [[ "$SAME_REPO" == true ]] || { echo "::error::Scoring requires a trusted same-repository head"; exit 1; }
+            if [[ "$SAME_REPO" != true ]]; then
+              echo "Use a same-repository branch for paid ACR scoring" > "$RUNNER_TEMP/verdict-detail"
+              echo "::error::Scoring requires a trusted same-repository head"; exit 1
+            fi
             echo 'score=true' >> "$GITHUB_OUTPUT"
           fi
 
@@ -220,6 +224,7 @@ jobs:
           RESULT: ${{ job.status }}
           SOURCE_FAILURE: ${{ steps.score.outputs.source_failure || steps.lint.outputs.source_failure }}
         run: |
+          set -euo pipefail
           state=error
           if [[ "$SOURCE_FAILURE" == true ]]; then state=failure; fi
           if [[ "$RESULT" == success ]]; then state=success; fi

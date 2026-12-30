@@ -291,6 +291,9 @@ MOCK
     if [[ "$value" == 2 ]] && ! grep -qx 'source_failure=true' "$work/out"; then
       bad 'a confirmed two must hold the head across reruns'; rmwarn "$work"; return
     fi
+    if [[ "$value" == null && -s "$work/out" ]]; then
+      bad 'an incomplete score must remain retryable'; rmwarn "$work"; return
+    fi
     if [[ "$rc" != "$expected" ]]; then
       bad "ACR clarity score $value returned $rc, expected $expected"; rmwarn "$work"; return
     fi
