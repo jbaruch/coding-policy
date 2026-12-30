@@ -1,3 +1,7 @@
+## 0.10.145 — 2026-12-30
+
+- fix(release): delete the PR watcher's event subscription when it ends (#1022)
+
 ## 0.10.144 — 2026-12-29
 
 - fix(release): print a runnable command for detached worktrees (#1016)
