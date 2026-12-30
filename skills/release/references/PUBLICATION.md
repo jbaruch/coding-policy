@@ -159,7 +159,7 @@ A successful watch proceeds to the dual-release confirmations with the selected 
 
 ### Dual-release confirmations
 
-A workflow that uses `prepare` resolves bookkeeping as described below, even though its Tessl upload uses `as-is`. A standalone `as-is` publisher pushes no bookkeeping. Use `<source-sha>` as `<release-sha>` and the explicit manifest version selected in Step 3 for that commit as `<current>`. Skip to the channel checks.
+A workflow that uses `prepare` resolves bookkeeping as described below, even though its Tessl upload uses `as-is`. A standalone `as-is` publisher pushes no bookkeeping. Use `<source-sha>` as `<release-sha>` and skip to the channel checks.
 
 For an auto-bump publisher, resolve bookkeeping from a Git checkout using the original source SHA and bound publisher run ID. The helper reads the stamp-producing publish job's log and fetches `main` from `<owner>/<repo>`, including after a publish or ACR-only retry.
 
@@ -176,7 +176,7 @@ coding-policy only: for `pushed`, pass `<owner> <repo> <release-sha> tests.yml m
 
 For `noop`, report that no version bump was pushed and proceed to the channel checks.
 
-Run `confirm-tessl-landed.sh` with the baseline and bound publisher run ID to confirm run success and registry advance. For independent publishers, use the bookkeeping resolver’s `version` field as `<current>`. For both independent and explicit-version publishers, require `bash "$KS/registry-has-version.sh" <workspace> <plugin> <current>` to return `exists: true`. A later version may already be latest when an older upload is retried. For the fleet auto-bump layout use the version printed by `confirm-tessl-landed.sh`. Confirm moderation with `verify-moderation-cleared.sh` for that version. Require `gh api repos/<owner>/<repo>/git/refs/tags/v<current> --jq '.object.sha'` to match `<release-sha>`. Confirm the published tag and retrievable assets with `verify-github-release.sh` for `v<current>` and the same publisher run ID. Report both channel results and, in coding-policy, the bookkeeping Tests result when a stamp was pushed. Final confirmation requires both channels. In coding-policy it also requires successful Tests for a pushed stamp.
+Run `confirm-tessl-landed.sh` with the baseline and bound publisher run ID to confirm run success and registry advance. For independent publishers, use the bookkeeping resolver’s `version` field as `<current>`. For that prepared version, require `bash "$KS/registry-has-version.sh" <workspace> <plugin> <current>` to return `exists: true`. A later version may already be latest when an older upload is retried. For standalone `as-is` and fleet auto-bump, use the version printed by `confirm-tessl-landed.sh` as `<current>`. Confirm moderation with `verify-moderation-cleared.sh` for that version. Require `gh api repos/<owner>/<repo>/git/refs/tags/v<current> --jq '.object.sha'` to match `<release-sha>`. Confirm the published tag and retrievable assets with `verify-github-release.sh` for `v<current>` and the same publisher run ID. Report both channel results and, in coding-policy, the bookkeeping Tests result when a stamp was pushed. Final confirmation requires both channels. In coding-policy it also requires successful Tests for a pushed stamp.
 
 ## Partial publication recovery
 

@@ -25,7 +25,8 @@ description: |
   Requirements (consumer must arrange):
     - `tessl` CLI set up and authenticated earlier in the job
       (`tesslio/setup-tessl@v2`).
-    - For prepare mode, check out full history and tags (fetch-depth: 0).
+    - For prepare mode, use the main branch with full history and tags
+      (fetch-depth: 0), a Tessl manifest, agent-plugin.yaml and sync-acr-manifest: true.
       Pass the captured Tessl version in PREPARE_TESSL_BASELINE
       (empty for a confirmed first release). Preparation commits the version and
       changelog so both registry jobs can use the same source-commit.
