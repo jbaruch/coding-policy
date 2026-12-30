@@ -65,6 +65,11 @@ jobs:
           set -euo pipefail
           go build -o "$RUNNER_TEMP/acr" ./cmd/acr
           "$RUNNER_TEMP/acr" validate ../.. --json
+          if ! "$RUNNER_TEMP/acr" lint --project ../.. --json > /dev/null 2> "$RUNNER_TEMP/acr-lint.json"; then
+            echo "From the repository root, run acr lint --project . --json and repair the reported skills." >&2
+            jq -c '{code: .error.code, failed: [.result.skills[]? | select(.error) | .path]}' "$RUNNER_TEMP/acr-lint.json" >&2
+            exit 1
+          fi
       # Match the publisher's paired realization, including shared skills.
       - name: Check Codex and Antigravity realization
         run: |

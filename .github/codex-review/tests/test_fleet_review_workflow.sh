@@ -267,7 +267,112 @@ t_event_inputs_stay_out_of_step_logs() {
   ok 'dispatch fields reach both lanes as arguments and rejected values stay out of step logs'
 }
 
-for t in t_poll_dispatches_instead_of_reviewing t_poll_failed_dispatch_fails_after_the_rest \
+t_acr_shared_commit_queue() {
+  local group first second other
+  group=$(job_key acr group)
+  first=$(render "$group" quality repo=alpha pr=1)
+  second=$(render "$group" quality repo=alpha pr=2)
+  other=$(render "$group" quality repo=beta pr=1)
+  if [[ "$first" != "$second" || "$first" == "$other" || "$(job_key acr queue)" != max ]]; then
+    bad 'two PRs sharing a commit must queue for the same repository status'; return
+  fi
+  ok 'PRs in one publisher queue for the same status without evicting another pending PR'
+}
+
+t_acr_existing_verdict() {
+  local step work state rc
+  step=$(extract_run 'Capture the open PR and check for an existing verdict')
+  work=$(mktemp -d) || exit 2
+  cat > "$work/gh" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$2" in
+  repos/example/plugin/pulls/1)
+    case "$STATE" in
+      malformed) echo '{}'; exit 0 ;;
+      closed) echo '{"state":"closed","base":{"ref":"main"}}'; exit 0 ;;
+    esac
+    printf '%s\n' '{"state":"open","base":{"ref":"main","sha":"base"},"head":{"sha":"head"}}' ;;
+  'repos/example/plugin/commits/head/statuses?per_page=100')
+    if [[ "$STATE" == unused ]]; then echo '[]'; exit 0; fi
+    jq -n --arg state "$STATE" '[{context:"acr/lint",state:"success",creator:{login:"other"}},
+      {context:"acr/lint",state:$state,creator:{login:"app[bot]"}}]' ;;
+  *) exit 2 ;;
+esac
+MOCK
+  chmod +x "$work/gh" || exit 2
+  for state in pending error failure success unused malformed closed; do
+    : > "$work/out"
+    rc=0
+    PATH="$work:$PATH" STATE="$state" REPO=plugin PR=1 GITHUB_REPOSITORY_OWNER=example \
+        APP_LOGIN='app[bot]' GITHUB_OUTPUT="$work/out" bash -c "$step" > "$work/log" 2>&1 || rc=$?
+    if [[ "$state" == malformed ]]; then
+      if [[ "$rc" == 0 || -s "$work/out" ]] || ! grep -q 'rerun the ACR job' "$work/log"; then
+        bad 'an unreadable PR must fail with a recovery instruction'; rmwarn "$work"; return
+      fi
+      continue
+    elif [[ "$rc" != 0 ]]; then
+      bad "could not check prior state $state"; rmwarn "$work"; return
+    fi
+    if [[ "$state" != success && "$state" != failure && "$state" != closed ]]; then
+      grep -qx 'head=head' "$work/out" || { bad "head in $state did not start"; rmwarn "$work"; return; }
+    elif [[ -s "$work/out" ]]; then
+      bad "existing $state verdict allowed new work"; rmwarn "$work"; return
+    fi
+  done
+  rmwarn "$work"
+  ok 'only a completed source verdict from the issuing App skips lint'
+}
+
+# Exercise the lint and status steps together, including a transient CLI error.
+t_acr_lint_status() {
+  local work lint post result state outcome source
+  work=$(mktemp -d) || exit 2
+  lint=$(extract_run 'Lint the captured plugin')
+  post=$(extract_run 'Post the verdict to the captured head')
+  mkdir "$work/candidate" || exit 2
+  touch "$work/candidate/agent-plugin.yaml"
+  cat > "$work/acr" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == 'lint --project candidate --json' ]] || exit 2
+case "$FIXTURE" in
+  clean) exit 0 ;;
+  invalid) echo '{"result":{"skills":[{"path":"skills/probe/SKILL.md","error":{"code":"skill_lint_failed"}}]}}' >&2; exit 1 ;;
+  *) exit 1 ;;
+esac
+MOCK
+  cat > "$work/gh" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1 $2" == 'api repos/example/plugin/statuses/abc' ]] || exit 2
+printf '%s\n' "$@" > "$RUNNER_TEMP/status"
+MOCK
+  chmod +x "$work/acr" "$work/gh" || exit 2
+  for result in clean invalid interrupted; do
+    : > "$work/out"
+    outcome=success
+    (cd "$work" && FIXTURE="$result" RUNNER_TEMP="$work" GITHUB_OUTPUT="$work/out" bash -c "$lint") > "$work/log" 2>&1 || outcome=failure
+    case "$result" in clean) state=success ;; invalid) state=failure ;; *) state=error ;; esac
+    source=$(sed -n 's/^source_failure=//p' "$work/out")
+    if ! PATH="$work:$PATH" RUNNER_TEMP="$work" REPO=plugin HEAD_SHA=abc GITHUB_REPOSITORY_OWNER=example \
+        GITHUB_SERVER_URL=https://example.invalid GITHUB_REPOSITORY=example/policy GITHUB_RUN_ID=1 \
+        SOURCE_FAILURE="$source" RESULT="$outcome" LINT_RESULT="$outcome" bash -c "$post" ||
+        ! grep -qx "state=$state" "$work/status" || ! grep -qx 'context=acr/lint' "$work/status"; then
+      bad "wrong status for $result"; rmwarn "$work"; return
+    fi
+    if [[ "$result" == invalid ]] && { ! grep -qF 'skills/probe/SKILL.md' "$work/status" || grep -qF 'skills/probe/SKILL.md' "$work/log"; }; then
+      bad 'the failing skill path belongs in the consuming repository status'; rmwarn "$work"; return
+    fi
+    if [[ "$result" != clean ]] && ! grep -qF 'acr lint --project . --json' "$work/status"; then
+      bad "missing local repair command for $result"; rmwarn "$work"; return
+    fi
+  done
+  rmwarn "$work"
+  ok 'the App reports clean, invalid and interrupted lint on the captured head'
+}
+
+for t in t_acr_shared_commit_queue t_acr_existing_verdict t_acr_lint_status t_poll_dispatches_instead_of_reviewing t_poll_failed_dispatch_fails_after_the_rest \
   t_poll_empty_worklist_dispatches_nothing t_poll_malformed_worklist_fails \
   t_push_and_poll_share_the_per_pr_group t_polls_never_overlap t_poll_app_token_is_read_only \
   t_manual_run_starts_only_the_selected_lane t_event_inputs_stay_out_of_step_logs; do

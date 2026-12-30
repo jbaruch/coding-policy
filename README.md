@@ -122,6 +122,15 @@ For legacy Tessl dependencies, fleet consumers can commit `.github/fleet-review-
 
 A structurally valid `jbaruch/nanoclaw-core` declaration with a `version` and no `source` in a trusted Tessl manifest enrolls Core. The reviewer installs the declared version: `latest` resolves to the registry's current release at review time, and an exact version installs that release. Any other declared version falls back to the reviewer's pinned Core. The review prompt and run log name the installed version and where it came from. If the reviewer cannot materialize enrolled Core, it stops before review.
 
+### Required ACR publishing check
+
+Coding Policy runs `acr lint --project . --json` in its required `acr-manifest` job. To gate a fleet publisher on lint:
+
+1. Enroll the publisher in [fleet review](skills/onboard-repo/SKILL.md). Install the fleet policy and quality Apps on the repository. The owner must grant **Commit statuses: Read and write** to the fleet policy App and approve the updated installation permissions.
+2. Add the bare repository name to the JSON array in Coding Policy’s `ACR_LINT_REPOS` Actions variable. The existing fleet quality dispatch also runs ACR lint on each captured PR head targeting `main`.
+3. Open a same-repository PR to `main`. Verify that the fleet policy App posts `acr/lint` on its head. After a transient lint error, rerun the failed `acr` job in its existing run. If no run exists, dispatch `fleet-review.yml` on Coding Policy’s `main` with the repository name, PR number, base `main` and reviewer `quality`. That dispatch also requests the quality review if the head still needs one.
+4. In the publisher’s active `main` ruleset, require `acr/lint` from the fleet policy App, require branches to be up to date, and retain the policy and quality review requirements. Publish only from the protected branch. A lint failure gives the command to reproduce it locally.
+
 ### Historical central fleet publication
 
 The central publisher is retired. The [historical publication contract](skills/release/references/fleet-publication.md) retains source-bound resolver, archive, proof and confirmation readers for existing releases. The finalizer archives previously admitted runs and supports explicit later source proof without publication or consumer writes. New releases use each consumer's reviewed publication workflow; the [reusable publisher](docs/fleet-publish-setup.md) remains available.
