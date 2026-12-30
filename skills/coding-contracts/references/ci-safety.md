@@ -48,7 +48,7 @@
 ## Always Watch CI
 
 - After every push, watch the CI run to completion — never assume it will pass
-- Pull requests wait on events: `gh event listen --resource <pr-url> --event <types>`, then read the state after it attaches and again after events arrive; one read may cover several events. Never `gh pr checks --watch`; every poller on an account drains one shared API quota
+- Pull requests wait on events: create a subscription with `gh event subscription create --resource <pr-url> --event <types>`, attach with `gh event listen --subscription <id>`, then read the state after it attaches and again after events arrive; one read may cover several events. When the wait ends, run `gh event subscription delete <id>`; the subscription otherwise holds one of the account's limited places for 24 hours. Never `gh pr checks --watch`; every poller on an account drains one shared API quota
 - `watch-pr-reviews.sh` alone adds timed recovery reads, for a lost event, a failed listener or uncomputed mergeability, at its script-owned interval
 - Use `gh run watch <id> --interval 30` (its 3-second default exhausts the GitHub API quota) only for a run with no pull request, such as a tag, publish or dispatch run
 - If CI fails, inspect the logs immediately, fix the issue, and push again
