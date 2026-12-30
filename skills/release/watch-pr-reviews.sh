@@ -79,7 +79,7 @@ subscribe() {
   fi
   at_subscription_limit || return 1
   if ! delete_merged_subscriptions; then
-    echo "warning: stopped clearing event subscriptions of merged pull requests; the error above names the failed gh or jq call" >&2
+    echo "warning: the account is at its event subscription limit, and clearing those of merged pull requests failed" >&2
     return 1
   fi
   create_subscription
@@ -91,21 +91,22 @@ delete_subscription() {
   local err
   if ! err=$(gh event subscription delete "$1" 2>&1 >/dev/null) && [[ "$err" != *"was not found"* ]]; then
     echo "warning: could not delete event subscription $1; it holds one of the account's places for up to 24 hours, free it with 'gh event subscription delete $1': ${err}" >&2
+    printf '%s\n' "$err" > "$LISTENER_DIR/status"
     return 1
   fi
 }
 
 # Free places held by watches that ended without cleaning up. A merged
 # pull request cannot reopen, so nothing waits on it. The first error, such as API
-# throttling, ends the cleanup.
+# throttling, ends the cleanup and stays in the status file.
 delete_merged_subscriptions() {
   local subs query states ids id
-  subs=$(gh event subscription list --limit 1000 --json id,resourceUrl,eventTypes \
+  subs=$(gh event subscription list --limit 1000 --json id,resourceUrl,eventTypes 2>"$LISTENER_DIR/status" \
     | jq -c --arg types "$EVENT_TYPES" 'map(select((.eventTypes | sort | join(",")) == $types))') || return 1
   [[ "$subs" != "[]" ]] || return 0
   query=$(jq -r '[.[].resourceUrl] | unique | "query {" + (to_entries
     | map("p\(.key): resource(url: \(.value | @json)) { ... on PullRequest { url state } }") | join(" ")) + "}"' <<<"$subs") || return 1
-  states=$(gh api graphql -f query="$query") || return 1
+  states=$(gh api graphql -f query="$query" 2>"$LISTENER_DIR/status") || return 1
   ids=$(jq -r --argjson subs "$subs" '[.data[] | select(.state == "MERGED") | .url] as $done
     | $subs[] | select(.resourceUrl | IN($done[])) | .id' <<<"$states") || return 1
   while IFS= read -r id; do
@@ -118,7 +119,7 @@ stop_listener() {
     kill "$LISTENER_PID" 2>/dev/null || echo "warning: could not stop the gh event listener (pid ${LISTENER_PID}); it exits at its own timeout" >&2
   fi
   if [[ -n "$SUBSCRIPTION" ]] && ! delete_subscription "$SUBSCRIPTION"; then
-    return 0  # Already reported; cleanup never changes the watch's result.
+    echo "warning: the watch's result is unaffected" >&2
   fi
   if [[ -n "$LISTENER_DIR" ]] && ! rm -rf "$LISTENER_DIR"; then
     echo "warning: could not remove ${LISTENER_DIR}; delete it by hand" >&2
@@ -131,7 +132,12 @@ at_subscription_limit() {
 }
 
 # Say once that events stopped, and why; the interval re-read carries on.
+# API throttling ends the watch: every further read would fail and spend quota.
 report_listener_failure() {
+  if [[ "$(cat "$LISTENER_DIR/status")" == *"rate limit"* ]]; then
+    echo "error: the GitHub API is throttling this account; see 'gh api rate_limit' for the reset time and re-run the watch after it: $(cat "$LISTENER_DIR/status")" >&2
+    exit 2
+  fi
   local advice="run 'gh event listen --help' (needs gh 2.107 or newer) to check it"
   if at_subscription_limit; then
     advice="the account is at its event subscription limit, see 'gh event subscription list --limit 1000' and delete those no longer needed"
@@ -141,13 +147,13 @@ report_listener_failure() {
 }
 
 # Another watch ended and deleted the shared subscription: attach again, each time
-# it happens, but only once in a row without attaching. Anything else leaves the
-# interval re-read.
+# it happens, but at most five times in a row without attaching. Anything else
+# leaves the interval re-read.
 listener_lost() {
   local status
   status=$(cat "$LISTENER_DIR/status")
-  if [[ "$REATTACHED" == 0 && ( "$status" == *"was deleted"* || "$status" == *"was not found"* ) ]]; then
-    REATTACHED=1
+  if [[ "$REATTACHED" -lt 5 && ( "$status" == *"was deleted"* || "$status" == *"was not found"* ) ]]; then
+    REATTACHED=$(( REATTACHED + 1 ))
     attach_listener
   else
     report_listener_failure "$1"

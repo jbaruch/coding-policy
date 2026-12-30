@@ -145,7 +145,8 @@ report() {
 # Override `gh`. MOCK_EVENTS: 0 no event, 1 one event already on stdout when it
 # reports attached, refuse to subscribe, throttle: refuse with the API rate
 # limit, drop after attaching, shared: another watch deletes the subscription
-# after the first two attaches, or limit: refuse until one is deleted. Otherwise the
+# after the first two attaches, shared_early: before the first three, undeletable:
+# refuse the delete, throttled_cleanup: throttle it at the limit, or limit: refuse until one is deleted. Otherwise the
 # listener blocks on a FIFO until the watcher stops it. Deleted ids are recorded
 # in order.
 gh() {
@@ -168,6 +169,7 @@ gh() {
         echo "GitHub API rate limit exceeded" >&2
         return 1
       fi
+      [[ "$MOCK_EVENTS" != undeletable ]] || { echo "HTTP 502" >&2; return 1; }
       echo "$4" >> "$TMPDIR_TEST/deleted"; return 0 ;;
     "event subscription list")
       echo list >> "$TMPDIR_TEST/listed"
@@ -192,6 +194,11 @@ gh() {
     report
     return 2
   }
+  if [[ "$MOCK_EVENTS" == shared_early && "$(wc -l < "$TMPDIR_TEST/created")" -le 3 ]]; then
+    echo "subscription sub_own was not found" >&2
+    report
+    return 1
+  fi
   [[ "$MOCK_EVENTS" != 1 ]] || echo '{"type":"event"}'
   echo "Listening for events." >&2
   report
@@ -520,17 +527,36 @@ test_limit_with_nothing_to_free_falls_back() {
   [[ "$ERR" == *"at its event subscription limit"*"Subscription limit exceeded"* ]] || { echo "    FAIL: missing limit warning, got: ${ERR}" >&2; return 1; }
 }
 
-test_api_throttling_starts_no_cleanup() {
-  deferred_run throttle 300 MERGEABLE || return 1
-  assert_eq "cleanup calls" "" "$(cat "$TMPDIR_TEST/listed" "$TMPDIR_TEST/deleted")" || return 1
-  [[ "$ERR" == *"API rate limit exceeded"* && "$ERR" != *"subscription limit"* ]] || { echo "    FAIL: wrong throttling warning, got: ${ERR}" >&2; return 1; }
+# Runs a watch GitHub throttles. It must end with rc 2 and gh's diagnostic, before
+# any snapshot. Args: events, then the expected cleanup calls.
+throttled_run() {
+  reset_mocks
+  MOCK_EVENTS="$1"
+  queue "$(snap MERGEABLE CLEAN success APPROVED APPROVED)"
+  local err rc=0
+  err=$(main jbaruch coding-policy 42 2>&1 >/dev/null) || rc=$?
+  assert_eq "exit code" "2" "$rc" || return 1
+  assert_eq "snapshots read" "0" "$(calls)" || return 1
+  assert_eq "cleanup calls" "$2" "$(paste -sd ' ' "$TMPDIR_TEST/listed")" || return 1
+  [[ "$err" == *"error: the GitHub API is throttling"*"API rate limit exceeded"* ]] || { echo "    FAIL: missing throttling error, got: ${err}" >&2; return 1; }
 }
 
-test_throttled_cleanup_stops_at_the_first_error() {
-  deferred_run throttled_cleanup 300 MERGEABLE || return 1
-  assert_eq "cleanup calls" "list delete" "$(paste -sd ' ' "$TMPDIR_TEST/listed")" || return 1
-  assert_eq "create attempts" "1" "$(wc -l < "$TMPDIR_TEST/refused" | tr -d ' ')" || return 1
-  [[ "$ERR" == *"API rate limit exceeded"*"at its event subscription limit"* ]] || { echo "    FAIL: missing cleanup diagnostic, got: ${ERR}" >&2; return 1; }
+test_api_throttling_ends_the_watch() { throttled_run throttle ""; }
+
+test_throttled_cleanup_ends_the_watch() {
+  throttled_run throttled_cleanup "list delete" || return 1
+  assert_eq "create attempts" "1" "$(wc -l < "$TMPDIR_TEST/refused" | tr -d ' ')"
+}
+
+test_failed_delete_on_exit_keeps_result_and_removes_files() {
+  deferred_run undeletable 300 MERGEABLE || return 1
+  [[ "$ERR" == *"could not delete event subscription sub_own"* ]] || { echo "    FAIL: missing delete warning, got: ${ERR}" >&2; return 1; }
+}
+
+test_subscription_deleted_before_the_replacement_attaches() {
+  deferred_run shared_early 300 MERGEABLE || return 1
+  assert_eq "subscriptions created" "4" "$(wc -l < "$TMPDIR_TEST/created" | tr -d ' ')" || return 1
+  assert_eq "stderr" "" "$ERR"
 }
 
 test_shared_subscription_deleted_twice_reattaches_each_time() {
@@ -610,8 +636,10 @@ run_suite() {
   run "a PR event wakes the watch" test_event_wakes_the_watch
   run "the account limit frees merged PRs' subscriptions" test_limit_frees_merged_subscriptions_and_attaches
   run "the account limit with nothing to free falls back" test_limit_with_nothing_to_free_falls_back
-  run "API throttling starts no subscription cleanup" test_api_throttling_starts_no_cleanup
-  run "a throttled cleanup stops at the first error" test_throttled_cleanup_stops_at_the_first_error
+  run "API throttling ends the watch" test_api_throttling_ends_the_watch
+  run "a throttled cleanup ends the watch" test_throttled_cleanup_ends_the_watch
+  run "a failed delete on exit keeps the result and removes files" test_failed_delete_on_exit_keeps_result_and_removes_files
+  run "a subscription deleted before each attach is replaced" test_subscription_deleted_before_the_replacement_attaches
   run "a subscription other watches delete is replaced each time" test_shared_subscription_deleted_twice_reattaches_each_time
   run "a failed watch deletes its subscription" test_failed_watch_deletes_its_subscription
   run "a quiet PR is re-read at the interval" test_quiet_pr_is_reread_at_the_interval
