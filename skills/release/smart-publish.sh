@@ -460,11 +460,11 @@ main() {
       # to its original SHA. Preserve explicit minor/major version intent.
       local reservations tags
       reservations="$(git log --first-parent --author='^github-actions\[bot\] <github-actions\[bot\]@users\.noreply\.github\.com>$' --format=%s HEAD)"
-      tags="$(git ls-remote --refs --tags origin 'v*')"
+      tags="$(git tag --list 'v*')"
       reg="$({
         printf '%s\n' "${PREPARE_TESSL_BASELINE?capture the existing Tessl release before preparing a dual release}"
         awk -v name="$name" 'NF == 4 && $1 == "Bump" && $2 == name && $3 == "to" {print $4}' <<< "$reservations"
-        awk '$2 ~ /^refs\/tags\/v/ {print substr($2, 12)}' <<< "$tags"
+        sed 's/^v//' <<< "$tags"
       } | awk '/^[0-9]+\.[0-9]+\.[0-9]+$/' | sort -V | tail -n 1)"
     else
       reg_json="$(bash "${_sp_dir}/registry-version.sh" "$workspace" "$plugin_slug")" || rc_reg=$?

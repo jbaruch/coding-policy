@@ -25,7 +25,8 @@ description: |
   Requirements (consumer must arrange):
     - `tessl` CLI set up and authenticated earlier in the job
       (`tesslio/setup-tessl@v2`).
-    - For prepare mode, pass the captured Tessl version in PREPARE_TESSL_BASELINE
+    - For prepare mode, check out full history and tags (fetch-depth: 0).
+      Pass the captured Tessl version in PREPARE_TESSL_BASELINE
       (empty for a confirmed first release). Preparation commits the version and
       changelog so both registry jobs can use the same source-commit.
     - `jq` on PATH (preinstalled on GitHub-hosted runners) to parse the script's
