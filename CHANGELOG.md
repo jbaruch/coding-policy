@@ -1,3 +1,7 @@
+## 0.10.150 — 2026-12-30
+
+- fix(ci): authenticate ACR installs with the job token (#1025)
+
 ## 0.10.149 — 2026-12-30
 
 - ci(review): Remove the unused fleet lint status (#1024)
