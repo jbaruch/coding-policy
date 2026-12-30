@@ -13,6 +13,9 @@
 # Snapshots follow `gh event listen` PR events, not a timer. INTERVAL_SEC is the
 # longest quiet gap between snapshots: it covers a lost event, and is the whole
 # wait when the listener cannot attach (gh too old, no free subscription).
+# GitHub keeps an event subscription for 24 hours and caps them per account, so
+# the watch deletes its own on exit. At the cap it first deletes this script's
+# subscriptions for merged or closed pull requests.
 
 set -euo pipefail
 
@@ -57,27 +60,68 @@ fetch_snapshot() {
 
 LISTENER_PID=""
 LISTENER_DIR=""
+SUBSCRIPTION=""
 EVENTS_SEEN=0
+EVENT_TYPES="com.github.pull_request.check_suite.status.changed.v1,com.github.pull_request.head.changed.v1,com.github.pull_request.merge_conflict.v1,com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1"
+
+# The caller reports a failure from the diagnostic left in the status file.
+subscribe() {
+  SUBSCRIPTION=$(gh event subscription create --resource "$1" --event "$EVENT_TYPES" 2>"$LISTENER_DIR/status")
+}
+
+# Another watch of the same pull request shares the subscription and may have
+# deleted it first; not found is the wanted end state.
+delete_subscription() {
+  local err
+  if ! err=$(gh event subscription delete "$1" 2>&1 >/dev/null) && [[ "$err" != *"was not found"* ]]; then
+    echo "warning: could not delete event subscription $1; it holds one of the account's places for up to 24 hours, free it with 'gh event subscription delete $1': ${err}" >&2
+  fi
+}
+
+# Free places held by watches that ended without cleaning up.
+delete_finished_subscriptions() {
+  local subs query states ids id
+  subs=$(gh event subscription list --limit 1000 --json id,resourceUrl,eventTypes \
+    | jq -c --arg types "$EVENT_TYPES" 'map(select((.eventTypes | sort | join(",")) == $types))') || return 1
+  [[ "$subs" != "[]" ]] || return 0
+  query=$(jq -r '[.[].resourceUrl] | unique | "query {" + (to_entries
+    | map("p\(.key): resource(url: \(.value | @json)) { ... on PullRequest { url state } }") | join(" ")) + "}"' <<<"$subs") || return 1
+  states=$(gh api graphql -f query="$query") || return 1
+  ids=$(jq -r --argjson subs "$subs" '[.data[] | select(.state == "MERGED" or .state == "CLOSED") | .url] as $done
+    | $subs[] | select(.resourceUrl | IN($done[])) | .id' <<<"$states") || return 1
+  while IFS= read -r id; do
+    [[ -z "$id" ]] || delete_subscription "$id"
+  done <<<"$ids"
+}
 
 stop_listener() {
   if [[ -n "$LISTENER_PID" ]] && kill -0 "$LISTENER_PID" 2>/dev/null; then
     kill "$LISTENER_PID" 2>/dev/null || echo "warning: could not stop the gh event listener (pid ${LISTENER_PID}); it exits at its own timeout" >&2
   fi
+  [[ -z "$SUBSCRIPTION" ]] || delete_subscription "$SUBSCRIPTION"
   if [[ -n "$LISTENER_DIR" ]] && ! rm -rf "$LISTENER_DIR"; then
     echo "warning: could not remove ${LISTENER_DIR}; delete it by hand" >&2
   fi
   return 0
 }
 
+at_subscription_limit() {
+  [[ "$(cat "$LISTENER_DIR/status")" == *"imit exceeded"* ]]
+}
+
 # Say once that events stopped, and why; the interval re-read carries on.
 report_listener_failure() {
-  echo "warning: gh event listen $1; reading the PR every ${INTERVAL_SEC}s instead — run 'gh event listen --help' (needs gh 2.107 or newer) to check it: $(cat "$LISTENER_DIR/status")" >&2
-  kill -0 "$LISTENER_PID" 2>/dev/null || LISTENER_PID=""
+  local advice="run 'gh event listen --help' (needs gh 2.107 or newer) to check it"
+  if at_subscription_limit; then
+    advice="the account is at its event subscription limit, see 'gh event subscription list --limit 1000' and delete those no longer needed"
+  fi
+  echo "warning: gh event listen $1; reading the PR every ${INTERVAL_SEC}s instead — ${advice}: $(cat "$LISTENER_DIR/status")" >&2
+  [[ -z "$LISTENER_PID" ]] || kill -0 "$LISTENER_PID" 2>/dev/null || LISTENER_PID=""
 }
 
 # Attach before the first snapshot: earlier events are never replayed.
 start_listener() {
-  local owner="$1" repo="$2" pr="$3" tries
+  local url="https://github.com/$1/$2/pull/$3" tries
   if ! LISTENER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/watch-pr-reviews.XXXXXX")"; then
     echo "error: mktemp -d failed; check TMPDIR and re-run" >&2
     exit 2
@@ -86,13 +130,18 @@ start_listener() {
   # The background shell may not have opened these before the first read.
   : > "$LISTENER_DIR/events"
   : > "$LISTENER_DIR/status"
-  gh event listen --follow --timeout "$(( BUDGET_SEC + 60 ))s" \
-    --resource "https://github.com/${owner}/${repo}/pull/${pr}" \
-    --event com.github.pull_request.check_suite.status.changed.v1 \
-    --event com.github.pull_request.review.submitted.v1 \
-    --event com.github.pull_request.head.changed.v1 \
-    --event com.github.pull_request.state.changed.v1 \
-    --event com.github.pull_request.merge_conflict.v1 \
+  if ! subscribe "$url"; then
+    if at_subscription_limit; then
+      delete_finished_subscriptions \
+        || echo "warning: could not clear event subscriptions of finished pull requests; the error above names the failed gh or jq call" >&2
+      subscribe "$url" || true  # Reported just below when still refused.
+    fi
+    if [[ -z "$SUBSCRIPTION" ]]; then
+      report_listener_failure "did not attach"
+      return 0
+    fi
+  fi
+  gh event listen --follow --timeout "$(( BUDGET_SEC + 60 ))s" --subscription "$SUBSCRIPTION" \
     >"$LISTENER_DIR/events" 2>"$LISTENER_DIR/status" &
   LISTENER_PID=$!
   for (( tries = 0; tries < 30; tries++ )); do

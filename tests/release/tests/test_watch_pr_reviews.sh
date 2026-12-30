@@ -25,6 +25,8 @@
 #  14. A PR event wakes the watch; without one it re-reads at the interval.
 #  15. A listener that cannot attach warns and leaves the interval re-read.
 #      One that stops after attaching warns once and does the same.
+#      The watch deletes its own subscription. At the account limit it deletes
+#      this script's subscriptions of finished PRs, then tries once more.
 #  16. UNKNOWN mergeability, which sends no event, is re-read early.
 #
 # Approach mirrors test_resolve_publish_run.sh: source the script (the main()
@@ -111,7 +113,8 @@ fetch_snapshot() {
 # the background `gh` stub has reported, so the attach loop never outruns it.
 SYNCED=0
 sleep() {
-  if [[ "$SYNCED" == 1 ]]; then
+  # A refused subscription starts no listener, so there is nothing to wait for.
+  if [[ "$SYNCED" == 1 || -z "$LISTENER_PID" ]]; then
     # A dropped listener is gone before the next check, not at some later one.
     if [[ "$MOCK_EVENTS" == drop && -n "$LISTENER_PID" ]]; then
       local rc=0
@@ -124,16 +127,36 @@ sleep() {
   read -r _ < "$TMPDIR_TEST/reported"
 }
 
-# Override `gh event listen`. MOCK_EVENTS: 0 no event, 1 one event already on
-# stdout when it reports attached, refuse to attach, or drop after attaching.
-# Otherwise it blocks on a FIFO until the watcher stops it.
+# Override `gh`. MOCK_EVENTS: 0 no event, 1 one event already on stdout when it
+# reports attached, refuse to subscribe, drop after attaching, or limit: refuse
+# until a subscription is deleted. Otherwise the listener blocks on a FIFO until
+# the watcher stops it. Deleted ids are recorded in order.
 gh() {
-  [[ "$1 $2" == "event listen" ]] || { echo "mock gh: unexpected call: $*" >&2; return 2; }
-  if [[ "$MOCK_EVENTS" == refuse ]]; then
-    echo "mock: no free subscription" >&2
-    echo go > "$TMPDIR_TEST/reported"
-    return 1
-  fi
+  case "$1 $2 ${3:-}" in
+    "event subscription create")
+      case "$MOCK_EVENTS" in
+        refuse) echo "mock: events unavailable" >&2; return 1 ;;
+        limit) [[ -s "$TMPDIR_TEST/deleted" ]] || { echo "HTTP 422: Subscription limit exceeded" >&2; return 1; } ;;
+      esac
+      echo sub_own; return 0 ;;
+    "event subscription delete") echo "$4" >> "$TMPDIR_TEST/deleted"; return 0 ;;
+    "event subscription list")
+      jq -cn --arg types "$EVENT_TYPES" --argjson finished "$MOCK_FINISHED" '
+        ($types | split(",")) as $t
+        | [{id: "sub_open", resourceUrl: "https://github.com/o/r/pull/1", eventTypes: $t},
+           {id: "sub_other_events", resourceUrl: "https://github.com/o/r/pull/2", eventTypes: $t[:1]}]
+          + (if $finished then [{id: "sub_merged", resourceUrl: "https://github.com/o/r/pull/2", eventTypes: ($t | reverse)},
+                                {id: "sub_closed", resourceUrl: "https://github.com/o/r/pull/3", eventTypes: $t}] else [] end)'
+      return 0 ;;
+    "api graphql -f")
+      jq -cn '{data: {p0: {url: "https://github.com/o/r/pull/1", state: "OPEN"},
+                      p1: {url: "https://github.com/o/r/pull/2", state: "MERGED"},
+                      p2: {url: "https://github.com/o/r/pull/3", state: "CLOSED"}}}'
+      return 0 ;;
+    "event listen "*) ;;
+    *) echo "mock gh: unexpected call: $*" >&2; return 2 ;;
+  esac
+  [[ "$*" == *"--subscription sub_own"* ]] || { echo "mock gh: listened without the watch's subscription: $*" >&2; return 2; }
   [[ "$MOCK_EVENTS" != 1 ]] || echo '{"type":"event"}'
   echo "Listening for events." >&2
   echo go > "$TMPDIR_TEST/reported"
@@ -145,13 +168,14 @@ gh() {
 }
 
 reset_mocks() {
-  : > "$MOCK_CALLS_FILE"; : > "$MOCK_QUEUE_FILE"
+  : > "$MOCK_CALLS_FILE"; : > "$MOCK_QUEUE_FILE"; : > "$TMPDIR_TEST/deleted"
   # Fresh FIFOs, so a stopped listener of an earlier test can never answer.
   rm -f "$TMPDIR_TEST/reported" "$TMPDIR_TEST/block"
   mkfifo "$TMPDIR_TEST/reported" "$TMPDIR_TEST/block" || { echo "fatal: mkfifo failed" >&2; exit 2; }
   INTERVAL_SEC=1
   BUDGET_SEC=3
   MOCK_EVENTS=0
+  MOCK_FINISHED=true
 }
 
 queue() { for s in "$@"; do echo "$s" >> "$MOCK_QUEUE_FILE"; done; }
@@ -412,10 +436,12 @@ test_non_json() {
 }
 
 # Runs a pending snapshot followed by a ready one at production-sized knobs and
-# sets OUT, ERR, ELAPSED. Args: events, interval, first snapshot's mergeability.
+# sets OUT, ERR, ELAPSED. Args: events, interval, first snapshot's mergeability,
+# whether finished PRs hold subscriptions (default true).
 deferred_run() {
   reset_mocks
   MOCK_EVENTS="$1"
+  MOCK_FINISHED="${4:-true}"
   # shellcheck disable=SC2034  # read by the sourced watch-pr-reviews.sh
   INTERVAL_SEC="$2"
   # shellcheck disable=SC2034  # read by the sourced watch-pr-reviews.sh
@@ -436,7 +462,30 @@ deferred_run() {
 test_event_wakes_the_watch() {
   deferred_run 1 300 MERGEABLE || return 1
   assert_eq "elapsed" "1" "$ELAPSED" || return 1
+  assert_eq "deleted subscriptions" "sub_own" "$(cat "$TMPDIR_TEST/deleted")" || return 1
   assert_eq "stderr" "" "$ERR"
+}
+
+test_limit_frees_finished_subscriptions_and_attaches() {
+  deferred_run limit 300 MERGEABLE || return 1
+  assert_eq "deleted subscriptions" "sub_merged sub_closed sub_own" "$(paste -sd ' ' "$TMPDIR_TEST/deleted")" || return 1
+  assert_eq "stderr" "" "$ERR"
+}
+
+test_limit_with_nothing_to_free_falls_back() {
+  deferred_run limit 300 MERGEABLE false || return 1
+  assert_eq "elapsed" "300" "$ELAPSED" || return 1
+  assert_eq "deleted subscriptions" "" "$(cat "$TMPDIR_TEST/deleted")" || return 1
+  [[ "$ERR" == *"at its event subscription limit"*"Subscription limit exceeded"* ]] || { echo "    FAIL: missing limit warning, got: ${ERR}" >&2; return 1; }
+}
+
+test_failed_watch_deletes_its_subscription() {
+  reset_mocks
+  queue "POLLFAIL"
+  local rc=0
+  (main jbaruch coding-policy 42) >/dev/null 2>&1 || rc=$?
+  assert_eq "exit code" "2" "$rc" || return 1
+  assert_eq "deleted subscriptions" "sub_own" "$(cat "$TMPDIR_TEST/deleted")"
 }
 
 test_quiet_pr_is_reread_at_the_interval() {
@@ -447,7 +496,7 @@ test_quiet_pr_is_reread_at_the_interval() {
 test_refused_listener_falls_back_to_the_interval() {
   deferred_run refuse 300 MERGEABLE || return 1
   assert_eq "elapsed" "300" "$ELAPSED" || return 1
-  [[ "$ERR" == *"did not attach"*"no free subscription"* ]] || { echo "    FAIL: missing listener warning, got: ${ERR}" >&2; return 1; }
+  [[ "$ERR" == *"did not attach"*"events unavailable"* ]] || { echo "    FAIL: missing listener warning, got: ${ERR}" >&2; return 1; }
 }
 
 test_dropped_listener_warns_once() {
@@ -486,6 +535,9 @@ run_suite() {
   run "poll-pr-reviews.sh failure exits 2" test_poll_failure
   run "non-JSON snapshot exits 2" test_non_json
   run "a PR event wakes the watch" test_event_wakes_the_watch
+  run "the account limit frees finished PRs' subscriptions" test_limit_frees_finished_subscriptions_and_attaches
+  run "the account limit with nothing to free falls back" test_limit_with_nothing_to_free_falls_back
+  run "a failed watch deletes its subscription" test_failed_watch_deletes_its_subscription
   run "a quiet PR is re-read at the interval" test_quiet_pr_is_reread_at_the_interval
   run "a refused listener warns and re-reads at the interval" test_refused_listener_falls_back_to_the_interval
   run "a dropped listener warns once and re-reads at the interval" test_dropped_listener_warns_once
