@@ -117,8 +117,11 @@ import sys
 bin_dir = Path(__file__).parent
 assert not {"GITHUB_TOKEN", "TESSL_TOKEN", "CODEX_HOME", "CODEX_AUTH_JSON"} & os.environ.keys()
 cmd, *args = sys.argv[1:]
-# Only release resolution gets the job token.
-assert (os.environ.get("GH_TOKEN") == "tok") == (cmd == "install")
+# Only the mandatory policy install gets the job token.
+if cmd == "install" and args[0].startswith("github:jbaruch/coding-policy@"):
+    assert os.environ["GH_TOKEN"] == "tok"
+else:
+    assert "GH_TOKEN" not in os.environ
 project = Path(args[args.index("--project") + 1])
 assert project.is_absolute() and not (project / ".git").exists()
 assert Path(os.environ["HOME"]).is_relative_to(Path(os.environ["TMPDIR"]))
@@ -137,6 +140,8 @@ if cmd == "install":
         print("installer-output-sentinel", file=sys.stderr)
         sys.exit(int(refused.read_text()))
     if source.endswith("/failed"):
+        message = "HTTP 404 ghs_testCredential " + "x" * 400 + "truncation-sentinel"
+        print(json.dumps({"error": {"message": message}}), file=sys.stderr)
         sys.exit(3)
     if source.endswith("/missing"):
         print('{"ok":true,"result":{"dependencies":[]}}')
@@ -591,11 +596,11 @@ JSON
         grep -qF "\"status\": \"$mode\"" "$CODEXH/prompt" &&
         jq -e --arg head "$head" '.commit_id == $head and .event == "APPROVE" and
           (.body | contains("ACR authority unavailable for third-party/missing") and
-          contains("ACR authority unavailable for third-party/failed") and contains("conflicting base declarations")
+          contains("ACR authority unavailable for third-party/failed; check the base request and public package availability (acr: HTTP 404 [redacted]") and contains("conflicting base declarations")
           and contains("ACR authority unavailable for third-party/empty; the realization supplied no rules or skill contracts. Check that the provider version selected in the base agents.yaml supplies Codex rules or skills, then rerun the review.")
           and contains("canonical GitHub source") and contains("third-party/override") and contains("third-party/floating")
           and contains("jbaruch/held"))' "$CODEXH/posted.jsonl" >/dev/null &&
-        ! grep -qE 'local-source-sentinel|head-only|validator-output-sentinel|bad-config-sentinel|bad-lock-sentinel' \
+        ! grep -qE 'ghs_testCredential|truncation-sentinel|local-source-sentinel|head-only|validator-output-sentinel|bad-config-sentinel|bad-lock-sentinel' \
           "$CODEXH/prompt" "$CODEXH/stderr" "$CODEXH/posted.jsonl"; then
       ok "$mode exact-head validation and mixed base-selected providers preserve the original verdict"
     else bad "$mode ACR validation, isolation, selection or posting failed (rc=$RC)"; fi

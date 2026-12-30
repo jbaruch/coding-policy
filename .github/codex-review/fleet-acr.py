@@ -37,7 +37,7 @@ def output(command, cwd, env, stdin=subprocess.DEVNULL):
         try:
             body = json.load(stream)
         except (ValueError, RecursionError) as exc:
-            raise Unavailable("check the native tool, package availability and runner connectivity") from exc
+            raise Unavailable(f"native tool exited {proc.returncode} without a readable JSON result") from exc
     if not isinstance(body, dict):
         raise Unavailable("the tool returned an unexpected evidence shape")
     return proc.returncode, body
@@ -61,18 +61,18 @@ def materialize(root, env, name, requested):
     project.mkdir(parents=True)
     source = "github:" + name
     # Anonymous release resolution is limited to 60 requests an hour per shared
-    # runner IP. Give only the install the job's token, which acr reads from GH_TOKEN.
+    # runner IP. Only the mandatory policy repository is known to be in the installation.
     token = os.environ.get("GH_TOKEN", "")
     rc, body = output(["acr", "install", f"{source}@{requested}", "--agent", "codex", "--freshness", "none",
                        "--non-interactive", "--project", str(project), "--json"], project,
-                      {**env, "GH_TOKEN": token} if token else env)
+                      {**env, "GH_TOKEN": token} if token and name == POLICY else env)
     match rc, body:
         case 0, {"ok": True, "result": {"dependencies": [dict() as lock]}}:
             version, commit = lock.get("packageVersion"), lock.get("commit")
         case _:
-            detail = native_error(body, token)
+            detail = native_error(body, token) or f"exit {rc}, expected an installation result with one dependency"
             raise Unavailable("check the base request and public package availability"
-                              + (f" (acr: {detail})" if detail else ""))
+                              + f" (acr: {detail})")
     if (lock.get("source") != source or lock.get("requested") != requested
             or not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit)
             or not isinstance(version, str) or not re.fullmatch(r"[0-9A-Za-z.+-]{1,128}", version)):
