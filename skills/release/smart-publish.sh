@@ -394,7 +394,7 @@ main() {
     exit 2
   fi
   if [[ "$stamp_changelog" == "true" && ( "$mode" == "as-is" || "$ref_type" != "branch" ) ]]; then
-    echo 'error: combined CHANGELOG stamp requires auto-bump on a branch ref; use the standalone stamp action otherwise.' >&2
+    echo 'error: combined CHANGELOG stamp requires auto-bump on a branch or prepare on main; use the standalone stamp action otherwise.' >&2
     exit 2
   fi
 

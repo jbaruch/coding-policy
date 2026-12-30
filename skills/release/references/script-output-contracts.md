@@ -72,7 +72,7 @@ link/substitution refusal coverage lives in `jbaruch/nanoclaw-admin`
 
 Applies to `skills/release/registry-baseline.sh` and
 `skills/release/confirm-tessl-landed.sh` when the wrapper's whole output is the
-observed version or verified `unpublished` baseline.
+version or verified `unpublished` baseline its caller passes to the next gate command.
 
 Preconditions (all required):
 

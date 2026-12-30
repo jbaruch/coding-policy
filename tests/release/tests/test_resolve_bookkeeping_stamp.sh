@@ -167,7 +167,8 @@ for scenario in as_is_acr_retry fleet_upload reconciled_upload ambiguous_upload 
         push_main
         # The old instructions used the registry-advance gate's stdout for the tag.
         # Both releases exist and the completed retry is green, but latest is N+1.
-        latest=$(bash "${SCRIPT%/*}/confirm-tessl-landed.sh" sample plugin 0.1.0 "$RUN")
+        registry=$(bash "${SCRIPT%/*}/verify-publish-landed.sh" sample plugin 0.1.0 "$RUN")
+        latest=$(jq -er 'select(.ok == true) | .current' <<< "$registry")
         [[ "$latest" == 0.1.2 && "$(git rev-list -1 "v$latest")" != "$SOURCE" ]]
         args=(sample/plugin release.yaml 'Tessl upload' 'Ship plugin')
         case "$scenario" in
