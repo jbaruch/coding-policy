@@ -164,7 +164,8 @@ for scenario in independent independent_legacy_manifest independent_missing_mani
           echo '{"version":"0.1.2"}' > "$manifest"
           git -c user.name=fixture -c user.email=fixture@example.invalid commit --quiet -am later
           push_main
-          result=$(bash "$SCRIPT" "$OWNER" "$REPO" "$SOURCE" "$RUN")
+          mkdir operator
+          result=$(cd operator && bash "$SCRIPT" "$OWNER" "$REPO" "$SOURCE" "$RUN")
           jq -e --arg stamp "$STAMP" '. == {outcome:"pushed",source_commit:$stamp,version:"0.1.1"}' <<< "$result" >/dev/null
         fi
         ;;

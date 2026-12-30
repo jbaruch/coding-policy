@@ -95,7 +95,8 @@
 #       reconciled exit and is 0 on that path. The publish command's own output and
 #       all diagnostics go to stderr (so the CI log still shows the publish),
 #       keeping stdout a clean JSON line.
-# Exit: 0 when the artifact is on the registry — a clean publish, OR a non-zero
+# Exit: In prepare mode, 0 confirms the release bookkeeping before any upload.
+#       In upload modes, 0 when the artifact is on the registry — a clean publish, OR a non-zero
 #       publish exit whose exact version the registry confirms landed (the
 #       landed-after-error path above); the publish command's real exit code
 #       when nothing landed or the check was indeterminate; 1 when the publish

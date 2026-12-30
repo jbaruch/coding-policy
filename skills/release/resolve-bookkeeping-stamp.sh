@@ -213,7 +213,7 @@ main() {
   if [[ "$job_name" == release-checks ]]; then
     # Match smart-publish's manifest precedence, at the verified release commit.
     local manifest version
-    manifest=$(git --no-replace-objects ls-tree --name-only "$commit" -- .tessl-plugin/plugin.json tile.json) ||
+    manifest=$(git --no-replace-objects ls-tree --full-tree --name-only "$commit" -- .tessl-plugin/plugin.json tile.json) ||
       fail "cannot inspect manifests at $commit; restore the fetched release commit and retry"
     manifest=${manifest%%$'\n'*}
     if [[ -z "$manifest" ]] || ! version=$(git --no-replace-objects show "$commit:$manifest" | jq -er '.version | strings'); then
