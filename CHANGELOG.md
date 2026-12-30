@@ -1,3 +1,7 @@
+## 0.10.146 — 2026-12-30
+
+- ci(release): publish ACR and Tessl from the same prepared commit (#1021)
+
 ## 0.10.145 — 2026-12-30
 
 - fix(release): delete the PR watcher's event subscription when it ends (#1022)
