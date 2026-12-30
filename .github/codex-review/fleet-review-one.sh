@@ -15,6 +15,8 @@
 # Env:
 #   GH_TOKEN     Reviewer App installation token for private PR reads and review posting
 #   GITHUB_TOKEN Read-only job token for ACR provider installs (Contents: read)
+#   ACR_METADATA_DECODER  absolute path to the decoder built from .github/codex-review/acr-metadata
+#                (.github/actions/setup-acr-metadata builds it and sets this in CI)
 #   REVIEWER_LOGIN  the App's bot login that posts, e.g. "coding-policy-fleet-reviewer[bot]"
 #                (prior-feedback.py reads its reviews; post-review.sh skips a head it already reviewed)
 #   CENTRAL_DIR  path to this coding-policy checkout (holds .github/codex-review/*)
