@@ -25,6 +25,12 @@ rmwarn() { rm -rf "$@" || echo "test_fleet_review_one: warning: could not remove
 # below refuses any other login.
 export REVIEWER_LOGIN="coding-policy-fleet-reviewer[bot]"
 
+assert_no_match() {
+  local status=0
+  grep -E "$@" >/dev/null || status=$?
+  [[ "$status" -eq 1 ]]
+}
+
 commit_fixture() {
   "$REAL_GIT" -C "$1" add -A &&
     "$REAL_GIT" -C "$1" -c user.name=Fixture -c user.email=fixture@example.invalid commit -qm Fixture --allow-empty
@@ -115,8 +121,13 @@ import subprocess
 import sys
 
 bin_dir = Path(__file__).parent
-assert not {"GH_TOKEN", "GITHUB_TOKEN", "TESSL_TOKEN", "CODEX_HOME", "CODEX_AUTH_JSON"} & os.environ.keys()
+assert not {"GITHUB_TOKEN", "TESSL_TOKEN", "CODEX_HOME", "CODEX_AUTH_JSON"} & os.environ.keys()
 cmd, *args = sys.argv[1:]
+# Only the mandatory policy install gets the job token.
+if cmd == "install" and args[0].startswith("github:jbaruch/coding-policy@"):
+    assert os.environ["GH_TOKEN"] == "tok"
+else:
+    assert "GH_TOKEN" not in os.environ
 project = Path(args[args.index("--project") + 1])
 assert project.is_absolute() and not (project / ".git").exists()
 assert Path(os.environ["HOME"]).is_relative_to(Path(os.environ["TMPDIR"]))
@@ -128,9 +139,15 @@ if cmd == "install":
         print(spec, file=log)
     refused = bin_dir / "refusal"
     if refused.exists() and source.endswith("coding-policy"):
+        if refused.read_text().startswith("json"):
+            message = "API rate limit exceeded for 1.2.3.4 bearer tok ghs_abc123\n"
+            print(json.dumps({"ok": False, "command": cmd, "error": {"code": "dependency_operation_failed", "message": message}}), file=sys.stderr)
+            sys.exit(1)
         print("installer-output-sentinel", file=sys.stderr)
         sys.exit(int(refused.read_text()))
     if source.endswith("/failed"):
+        message = "HTTP 404 ghs_testCredential " + "x" * 400 + "truncation-sentinel"
+        print(json.dumps({"error": {"message": message}}), file=sys.stderr)
         sys.exit(3)
     if source.endswith("/missing"):
         print('{"ok":true,"result":{"dependencies":[]}}')
@@ -588,11 +605,11 @@ JSON
         grep -qF "\"status\": \"$mode\"" "$CODEXH/prompt" &&
         jq -e --arg head "$head" '.commit_id == $head and .event == "APPROVE" and
           (.body | contains("ACR authority unavailable for third-party/missing") and
-          contains("ACR authority unavailable for third-party/failed") and contains("conflicting base declarations")
+          contains("ACR authority unavailable for third-party/failed; check the base request and public package availability (acr: HTTP 404 [redacted]") and contains("conflicting base declarations")
           and contains("ACR authority unavailable for third-party/empty; the realization supplied no rules or skill contracts. Check that the provider version selected in the base agents.yaml supplies Codex rules or skills, then rerun the review.")
           and contains("canonical GitHub source") and contains("third-party/override") and contains("third-party/floating")
           and contains("jbaruch/held"))' "$CODEXH/posted.jsonl" >/dev/null &&
-        ! grep -qE 'local-source-sentinel|head-only|validator-output-sentinel|bad-config-sentinel|bad-lock-sentinel' \
+        assert_no_match 'ghs_testCredential|truncation-sentinel|local-source-sentinel|head-only|validator-output-sentinel|bad-config-sentinel|bad-lock-sentinel' \
           "$CODEXH/prompt" "$CODEXH/stderr" "$CODEXH/posted.jsonl"; then
       ok "$mode exact-head validation and mixed base-selected providers preserve the original verdict"
     else bad "$mode ACR validation, isolation, selection or posting failed (rc=$RC)"; fi
@@ -862,12 +879,20 @@ t_install_refusal_and_posting() {
     echo "$mode" > "$BIN/refusal" || exit 2
     review_fixture main
     if [[ "$RC" -ne 0 && ! -e "$CODEXH/prompt" && ! -e "$CODEXH/posted.jsonl" ]] &&
-        grep -qF 'did not install mandatory jbaruch/coding-policy' "$CODEXH/stderr"; then
+        grep -qF 'did not install mandatory jbaruch/coding-policy' "$CODEXH/stderr" &&
+        grep -qF "native tool exited $mode without a readable JSON result; check the pinned tool" "$CODEXH/stderr"; then
       ok "mandatory policy refusal with ACR exit $mode stops before review"
     else
       bad "mandatory policy refusal with ACR exit $mode must stop (rc=$RC)"
     fi
   done
+  echo json > "$BIN/refusal" || exit 2
+  review_fixture main
+  if [[ "$RC" -ne 0 && ! -e "$CODEXH/prompt" ]] &&
+      grep -qF 'acr: API rate limit exceeded for 1.2.3.4 bearer [redacted] [redacted]' "$CODEXH/stderr" &&
+      assert_no_match 'tok( |$)|ghs_abc123' "$CODEXH/stderr"; then
+    ok "mandatory policy refusal reports acr's redacted error"
+  else bad "acr's structured error must reach the failure message, redacted (rc=$RC)"; fi
   rm "$BIN/refusal" && touch "$BIN/missing-rules" || exit 2
   review_fixture main
   if [[ "$RC" -ne 0 && ! -e "$CODEXH/prompt" && ! -e "$CODEXH/posted.jsonl" ]] &&

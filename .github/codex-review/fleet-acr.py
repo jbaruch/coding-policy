@@ -23,7 +23,7 @@ class Unavailable(ValueError):
 
 def output(command, cwd, env, stdin=subprocess.DEVNULL):
     # A package file inventory or a diagnostic can be large. Bound the bytes
-    # decoded into the review process, and never forward the native message.
+    # decoded into the review process. Only install errors expose a redacted excerpt.
     with tempfile.TemporaryFile(dir=env["TMPDIR"]) as out, tempfile.TemporaryFile(dir=env["TMPDIR"]) as err:
         try:
             proc = subprocess.run(command, cwd=cwd, env=env, stdin=stdin,
@@ -37,23 +37,43 @@ def output(command, cwd, env, stdin=subprocess.DEVNULL):
         try:
             body = json.load(stream)
         except (ValueError, RecursionError) as exc:
-            raise Unavailable("check the native tool, package availability and runner connectivity") from exc
+            raise Unavailable(f"native tool exited {proc.returncode} without a readable JSON result; "
+                              "check the pinned tool, package availability and runner connectivity") from exc
     if not isinstance(body, dict):
         raise Unavailable("the tool returned an unexpected evidence shape")
     return proc.returncode, body
+
+
+def native_error(body, token):
+    """Return acr's own bounded, credential-free error text, or an empty string."""
+    error = body.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(message, str):
+        return ""
+    if token:
+        message = message.replace(token, "[redacted]")
+    message = re.sub(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+", "[redacted]", message)
+    message = " ".join(re.sub(r"[^\x20-\x7e]", " ", message).split())
+    return message[:300]
 
 
 def materialize(root, env, name, requested):
     project = root / "providers" / name
     project.mkdir(parents=True)
     source = "github:" + name
+    # Anonymous release resolution is limited to 60 requests an hour per shared
+    # runner IP. Only the mandatory policy repository is known to be in the installation.
+    token = os.environ.get("GH_TOKEN", "")
     rc, body = output(["acr", "install", f"{source}@{requested}", "--agent", "codex", "--freshness", "none",
-                       "--non-interactive", "--project", str(project), "--json"], project, env)
+                       "--non-interactive", "--project", str(project), "--json"], project,
+                      {**env, "GH_TOKEN": token} if token and name == POLICY else env)
     match rc, body:
         case 0, {"ok": True, "result": {"dependencies": [dict() as lock]}}:
             version, commit = lock.get("packageVersion"), lock.get("commit")
         case _:
-            raise Unavailable("check the base request and public package availability")
+            detail = native_error(body, token) or f"exit {rc}, expected an installation result with one dependency"
+            raise Unavailable("check the base request and public package availability"
+                              + f" (acr: {detail})")
     if (lock.get("source") != source or lock.get("requested") != requested
             or not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit)
             or not isinstance(version, str) or not re.fullmatch(r"[0-9A-Za-z.+-]{1,128}", version)):
