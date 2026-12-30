@@ -59,6 +59,8 @@
 #                 otherwise -> registry latest + one patch), write it into the
 #                 manifest, publish it, and commit the manifest back; as-is =
 #                 publish the manifest version verbatim, no bump, no commit-back.
+#                 prepare = reserve and commit the dual release before either publisher
+#                 using PREPARE_TESSL_BASELINE from the successful baseline check.
 #   <plugin-path> directory to publish (usually '.'); the manifest is
 #                 auto-detected under it (.tessl-plugin/plugin.json, then
 #                 tile.json).
@@ -371,8 +373,8 @@ main() {
   local stamp_changelog="${6:-false}" sync_acr_manifest="${7-true}"
 
   case "$mode" in
-    auto-bump|as-is) ;;
-    *) echo "error: mode must be 'auto-bump' or 'as-is', got '${mode}'" >&2; exit 2 ;;
+    auto-bump|as-is|prepare) ;;
+    *) echo "error: mode must be 'auto-bump', 'prepare' or 'as-is', got '${mode}'" >&2; exit 2 ;;
   esac
   case "$skip_evals" in
     true|false) ;;
@@ -386,7 +388,11 @@ main() {
     true|false) ;;
     *) echo "error: sync-acr-manifest must be 'true' or 'false', got '${sync_acr_manifest}'" >&2; exit 2 ;;
   esac
-  if [[ "$stamp_changelog" == "true" && ( "$mode" != "auto-bump" || "$ref_type" != "branch" ) ]]; then
+  if [[ "$mode" == "prepare" && ( "$ref_type" != "branch" || "$ref_name" != "main" || ! -f "$path/agent-plugin.yaml" || "$sync_acr_manifest" != "true" ) ]]; then
+    echo 'error: prepare requires main and both synchronized release manifests.' >&2
+    exit 2
+  fi
+  if [[ "$stamp_changelog" == "true" && ( "$mode" == "as-is" || "$ref_type" != "branch" ) ]]; then
     echo 'error: combined CHANGELOG stamp requires auto-bump on a branch ref; use the standalone stamp action otherwise.' >&2
     exit 2
   fi
@@ -447,24 +453,37 @@ main() {
   # Bash 3.2 with nounset needs a guarded expansion when there are no extra paths.
   local -a bookkeeping=()
   local first_publish=false
-  if [[ "$mode" == "auto-bump" ]]; then
+  if [[ "$mode" != "as-is" ]]; then
     local reg_json reg="" rc_reg=0
-    reg_json="$(bash "${_sp_dir}/registry-version.sh" "$workspace" "$plugin_slug")" || rc_reg=$?
-    if [[ $rc_reg -ne 0 ]]; then
-      echo "error: could not read the registry latest for '${name}' (registry-version.sh exit ${rc_reg}) — a pre-publish auth/network failure; nothing was published. Fix the cause and re-run." >&2
-      emit_json failure 1 "" false false false "" 0
-      exit 1
+    if [[ "$mode" == "prepare" ]]; then
+      # Every prepared version, even one whose publishers both failed, belongs
+      # to its original SHA. Preserve explicit minor/major version intent.
+      local reservations tags
+      reservations="$(git log --first-parent --author='^github-actions\[bot\] <github-actions\[bot\]@users\.noreply\.github\.com>$' --format=%s HEAD)"
+      tags="$(git ls-remote --refs --tags origin 'v*')"
+      reg="$({
+        printf '%s\n' "${PREPARE_TESSL_BASELINE?capture the existing Tessl release before preparing a dual release}"
+        awk -v name="$name" 'NF == 4 && $1 == "Bump" && $2 == name && $3 == "to" {print $4}' <<< "$reservations"
+        awk '$2 ~ /^refs\/tags\/v/ {print substr($2, 12)}' <<< "$tags"
+      } | awk '/^[0-9]+\.[0-9]+\.[0-9]+$/' | sort -V | tail -n 1)"
+    else
+      reg_json="$(bash "${_sp_dir}/registry-version.sh" "$workspace" "$plugin_slug")" || rc_reg=$?
+      if [[ $rc_reg -ne 0 ]]; then
+        echo "error: could not read the registry latest for '${name}' (registry-version.sh exit ${rc_reg}) — a pre-publish auth/network failure; nothing was published. Fix the cause and re-run." >&2
+        emit_json failure 1 "" false false false "" 0
+        exit 1
+      fi
+      # registry-version.sh guarantees a well-formed {"version":...} on exit 0, so
+      # this parse should never fail; handle it explicitly anyway (fail CLOSED with
+      # a diagnosed JSON result, like the two neighbouring pre-publish failures)
+      # rather than leaning on set -e to abort with no result — a bad parse must
+      # never fall through to an empty reg and a wrong first-publish.
+      reg="$(printf '%s' "$reg_json" | python3 -c 'import json,sys;v=json.load(sys.stdin).get("version");print(v if v else "")')" || {
+        echo "error: registry-version.sh returned unparseable JSON for '${name}' (${reg_json}) — a pre-publish tool failure; nothing was published. Inspect the registry read and re-run." >&2
+        emit_json failure 1 "" false false false "" 0
+        exit 1
+      }
     fi
-    # registry-version.sh guarantees a well-formed {"version":...} on exit 0, so
-    # this parse should never fail; handle it explicitly anyway (fail CLOSED with
-    # a diagnosed JSON result, like the two neighbouring pre-publish failures)
-    # rather than leaning on set -e to abort with no result — a bad parse must
-    # never fall through to an empty reg and a wrong first-publish.
-    reg="$(printf '%s' "$reg_json" | python3 -c 'import json,sys;v=json.load(sys.stdin).get("version");print(v if v else "")')" || {
-      echo "error: registry-version.sh returned unparseable JSON for '${name}' (${reg_json}) — a pre-publish tool failure; nothing was published. Inspect the registry read and re-run." >&2
-      emit_json failure 1 "" false false false "" 0
-      exit 1
-    }
     [[ -z "$reg" ]] && first_publish=true
     local target rc_t=0
     target="$(compute_target_version "$reg" "$manifest_version")" || rc_t=$?
@@ -498,6 +517,11 @@ main() {
       fi
       bookkeeping+=("${path}/CHANGELOG.md")
     fi
+  fi
+  if [[ "$mode" == "prepare" ]]; then
+    commit_back "$manifest" "$name" "$intended_version" "$ref_name" "$ref_type" "${bookkeeping[@]}"
+    emit_json success 0 "$intended_version" false "$first_publish" false "" 0
+    return 0
   fi
   pub_args=(plugin publish)
   if [[ "$skip_evals" == "true" ]]; then

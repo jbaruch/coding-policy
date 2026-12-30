@@ -2,8 +2,9 @@
 # Usage: resolve-bookkeeping-stamp.sh <owner> <repo> <source-sha> <bound-publish-run-id>
 # Run in a Git checkout. Accepts a bound <owner>/<repo>
 # .github/workflows/publish.yml run for main (push or workflow_dispatch).
-# Recognizes two publisher layouts by job and step name:
-#   - coding-policy's own publish.yml: job `publish`,
+# Recognizes publisher layouts by job and step name:
+#   - independent publishers: job `release-checks`, step `Prepare release commit`
+#   - earlier coding-policy publish.yml: job `publish`,
 #     step `Stamp CHANGELOG and publish next patch`
 #   - a consumer calling the fleet publish-plugin.yml from job `publish`:
 #     job `publish / publish`, step `Publish`
@@ -23,7 +24,7 @@
 # Exit 2 means invalid arguments. Non-zero exits produce no JSON.
 set -euo pipefail
 
-LAYOUTS='{"publish":"Stamp CHANGELOG and publish next patch","publish / publish":"Publish"}'
+LAYOUTS='{"release-checks":"Prepare release commit","publish":"Stamp CHANGELOG and publish next patch","publish / publish":"Publish"}'
 FLEET_JOB='publish / publish'
 FLEET_CHANGELOG_STEP='Stamp CHANGELOG with the version being published'
 STEP_TIME='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'

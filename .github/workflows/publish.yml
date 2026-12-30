@@ -20,10 +20,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  release-checks:
     runs-on: ubuntu-26.04
     outputs:
-      source-commit: ${{ steps.publish_autobump.outputs.source-commit }}
+      source-commit: ${{ steps.prepare.outputs.source-commit }}
+      tessl-baseline: ${{ steps.baseline.outputs.baseline }}
     steps:
       - name: Require exact main ref
         shell: bash
@@ -37,8 +38,7 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          # Need history reachable from `github.event.before` so the
-          # changed-skills detection below can run `git diff $BEFORE..HEAD`.
+          # Resolve the published review boundary on the first-parent history.
           fetch-depth: 0
           # The stamp and version commit-back push straight to main. The main ruleset
           # requires a PR and green checks from everyone except deploy keys,
@@ -49,11 +49,6 @@ jobs:
         with:
           token: ${{ secrets.TESSL_TOKEN }}
 
-      # Capture the registry's latest version BEFORE publish so the post-
-      # publish gate can distinguish "artifact landed then a downstream step
-      # failed" (out-of-credits after `✔ Published`) from a genuine publish
-      # failure. Dogfoods the action consumers call as
-      # `uses: jbaruch/coding-policy/.github/actions/publish-landed-gate@<ref>`.
       - name: Capture registry baseline
         id: baseline
         uses: ./.github/actions/publish-landed-gate
@@ -75,11 +70,12 @@ jobs:
       - name: Run unit tests
         run: bash scripts/run-tests.sh
 
-      # Reviews only the skills whose files changed since the previous
-      # push. Action is dogfooded from this repo via the local path
+      # Reviews skills changed since the last confirmed Tessl version. Action is dogfooded from this repo via the local path
       # `./.github/actions/skill-review`; consumer repos call it as
       # `uses: jbaruch/coding-policy/.github/actions/skill-review@<ref>`.
       - name: Skill review (changed only)
+        env:
+          PUBLISHED_TESSL_VERSION: ${{ steps.baseline.outputs.baseline }}
         uses: ./.github/actions/skill-review
         with:
           threshold: '85'
@@ -91,41 +87,55 @@ jobs:
           # Credit-Outage Review Carve-Out.
           credit-outage: 'skip'
 
-      # The owned publisher stamps and commits both manifests in one guarded
-      # push, including when an exact-version read reconciles a CLI timeout.
-      - name: Stamp CHANGELOG and publish next patch
-        id: publish_autobump
+      - name: Prepare release commit
+        id: prepare
+        env:
+          PREPARE_TESSL_BASELINE: ${{ steps.baseline.outputs.baseline }}
+        uses: ./.github/actions/smart-publish
+        with:
+          mode: prepare
+          stamp-changelog: 'true'
+
+  tessl:
+    needs: release-checks
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Require prepared commit
+        env:
+          RELEASE_SHA: ${{ needs.release-checks.outputs.source-commit }}
+        run: '[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-checks.outputs.source-commit }}
+      - uses: tesslio/setup-tessl@v2
+        with:
+          token: ${{ secrets.TESSL_TOKEN }}
+      - name: Publish prepared version
+        id: publish
         continue-on-error: true
         uses: ./.github/actions/smart-publish
         with:
-          mode: auto-bump
-          stamp-changelog: 'true'
+          mode: as-is
 
-      # Fail-SAFE gate. No continue-on-error — its exit code gates the job:
-      # green only when the registry advanced (artifact landed) AND either the
-      # publish succeeded or its output carried the out-of-credits signature;
-      # red on a genuine non-landing OR non-credit failure, including a
-      # rejected bookkeeping push.
-      # Require the commit-back SHA as well: a credit exit without completed
-      # bookkeeping must not green the job and leave ACR on the merge commit.
       - name: Confirm publish landed
         uses: ./.github/actions/publish-landed-gate
         with:
           phase: confirm
-          baseline: ${{ steps.baseline.outputs.baseline }}
-          publish-outcome: ${{ steps.publish_autobump.outputs.source-commit != '' && steps.publish_autobump.outcome || 'failure' }}
-          credit-signature: ${{ steps.publish_autobump.outputs.source-commit != '' && steps.publish_autobump.outputs.credit-signature || 'false' }}
+          baseline: ${{ needs.release-checks.outputs.tessl-baseline }}
+          publish-outcome: ${{ steps.publish.outcome }}
+          credit-signature: ${{ steps.publish.outputs.landed-after-error == 'true' && steps.publish.outputs.credit-signature || 'false' }}
 
-  # A failed downstream publication can rerun alone. Keep the successful
-  # Tessl job and its original registry baseline; never republish its version
-  # just to retry ACR (`gh run rerun <run-id> --failed`).
   acr:
-    needs: publish
+    needs: release-checks
     runs-on: ubuntu-latest
     steps:
+      - name: Require prepared commit
+        env:
+          RELEASE_SHA: ${{ needs.release-checks.outputs.source-commit }}
+        run: '[[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.publish.outputs.source-commit }}
+          ref: ${{ needs.release-checks.outputs.source-commit }}
           fetch-depth: 0
       - uses: actions/checkout@v7
         with:
@@ -147,4 +157,4 @@ jobs:
         uses: ./.github/actions/publish-acr
         with:
           bin-directory: ${{ runner.temp }}
-          source-commit: ${{ needs.publish.outputs.source-commit }}
+          source-commit: ${{ needs.release-checks.outputs.source-commit }}

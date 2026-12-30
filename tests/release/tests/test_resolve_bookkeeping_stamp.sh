@@ -129,7 +129,7 @@ expect_refusal() {
   fi
 }
 
-for scenario in pushed lost_reply noop acr_retry publish_then_acr_retry unavailable_run unavailable_log wrong_run absent_job \
+for scenario in independent pushed lost_reply noop acr_retry publish_then_acr_retry unavailable_run unavailable_log wrong_run absent_job \
   ambiguous_job wrong_attempt wrong_job_source unclear_earlier_attempt two_publish_attempts skipped_stamp \
   missing_marker outside_step_window ambiguous_stamps conflicting_noop wrong_ref wrong_parent unlanded fetch_failure \
   fleet_pushed fleet_changelog_stamp fleet_other_parent own_layout_changelog_parent \
@@ -140,6 +140,13 @@ for scenario in pushed lost_reply noop acr_retry publish_then_acr_retry unavaila
     fi
     setup "$scenario"
     case "$scenario" in
+      independent)
+        edit_fixture jobs-1 '.jobs[0] |= (.name = "release-checks" | .steps[1].name = "Prepare release commit")'
+        export LOG_JOB='release-checks' LOG_STEP='Prepare release commit'
+        stamp_line "$STAMP"
+        push_main
+        expect_result pushed "$STAMP"
+        ;;
       pushed)
         log_line 'Run unit tests' 'smart-publish: manifest already at 0.1.1, nothing to commit back.'
         stamp_line "$STAMP"

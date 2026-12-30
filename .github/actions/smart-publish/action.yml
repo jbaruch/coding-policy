@@ -25,6 +25,9 @@ description: |
   Requirements (consumer must arrange):
     - `tessl` CLI set up and authenticated earlier in the job
       (`tesslio/setup-tessl@v2`).
+    - For prepare mode, pass the captured Tessl version in PREPARE_TESSL_BASELINE
+      (empty for a confirmed first release). Preparation commits the version and
+      changelog so both registry jobs can use the same source-commit.
     - `jq` on PATH (preinstalled on GitHub-hosted runners) to parse the script's
       JSON result.
     - `python3` on PATH (preinstalled) — the script emits its JSON with it.
@@ -36,7 +39,7 @@ description: |
 
 inputs:
   mode:
-    description: "'auto-bump' (publish --bump patch from the registry, commit the resolved version back) or 'as-is' (publish the manifest version verbatim, no bump, no commit-back)."
+    description: "'prepare' (commit a dual release for independent publication), 'auto-bump' (publish --bump patch from the registry, commit the resolved version back) or 'as-is' (publish the manifest version verbatim, no bump, no commit-back)."
     required: true
   path:
     description: 'Plugin directory to publish; the manifest is auto-detected under it.'
