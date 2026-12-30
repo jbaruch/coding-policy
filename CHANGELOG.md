@@ -1,3 +1,7 @@
+## 0.10.149 — 2026-12-30
+
+- ci(review): Remove the unused fleet lint status (#1024)
+
 ## 0.10.148 — 2026-12-30
 
 - feat(ci): require ACR lint on publishing PR heads (#1023)
