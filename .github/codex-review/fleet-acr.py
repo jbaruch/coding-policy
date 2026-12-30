@@ -61,12 +61,11 @@ def materialize(root, env, name, requested):
     project = root / "providers" / name
     project.mkdir(parents=True)
     source = "github:" + name
-    # Anonymous release resolution is limited to 60 requests an hour per shared
-    # runner IP. Only the mandatory policy repository is known to be in the installation.
+    # The driver supplies the read-only job token only for provider installs.
     token = os.environ.get("GH_TOKEN", "")
     rc, body = output(["acr", "install", f"{source}@{requested}", "--agent", "codex", "--freshness", "none",
                        "--non-interactive", "--project", str(project), "--json"], project,
-                      {**env, "GH_TOKEN": token} if token and name == POLICY else env)
+                      {**env, "GH_TOKEN": token} if token else env)
     match rc, body:
         case 0, {"ok": True, "result": {"dependencies": [dict() as lock]}}:
             version, commit = lock.get("packageVersion"), lock.get("commit")
