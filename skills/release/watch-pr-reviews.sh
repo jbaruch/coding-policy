@@ -60,17 +60,32 @@ fetch_snapshot() {
 
 LISTENER_PID=""
 LISTENER_DIR=""
+LISTENER_URL=""
 SUBSCRIPTION=""
+REATTACHED=0
 EVENTS_SEEN=0
 EVENT_TYPES="com.github.pull_request.check_suite.status.changed.v1,com.github.pull_request.head.changed.v1,com.github.pull_request.merge_conflict.v1,com.github.pull_request.review.submitted.v1,com.github.pull_request.state.changed.v1"
 
-# The caller reports a failure from the diagnostic left in the status file.
-subscribe() {
-  SUBSCRIPTION=$(gh event subscription create --resource "$1" --event "$EVENT_TYPES" 2>"$LISTENER_DIR/status")
+# A failure leaves gh's diagnostic in the status file for the caller to report.
+create_subscription() {
+  local id
+  id=$(gh event subscription create --resource "$LISTENER_URL" --event "$EVENT_TYPES" 2>"$LISTENER_DIR/status") || return 1
+  SUBSCRIPTION="$id"
 }
 
-# Another watch of the same pull request shares the subscription and may have
-# deleted it first; not found is the wanted end state.
+subscribe() {
+  if create_subscription; then
+    return 0
+  fi
+  at_subscription_limit || return 1
+  if ! delete_finished_subscriptions; then
+    echo "warning: could not clear event subscriptions of finished pull requests; the error above names the failed gh or jq call" >&2
+  fi
+  create_subscription
+}
+
+# GitHub gives watches of one pull request the same subscription. The first to
+# end deletes it, the others re-attach (listener_lost), and not found is fine.
 delete_subscription() {
   local err
   if ! err=$(gh event subscription delete "$1" 2>&1 >/dev/null) && [[ "$err" != *"was not found"* ]]; then
@@ -78,7 +93,8 @@ delete_subscription() {
   fi
 }
 
-# Free places held by watches that ended without cleaning up.
+# Free places held by watches that ended without cleaning up. A watch of a merged
+# or closed pull request has nothing left to wait for.
 delete_finished_subscriptions() {
   local subs query states ids id
   subs=$(gh event subscription list --limit 1000 --json id,resourceUrl,eventTypes \
@@ -106,7 +122,7 @@ stop_listener() {
 }
 
 at_subscription_limit() {
-  [[ "$(cat "$LISTENER_DIR/status")" == *"imit exceeded"* ]]
+  [[ "$(cat "$LISTENER_DIR/status")" == *"ubscription limit exceeded"* ]]
 }
 
 # Say once that events stopped, and why; the interval re-read carries on.
@@ -119,27 +135,41 @@ report_listener_failure() {
   [[ -z "$LISTENER_PID" ]] || kill -0 "$LISTENER_PID" 2>/dev/null || LISTENER_PID=""
 }
 
+# Another watch ended and deleted the shared subscription: attach to a new one,
+# once. Anything else leaves the interval re-read.
+listener_lost() {
+  local status
+  status=$(cat "$LISTENER_DIR/status")
+  if [[ "$REATTACHED" == 0 && ( "$status" == *"was deleted"* || "$status" == *"was not found"* ) ]]; then
+    REATTACHED=1
+    attach_listener
+  else
+    report_listener_failure "$1"
+  fi
+}
+
 # Attach before the first snapshot: earlier events are never replayed.
 start_listener() {
-  local url="https://github.com/$1/$2/pull/$3" tries
+  LISTENER_URL="https://github.com/$1/$2/pull/$3"
   if ! LISTENER_DIR="$(mktemp -d "${TMPDIR:-/tmp}/watch-pr-reviews.XXXXXX")"; then
     echo "error: mktemp -d failed; check TMPDIR and re-run" >&2
     exit 2
   fi
   trap stop_listener EXIT
+  attach_listener
+}
+
+attach_listener() {
+  local tries
+  LISTENER_PID=""
+  SUBSCRIPTION=""
+  EVENTS_SEEN=0
   # The background shell may not have opened these before the first read.
   : > "$LISTENER_DIR/events"
   : > "$LISTENER_DIR/status"
-  if ! subscribe "$url"; then
-    if at_subscription_limit; then
-      delete_finished_subscriptions \
-        || echo "warning: could not clear event subscriptions of finished pull requests; the error above names the failed gh or jq call" >&2
-      subscribe "$url" || true  # Reported just below when still refused.
-    fi
-    if [[ -z "$SUBSCRIPTION" ]]; then
-      report_listener_failure "did not attach"
-      return 0
-    fi
+  if ! subscribe; then
+    report_listener_failure "did not attach"
+    return 0
   fi
   gh event listen --follow --timeout "$(( BUDGET_SEC + 60 ))s" --subscription "$SUBSCRIPTION" \
     >"$LISTENER_DIR/events" 2>"$LISTENER_DIR/status" &
@@ -151,7 +181,7 @@ start_listener() {
     kill -0 "$LISTENER_PID" 2>/dev/null || break
     sleep 1
   done
-  report_listener_failure "did not attach"
+  listener_lost "did not attach"
 }
 
 # Wait up to $1 seconds for a new event, checking the local event file only.
@@ -168,7 +198,9 @@ wait_for_event() {
       return 0
     fi
     if [[ -n "$LISTENER_PID" ]] && ! kill -0 "$LISTENER_PID" 2>/dev/null; then
-      report_listener_failure "stopped"
+      listener_lost "stopped"
+      # Events between the two listeners are lost, so read the state now.
+      [[ -z "$LISTENER_PID" ]] || return 0
     fi
   done
 }

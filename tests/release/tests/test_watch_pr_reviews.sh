@@ -109,38 +109,58 @@ fetch_snapshot() {
   esac
 }
 
-# Override sleep — no waiting, except that the first call of a run blocks until
-# the background `gh` stub has reported, so the attach loop never outruns it.
-SYNCED=0
+# Override sleep — no waiting, except that the first call for each listener blocks
+# until that background `gh` stub has reported, so the attach loop never outruns
+# it. A refused subscription starts no listener, so there is nothing to wait for.
+SYNCED_PID=""
 sleep() {
-  # A refused subscription starts no listener, so there is nothing to wait for.
-  if [[ "$SYNCED" == 1 || -z "$LISTENER_PID" ]]; then
-    # A dropped listener is gone before the next check, not at some later one.
-    if [[ "$MOCK_EVENTS" == drop && -n "$LISTENER_PID" ]]; then
-      local rc=0
-      wait "$LISTENER_PID" || rc=$?
-      [[ "$rc" == 1 ]] || { echo "mock: the dropped listener exited $rc, expected 1" >&2; exit 99; }
-    fi
+  if [[ -n "$LISTENER_PID" && "$LISTENER_PID" != "$SYNCED_PID" ]]; then
+    SYNCED_PID="$LISTENER_PID"
+    read -r _ <&8
+    echo go >&9
     return 0
   fi
-  SYNCED=1
-  read -r _ < "$TMPDIR_TEST/reported"
+  # A lost listener is gone before the next check, not at some later one.
+  if [[ -n "$LISTENER_PID" ]] && listener_ends; then
+    local rc=0
+    wait "$LISTENER_PID" || rc=$?
+    [[ "$rc" == 1 ]] || { echo "mock: the lost listener exited $rc, expected 1" >&2; exit 99; }
+  fi
+}
+
+# True while the current listener is one that stops by itself.
+listener_ends() {
+  [[ "$MOCK_EVENTS" == drop ]] && return 0
+  [[ "$MOCK_EVENTS" == shared && "$(wc -l < "$TMPDIR_TEST/created")" -eq 1 ]]
+}
+
+# Tell the watcher's next sleep this listener has printed its status, and wait for
+# it. The test holds both pipes open (reset_mocks): on macOS, opening a FIFO whose
+# writer has already come and gone blocks forever.
+report() {
+  echo go >&8
+  read -r _ <&9
 }
 
 # Override `gh`. MOCK_EVENTS: 0 no event, 1 one event already on stdout when it
-# reports attached, refuse to subscribe, drop after attaching, or limit: refuse
-# until a subscription is deleted. Otherwise the listener blocks on a FIFO until
-# the watcher stops it. Deleted ids are recorded in order.
+# reports attached, refuse to subscribe, throttle: refuse with the API rate
+# limit, drop after attaching, shared: another watch deletes the subscription
+# after the first attach, or limit: refuse until one is deleted. Otherwise the
+# listener blocks on a FIFO until the watcher stops it. Deleted ids are recorded
+# in order.
 gh() {
   case "$1 $2 ${3:-}" in
     "event subscription create")
       case "$MOCK_EVENTS" in
         refuse) echo "mock: events unavailable" >&2; return 1 ;;
+        throttle) echo "GitHub API rate limit exceeded" >&2; return 1 ;;
         limit) [[ -s "$TMPDIR_TEST/deleted" ]] || { echo "HTTP 422: Subscription limit exceeded" >&2; return 1; } ;;
       esac
+      echo create >> "$TMPDIR_TEST/created"
       echo sub_own; return 0 ;;
     "event subscription delete") echo "$4" >> "$TMPDIR_TEST/deleted"; return 0 ;;
     "event subscription list")
+      echo list >> "$TMPDIR_TEST/listed"
       jq -cn --arg types "$EVENT_TYPES" --argjson finished "$MOCK_FINISHED" '
         ($types | split(",")) as $t
         | [{id: "sub_open", resourceUrl: "https://github.com/o/r/pull/1", eventTypes: $t},
@@ -156,12 +176,20 @@ gh() {
     "event listen "*) ;;
     *) echo "mock gh: unexpected call: $*" >&2; return 2 ;;
   esac
-  [[ "$*" == *"--subscription sub_own"* ]] || { echo "mock gh: listened without the watch's subscription: $*" >&2; return 2; }
+  [[ "$*" == *"--subscription sub_own"* ]] || {
+    echo "mock gh: listened without the watch's subscription: $*" >&2
+    report
+    return 2
+  }
   [[ "$MOCK_EVENTS" != 1 ]] || echo '{"type":"event"}'
   echo "Listening for events." >&2
-  echo go > "$TMPDIR_TEST/reported"
+  report
   if [[ "$MOCK_EVENTS" == drop ]]; then
     echo "mock: stream lost" >&2
+    return 1
+  fi
+  if listener_ends; then
+    echo "subscription sub_own was deleted" >&2
     return 1
   fi
   read -r _ < "$TMPDIR_TEST/block"
@@ -169,9 +197,11 @@ gh() {
 
 reset_mocks() {
   : > "$MOCK_CALLS_FILE"; : > "$MOCK_QUEUE_FILE"; : > "$TMPDIR_TEST/deleted"
+  : > "$TMPDIR_TEST/created"; : > "$TMPDIR_TEST/listed"
   # Fresh FIFOs, so a stopped listener of an earlier test can never answer.
-  rm -f "$TMPDIR_TEST/reported" "$TMPDIR_TEST/block"
-  mkfifo "$TMPDIR_TEST/reported" "$TMPDIR_TEST/block" || { echo "fatal: mkfifo failed" >&2; exit 2; }
+  rm -f "$TMPDIR_TEST/reported" "$TMPDIR_TEST/released" "$TMPDIR_TEST/block"
+  mkfifo "$TMPDIR_TEST/reported" "$TMPDIR_TEST/released" "$TMPDIR_TEST/block" || { echo "fatal: mkfifo failed" >&2; exit 2; }
+  exec 8<>"$TMPDIR_TEST/reported" 9<>"$TMPDIR_TEST/released"
   INTERVAL_SEC=1
   BUDGET_SEC=3
   MOCK_EVENTS=0
@@ -479,6 +509,20 @@ test_limit_with_nothing_to_free_falls_back() {
   [[ "$ERR" == *"at its event subscription limit"*"Subscription limit exceeded"* ]] || { echo "    FAIL: missing limit warning, got: ${ERR}" >&2; return 1; }
 }
 
+test_api_throttling_starts_no_cleanup() {
+  deferred_run throttle 300 MERGEABLE || return 1
+  assert_eq "cleanup calls" "" "$(cat "$TMPDIR_TEST/listed" "$TMPDIR_TEST/deleted")" || return 1
+  [[ "$ERR" == *"API rate limit exceeded"* && "$ERR" != *"subscription limit"* ]] || { echo "    FAIL: wrong throttling warning, got: ${ERR}" >&2; return 1; }
+}
+
+test_shared_subscription_deleted_elsewhere_reattaches() {
+  deferred_run shared 300 MERGEABLE || return 1
+  assert_eq "subscriptions created" "2" "$(wc -l < "$TMPDIR_TEST/created" | tr -d ' ')" || return 1
+  (( ELAPSED < 300 )) || { echo "    FAIL: waited the whole interval (${ELAPSED}s) before reading again" >&2; return 1; }
+  assert_eq "deleted subscriptions" "sub_own" "$(cat "$TMPDIR_TEST/deleted")" || return 1
+  assert_eq "stderr" "" "$ERR"
+}
+
 test_failed_watch_deletes_its_subscription() {
   reset_mocks
   queue "POLLFAIL"
@@ -537,6 +581,8 @@ run_suite() {
   run "a PR event wakes the watch" test_event_wakes_the_watch
   run "the account limit frees finished PRs' subscriptions" test_limit_frees_finished_subscriptions_and_attaches
   run "the account limit with nothing to free falls back" test_limit_with_nothing_to_free_falls_back
+  run "API throttling starts no subscription cleanup" test_api_throttling_starts_no_cleanup
+  run "a subscription another watch deleted is replaced" test_shared_subscription_deleted_elsewhere_reattaches
   run "a failed watch deletes its subscription" test_failed_watch_deletes_its_subscription
   run "a quiet PR is re-read at the interval" test_quiet_pr_is_reread_at_the_interval
   run "a refused listener warns and re-reads at the interval" test_refused_listener_falls_back_to_the_interval
