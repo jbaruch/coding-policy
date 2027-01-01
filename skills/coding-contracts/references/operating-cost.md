@@ -27,6 +27,7 @@
 
 - Choose the cheapest design that meets the stated requirement, quality, latency and reliability.
 - Bound every cost that grows with use, input or time: retention, retries, polling, fan-out, re-reads, model tier, token budget and autoscaling ceilings.
+- For a run a person starts after seeing its maximum size, enforced limits on the number of sessions and on each session's time or turns are a sufficient bound. Such a run needs no model-tier, token or spending cap.
 - Spend only when the result will be used. Work whose output nobody will see until later runs later.
 - Prefer capacity, free tiers and services the project already pays for.
 - A cheaper option that misses the requirement is no saving.
