@@ -9,7 +9,9 @@ Process steps in order. Do not skip ahead.
 
 ## Step 1 — Read the Question Quality Checks
 
-Read `skills/jev/references/question-quality.md` in full. Every step below must meet it: inputs, option descriptions, option set, unsure and unavailable routes, outage fallbacks, standing approval, cutoffs, model upgrades and audit. Proceed immediately to Step 2.
+Read `skills/jev/references/question-quality.md` in full. Every step below must meet it: inputs, option descriptions, option set, unsure and unavailable routes, outage fallbacks, standing approval, cutoffs, model upgrades and audit.
+
+To audit existing integrations, check each one against the file's Audit section and every rule above. Report each integration with its file, the rules it breaks and the fix, or that it meets them all. Change nothing unless asked, and finish here. Otherwise proceed immediately to Step 2.
 
 ## Step 2 — Write the Question
 
