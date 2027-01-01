@@ -1,3 +1,7 @@
+## 0.10.151 — 2027-01-01
+
+- docs(jev): define the audit route (#1027)
+
 ## 0.10.150 — 2026-12-30
 
 - fix(ci): authenticate ACR installs with the job token (#1025)
