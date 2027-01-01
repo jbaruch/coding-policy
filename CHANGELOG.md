@@ -1,3 +1,7 @@
+## 0.10.152 — 2027-01-01
+
+- feat(operating-cost): accept session limits for runs a person starts (#1026)
+
 ## 0.10.151 — 2027-01-01
 
 - docs(jev): define the audit route (#1027)
